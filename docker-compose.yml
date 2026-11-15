@@ -1,0 +1,46 @@
+name: dcic-flix26
+
+services:
+  secrets-init:
+    build:
+      context: .
+      dockerfile: infra/secrets-init/Dockerfile
+    image: dcic-flix26/secrets-init:latest
+    container_name: flix-secrets-init
+    restart: "no"
+    volumes:
+      - secrets_data:/run/secrets
+    networks:
+      - edge
+      - backend
+      - messaging
+      - data
+      - egress
+
+networks:
+  edge:
+    name: flix_edge
+    driver: bridge
+  backend:
+    name: flix_backend
+    driver: bridge
+    internal: true
+  messaging:
+    name: flix_messaging
+    driver: bridge
+    internal: true
+  data:
+    name: flix_data
+    driver: bridge
+    internal: true
+  egress:
+    name: flix_egress
+    driver: bridge
+
+volumes:
+  secrets_data:
+    name: flix_secrets_data
+  mongo_data:
+    name: flix_mongo_data
+  rabbitmq_data:
+    name: flix_rabbitmq_data
