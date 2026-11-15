@@ -17,6 +17,34 @@ services:
       - data
       - egress
 
+  mongo:
+    image: mongo:7.0
+    container_name: flix-mongo
+    restart: unless-stopped
+    entrypoint: ["bash", "-c", "chmod 777 /docker-entrypoint-initdb.d && exec docker-entrypoint.sh mongod"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/mongo_root_password
+      MONGO_INITDB_DATABASE: peliculas-proyectos
+    volumes:
+      - mongo_data:/data/db
+      - secrets_data:/run/secrets:ro
+      - ./infra/mongo/mongo-init.sh:/docker-entrypoint-initdb.d/01-mongo-init.sh:ro
+      - ./infra/mongo/create-users.sh:/docker-entrypoint-initdb.d/02-create-users.sh:ro
+      - ./dataset/movies.json.gz:/docker-entrypoint-initdb.d/movies.json.gz:ro
+      - ./dataset/reviews.json.gz:/docker-entrypoint-initdb.d/reviews.json.gz:ro
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --eval \"db.adminCommand('ping').ok\" --quiet || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
+
 networks:
   edge:
     name: flix_edge
