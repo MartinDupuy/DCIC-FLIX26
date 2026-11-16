@@ -83,6 +83,58 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  data-reader:
+    build:
+      context: .
+      dockerfile: services/data-reader/Dockerfile
+    image: dcic-flix26/data-reader:latest
+    container_name: flix-data-reader
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  data-writer:
+    build:
+      context: .
+      dockerfile: services/data-writer/Dockerfile
+    image: dcic-flix26/data-writer:latest
+    container_name: flix-data-writer
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
 networks:
   edge:
     name: flix_edge

@@ -42,10 +42,10 @@ dcic-flix26/
 └── README.md
 ```
 
-## Etapa 0: Base del repositorio
+## Etapa 0: Base del repositorio [FINALIZADA]
 
-### C1. `chore: estructura del repositorio`
-
+### C1. `chore: estructura del repositorio` [x]
+- **Commit:** `34251ee` (en `main`)
 - **Rama:** `main`, como commit inicial del repositorio.
 - Estructura de carpetas aprobada (ver Convenciones aprobadas), con un `.gitkeep` en las carpetas que todavía no tienen archivos.
 - `.gitignore`: ignora `.env`, `__pycache__`, `node_modules`, `dist` y los archivos de editor.
@@ -55,25 +55,25 @@ dcic-flix26/
 - **Decisiones cerradas:** estructura de carpetas, convención de commits y flujo de ramas.
 - **Comprobación:** `git status` limpio, `.env` ignorado y el árbol coincide con la estructura aprobada.
 
-### C2. `feat(common): paquete flix_common`
-
+### C2. `feat(common): paquete flix_common` [x]
+- **Commit:** `9394bed` (en `feat/esqueleto`)
 - `pyproject.toml` del paquete y configuración de `ruff` compartida.
 - Módulos: lectura de secretos desde archivos, logging uniforme, helper de `/health`, nombres de colas y exchanges como constantes, y modelo base del mensaje.
 - Tests unitarios mínimos.
 - **Decisiones abiertas:** gestor de dependencias (pip con `pyproject` o uv), versión de Python (propuesta: 3.12-slim), formato del mensaje base y herramienta de lint (propuesta: ruff).
 - **Comprobación:** `pip install -e libs/flix_common`, `pytest` y `ruff check` pasan.
 
-## Etapa 1: Infraestructura
+## Etapa 1: Infraestructura [FINALIZADA]
 
-### C3. `feat(infra): redes, volúmenes y secrets-init`
-
+### C3. `feat(infra): redes, volúmenes y secrets-init` [x]
+- **Commit:** `c9ecff2` (en `feat/esqueleto`)
 - `docker-compose.yml` con las redes `edge`, `backend`, `messaging`, `data` (las tres internas y sin salida a internet) y `egress`, más los volúmenes.
 - Contenedor one-shot `secrets-init` que genera credenciales aleatorias por servicio en el primer arranque y no las regenera después.
 - **Decisiones abiertas:** formato de los archivos de secretos (un archivo por credencial) y permisos del volumen.
 - **Comprobación:** `docker compose up secrets-init` crea los archivos. Una segunda ejecución no los cambia (comparar hashes). `docker network ls` muestra las cinco redes.
 
-### C4. `feat(infra): MongoDB con usuarios y roles`
-
+### C4. `feat(infra): MongoDB con usuarios y roles` [x]
+- **Commit:** `77441be` (en `feat/esqueleto`)
 - Imagen oficial `mongo`, solo en la red `data`.
 - `mongo-init.sh` de la cátedra sin modificar, más un script propio que crea los usuarios `read` y `readWrite` con los secretos.
 - Healthcheck.
@@ -84,8 +84,8 @@ dcic-flix26/
   - El usuario `readWrite` puede escribir.
   - Mongo no es alcanzable desde el host.
 
-### C5. `feat(infra): RabbitMQ, topología y broker-init`
-
+### C5. `feat(infra): RabbitMQ, topología y broker-init` [x]
+- **Commit:** `41b0239` (en `feat/esqueleto`)
 - Imagen oficial `rabbitmq` con management, en la red `messaging` y sin publicar el puerto de gestión.
 - `definitions.json` con las cuatro colas de datos y el exchange topic `system.events`.
 - Contenedor one-shot `broker-init` que importa la topología y crea un usuario por servicio con permisos solo de `read` y `write`.
