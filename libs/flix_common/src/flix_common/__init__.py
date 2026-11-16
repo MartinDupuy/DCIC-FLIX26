@@ -16,6 +16,17 @@ from flix_common.messaging import (
     ROUTING_KEY_RECOMMENDATIONS,
     BaseMessage,
 )
+from flix_common.rpc import (
+    RPC_ERR_INTERNAL,
+    RPC_ERR_NOT_FOUND,
+    RPC_ERR_TIMEOUT,
+    RPC_ERR_VALIDATION_ERROR,
+    RPC_TIMEOUT_BULK,
+    RPC_TIMEOUT_DEFAULT,
+    RpcError,
+    RpcRequest,
+    RpcResponse,
+)
 from flix_common.secrets import (
     load_secret,
     load_secret_optional,
@@ -39,4 +50,13 @@ __all__ = [
     "ROUTING_KEY_CLEANED_DATA",
     "ROUTING_KEY_RECOMMENDATIONS",
     "ROUTING_KEY_CATALOG_UPDATES",
+    "RPC_TIMEOUT_DEFAULT",
+    "RPC_TIMEOUT_BULK",
+    "RPC_ERR_NOT_FOUND",
+    "RPC_ERR_TIMEOUT",
+    "RPC_ERR_INTERNAL",
+    "RPC_ERR_VALIDATION_ERROR",
+    "RpcError",
+    "RpcRequest",
+    "RpcResponse",
 ]
