@@ -257,6 +257,32 @@ services:
       broker-init:
         condition: service_completed_successfully
 
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    image: dcic-flix26/api-gateway:latest
+    container_name: flix-api-gateway
+    restart: unless-stopped
+    networks:
+      - edge
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      catalog-service:
+        condition: service_healthy
+      recommender-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      llm-service:
+        condition: service_healthy
+
 networks:
   edge:
     name: flix_edge
