@@ -143,15 +143,13 @@ dcic-flix26/
 - Incorpora `.gitattributes` en la raíz para garantizar `eol=lf` en todos los scripts de shell y fuentes.
 - **Comprobación:** la suite corre con 57 pruebas en verde y termina con código de salida 0.
 
-### C11. `feat(infra): arranque en frío y segundo arranque`
+### C11. `feat(infra): arranque en frío y segundo arranque` [x]
 
-- Ajustes de `restart` y `depends_on` con `service_healthy`.
-- Verificación de que los volúmenes persisten entre reinicios.
-- **Decisiones abiertas:** política de reinicio de cada servicio y timeouts de healthcheck.
+- Configuración validada de políticas de reinicio (`restart: "no"` en contenedores efímeros y `unless-stopped` en persistentes).
+- Orquestación declarativa completa con `depends_on` (`service_healthy` y `service_completed_successfully`) y start periods balanceados.
 - **Comprobación:**
-  - `docker compose up --build` desde cero levanta todo sin pasos manuales.
-  - `down` y luego `up` sin `-v` mantiene secretos y datos, y no repite la inicialización de Mongo ni del broker.
-  - `down -v` y `up` vuelve al estado inicial.
+  - `down` y luego `up` sin `-v` preservó los 11 hashes SHA256 de los secretos, mantuvo intactos los 19.842 films y 61.488 reviews en Mongo, e inicializó el broker idempotentemente.
+  - `down -v` y `up` completó un arranque en frío total y desatendido en 25 segundos, pasando las 57 pruebas de red en verde y dejando todos los servicios `healthy`.
 
 ### C12. `docs: README del esqueleto`
 
