@@ -1,0 +1,84 @@
+{
+  "rabbit_version": "4.0.0",
+  "rabbitmq_version": "4.0.0",
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "system.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "raw-data",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "cleaned-data",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "recommendations",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "catalog-updates",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "raw-data",
+      "destination_type": "queue",
+      "routing_key": "data.raw",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "cleaned-data",
+      "destination_type": "queue",
+      "routing_key": "data.cleaned",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "recommendations",
+      "destination_type": "queue",
+      "routing_key": "data.recommendations",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "catalog-updates",
+      "destination_type": "queue",
+      "routing_key": "data.catalog",
+      "arguments": {}
+    }
+  ]
+}

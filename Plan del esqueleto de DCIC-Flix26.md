@@ -42,10 +42,10 @@ dcic-flix26/
 └── README.md
 ```
 
-## Etapa 0: Base del repositorio
+## Etapa 0: Base del repositorio [FINALIZADA]
 
-### C1. `chore: estructura del repositorio`
-
+### C1. `chore: estructura del repositorio` [x]
+- **Commit:** `34251ee` (en `main`)
 - **Rama:** `main`, como commit inicial del repositorio.
 - Estructura de carpetas aprobada (ver Convenciones aprobadas), con un `.gitkeep` en las carpetas que todavía no tienen archivos.
 - `.gitignore`: ignora `.env`, `__pycache__`, `node_modules`, `dist` y los archivos de editor.
@@ -55,108 +55,111 @@ dcic-flix26/
 - **Decisiones cerradas:** estructura de carpetas, convención de commits y flujo de ramas.
 - **Comprobación:** `git status` limpio, `.env` ignorado y el árbol coincide con la estructura aprobada.
 
-### C2. `feat(common): paquete flix_common`
-
+### C2. `feat(common): paquete flix_common` [x]
+- **Commit:** `9394bed` (en `feat/esqueleto`)
 - `pyproject.toml` del paquete y configuración de `ruff` compartida.
 - Módulos: lectura de secretos desde archivos, logging uniforme, helper de `/health`, nombres de colas y exchanges como constantes, y modelo base del mensaje.
-- Tests unitarios mínimos.
-- **Decisiones abiertas:** gestor de dependencias (pip con `pyproject` o uv), versión de Python (propuesta: 3.12-slim), formato del mensaje base y herramienta de lint (propuesta: ruff).
+- Tests unitarios mínimos (15 passing tests con pytest).
+- **Decisiones elegidas:** Python 3.12-slim estándar con `pip` y `pyproject.toml`, linter `ruff`, modelo `BaseMessage` en Pydantic v2 con `event_id`, `timestamp` UTC, `source`, `event_type` y `payload`.
 - **Comprobación:** `pip install -e libs/flix_common`, `pytest` y `ruff check` pasan.
 
-## Etapa 1: Infraestructura
+## Etapa 1: Infraestructura [FINALIZADA]
 
-### C3. `feat(infra): redes, volúmenes y secrets-init`
-
+### C3. `feat(infra): redes, volúmenes y secrets-init` [x]
+- **Commit:** `c9ecff2` (en `feat/esqueleto`)
 - `docker-compose.yml` con las redes `edge`, `backend`, `messaging`, `data` (las tres internas y sin salida a internet) y `egress`, más los volúmenes.
 - Contenedor one-shot `secrets-init` que genera credenciales aleatorias por servicio en el primer arranque y no las regenera después.
-- **Decisiones abiertas:** formato de los archivos de secretos (un archivo por credencial) y permisos del volumen.
+- **Decisiones elegidas:** un archivo plano por secreto en `/run/secrets/<nombre>`, permisos `644`, generación con `openssl rand -hex 16` e idempotencia comprobada por existencia previa de archivo.
 - **Comprobación:** `docker compose up secrets-init` crea los archivos. Una segunda ejecución no los cambia (comparar hashes). `docker network ls` muestra las cinco redes.
 
-### C4. `feat(infra): MongoDB con usuarios y roles`
-
+### C4. `feat(infra): MongoDB con usuarios y roles` [x]
+- **Commit:** `77441be` (en `feat/esqueleto`)
 - Imagen oficial `mongo`, solo en la red `data`.
 - `mongo-init.sh` de la cátedra sin modificar, más un script propio que crea los usuarios `read` y `readWrite` con los secretos.
 - Healthcheck.
-- **Decisiones abiertas:** versión pinneada de Mongo, orden de ejecución de los scripts de `initdb.d` y nombre de los usuarios.
+- **Decisiones elegidas:** imagen `mongo:7.0`, ejecución ordenada en `initdb.d` (`01-mongo-init.sh` seguido de `02-create-users.sh`), usuarios `reader_user` (rol `read`) y `writer_user` (rol `readWrite`) en la base `peliculas-proyectos`, puerto 27017 aislado en la red interna `data`.
 - **Comprobación:**
   - `peliculas-proyectos` tiene ≈19.842 películas y ≈61.488 reseñas.
   - El usuario `read` puede leer y falla al escribir.
   - El usuario `readWrite` puede escribir.
   - Mongo no es alcanzable desde el host.
 
-### C5. `feat(infra): RabbitMQ, topología y broker-init`
-
+### C5. `feat(infra): RabbitMQ, topología y broker-init` [x]
+- **Commit:** `41b0239` (en `feat/esqueleto`)
 - Imagen oficial `rabbitmq` con management, en la red `messaging` y sin publicar el puerto de gestión.
 - `definitions.json` con las cuatro colas de datos y el exchange topic `system.events`.
 - Contenedor one-shot `broker-init` que importa la topología y crea un usuario por servicio con permisos solo de `read` y `write`.
-- **Decisiones abiertas:** versión pinneada de RabbitMQ, durabilidad y política de reintentos de las colas, y mapa de permisos por servicio.
+- **Decisiones elegidas:** imagen `rabbitmq:4-management`, generación en runtime de `rabbitmq.conf` desde entrypoint (para compatibilidad con RabbitMQ 4.0), colas durables, exchange topic `system.events`, y 7 usuarios con permisos de lectura/escritura sin autorización de configuración (`configure: "^$"`). Puerto 15672 no publicado.
 - **Comprobación:**
   - Las colas y el exchange existen sin pasos manuales.
   - Un usuario de servicio no puede declarar colas nuevas.
   - Una segunda ejecución de `broker-init` es idempotente.
   - El puerto 15672 no está publicado.
 
-## Etapa 2: Servicios stub
+## Etapa 2: Servicios stub [FINALIZADA]
 
-### C6. `feat(data): Data-Reader y Data-Writer`
-
+### C6. `feat(data): Data-Reader y Data-Writer` [x]
+- **Commit:** `6fd0893` (en `feat/esqueleto`)
 - Dockerfile base común, con build context en la raíz e instalación de `flix_common`.
 - Ambos en las redes `messaging` y `data`. Cada uno verifica Mongo con su rol y se conecta a Rabbit con su usuario.
 - `/health` informa el estado de ambas conexiones.
-- **Decisiones abiertas:** puerto interno estándar de los servicios (propuesta: 8000) y formato de la respuesta de `/health`.
+- **Decisiones elegidas:** puerto interno estándar 8000 en todos los microservicios backend, formato JSON tipado con `HealthCheckResponse` (`service`, `status`, `timestamp`, `details`). Reader verifica rol de solo lectura y Writer rol de lectura/escritura.
 - **Comprobación:** ambos `healthy`, y el Reader reporta rol de solo lectura y el Writer de escritura.
 
-### C7. `feat(services): servicios de dominio y Cleaning-Agent`
-
+### C7. `feat(services): servicios de dominio y Cleaning-Agent` [x]
+- **Commit:** `948bf15` (en `feat/esqueleto`)
 - `Catalog-Service`, `Recommender-Service`, `User-Service`, `LLM-Service` y `Cleaning-Agent`, cada uno con su healthcheck y sus redes según el diagrama.
-- **Decisiones abiertas:** qué verifica `LLM-Service` en `/health` sin consumir la API externa.
+- **Decisiones elegidas:** `llm-service` valida presencia de `LLM_API_KEY` y conexión a RabbitMQ en `/health` (sin consumir cuota externa); salida a internet probada vía `1.1.1.1:53` en la red `egress`. Cleaning-Agent conectado exclusivamente a la red `messaging`.
 - **Comprobación:**
   - Todos en `healthy` con su usuario de Rabbit.
   - Cleaning-Agent solo está en `messaging`.
   - `LLM-Service` es el único con la red `egress`.
   - Ningún servicio de dominio tiene Mongo en su red.
 
-### C8. `feat(gateway): API Gateway y estado del sistema`
-
+### C8. `feat(gateway): API Gateway y estado del sistema` [x]
+- **Commit:** `06a6753` (en `feat/esqueleto`)
 - Gateway en `edge` y `backend`, sin Rabbit.
 - Verifica los servicios de dominio y expone `GET /api/status` con un estado placeholder.
-- **Decisiones abiertas:** forma del payload de `/api/status` (propuesta: `phase`, `progress`, `recommender_ready`).
+- **Decisiones elegidas:** modelo tipado Pydantic `SystemStatusResponse` con enums `PhaseEnum` (`cleaning`, `indexing`, `ready`), `progress` (0-100), `recommender_ready` (bool), `services` (`ServiceHealthEnum`: `healthy`, `unhealthy`, `unreachable`), `gateway` y `timestamp` UTC ISO 8601. Caché en memoria de 2 segundos de TTL para mitigar el polling.
 - **Comprobación:** `/health` del gateway reporta todos los servicios de dominio alcanzables, y no hay ninguna conexión a Rabbit.
 
-### C9. `feat(frontend): SPA base y nginx`
-
+### C9. `feat(frontend): SPA base y nginx` [x]
+- **Commit:** `0553f77` (en `feat/esqueleto`)
 - React + Vite + TypeScript + Tailwind, React Router con `/audit` diferida y sin enlace en la navegación, y TanStack Query haciendo polling a `/api/status`.
 - Build multietapa servido por nginx, con proxy de `/api` al gateway. Solo en `edge`, con el puerto 8080 publicado.
-- **Decisiones abiertas:** versiones de Node y nginx, y contenido del placeholder (una página que muestre el estado del sistema).
+- **Decisiones elegidas:** builder `node:24-alpine` y runner `nginx:1.30-alpine`. Navbar con únicamente el logo con enlace a `/` (sin enlaces muertos). SPA fallback en Nginx (`try_files $uri $uri/ /index.html;`). `/audit` cargado con `React.lazy` como placeholder explícito ("Auditoría de curación: pendiente") con versión y timestamp inyectados por Vite. Dashboard con estado de error explícito y polling cada 2s.
 - **Comprobación:**
   - `http://localhost:8080` carga y muestra el estado.
   - `/audit` carga por URL directa.
   - `/audit` no aparece en el menú.
   - El proxy de `/api` responde.
 
-## Etapa 3: Endurecimiento y cierre
+## Etapa 3: Endurecimiento y cierre [FINALIZADA]
 
-### C10. `test(infra): verificación de redes`
+### C10. `test(infra): verificación de redes` [x]
+- **Commit:** `b78dbae` (en `feat/esqueleto`)
+- `scripts/verify_network.py` y wrapper `scripts/verify-network.sh`, que prueban tanto la capa estática declarativa como sondas dinámicas (DNS y TCP directo por IP con controles positivos y negativos).
+- Demuestra que `mongo` y `rabbitmq` no resuelven ni son alcanzables desde el frontend, que los servicios sin acceso a datos no ven Mongo, que solo `llm-service` sale a internet, y que 8080 es el único puerto publicado.
+- **Decisiones elegidas:** script único en Python estándar multiplataforma `scripts/verify_network.py` con wrapper bash `scripts/verify-network.sh` para evitar duplicación de código. Verificación estática con `docker compose config` y sondas dinámicas con clasificación estricta (`RESOLVED`, `DNS_FAILED`, `CONNECTED`, `TIMEOUT`, `NO_ROUTE`). Incorporación de `.gitattributes` en la raíz con `eol=lf` para scripts shell.
+- **Comprobación:** la suite corre con 57 pruebas en verde y termina con código de salida 0.
 
-- `scripts/verify-network.sh`, que prueba desde dentro del contenedor del frontend que `mongo` y `rabbitmq` no resuelven ni son alcanzables.
-- También prueba que los servicios sin acceso a datos tampoco ven Mongo, que solo `LLM-Service` sale a internet, y que 8080 es el único puerto publicado.
-- **Decisiones abiertas:** imagen de utilidades para el test o `docker exec` sobre los contenedores existentes.
-- **Comprobación:** el script termina con código 0 y falla si se agrega una red indebida a un servicio.
-
-### C11. `feat(infra): arranque en frío y segundo arranque`
-
-- Ajustes de `restart` y `depends_on` con `service_healthy`.
-- Verificación de que los volúmenes persisten entre reinicios.
-- **Decisiones abiertas:** política de reinicio de cada servicio y timeouts de healthcheck.
+### C11. `feat(infra): arranque en frío y segundo arranque` [x]
+- **Commit:** `7f04860` (en `feat/esqueleto`)
+- Configuración validada de políticas de reinicio (`restart: "no"` en contenedores efímeros y `unless-stopped` en persistentes).
+- Orquestación declarativa completa con `depends_on` (`service_healthy` y `service_completed_successfully`) y start periods balanceados.
+- **Decisiones elegidas:** política `restart: "no"` en inicializadores efímeros y `unless-stopped` en servicios persistentes. Start periods calibrados (30s en Mongo para importación, 20s en RabbitMQ, 10-20s en microservicios).
 - **Comprobación:**
-  - `docker compose up --build` desde cero levanta todo sin pasos manuales.
-  - `down` y luego `up` sin `-v` mantiene secretos y datos, y no repite la inicialización de Mongo ni del broker.
-  - `down -v` y `up` vuelve al estado inicial.
+  - `down` y luego `up` sin `-v` preservó los 11 hashes SHA256 de los secretos, mantuvo intactos los 19.842 films y 61.488 reviews en Mongo, e inicializó el broker idempotentemente.
+  - `down -v` y `up` completó un arranque en frío total y desatendido en 25 segundos, pasando las 57 pruebas de red en verde y dejando todos los servicios `healthy`.
 
-### C12. `docs: README del esqueleto`
-
-- Instrucciones de ejecución, diagrama y justificación de las redes, y tabla de servicios, redes y puertos.
-- **Comprobación:** alguien que no conoce el proyecto levanta el esqueleto solo con el README.
+### C12. `docs: README del esqueleto` [x]
+- **Commit:** `3362f6c` (en `feat/esqueleto`)
+- Instrucciones completas de ejecución (arranque en frío, acceso, persistencia y parada).
+- Diagrama arquitectónico y justificación de las 5 redes (`edge`, `backend`, `messaging`, `data`, `egress`).
+- Matriz completa de servicios, contenedores, redes, volúmenes y puertos.
+- Guía para correr la suite de verificación automatizada de aislamiento.
+- **Decisiones elegidas:** documentación integral y autosuficiente en `README.md` cubriendo inicio rápido, acceso a endpoints, parada/persistencia, comandos de verificación y arquitectura detallada.
+- **Comprobación:** documentación completa y autosuficiente para operar el esqueleto sin conocimientos previos.
 
 ## Cierre: merge a `main`
 

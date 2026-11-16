@@ -1,0 +1,333 @@
+name: dcic-flix26
+
+services:
+  secrets-init:
+    build:
+      context: .
+      dockerfile: infra/secrets-init/Dockerfile
+    image: dcic-flix26/secrets-init:latest
+    container_name: flix-secrets-init
+    restart: "no"
+    volumes:
+      - secrets_data:/run/secrets
+    networks:
+      - edge
+      - backend
+      - messaging
+      - data
+      - egress
+
+  mongo:
+    image: mongo:7.0
+    container_name: flix-mongo
+    restart: unless-stopped
+    entrypoint: ["bash", "-c", "chmod 777 /docker-entrypoint-initdb.d && exec docker-entrypoint.sh mongod"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/mongo_root_password
+      MONGO_INITDB_DATABASE: peliculas-proyectos
+    volumes:
+      - mongo_data:/data/db
+      - secrets_data:/run/secrets:ro
+      - ./infra/mongo/mongo-init.sh:/docker-entrypoint-initdb.d/01-mongo-init.sh:ro
+      - ./infra/mongo/create-users.sh:/docker-entrypoint-initdb.d/02-create-users.sh:ro
+      - ./dataset/movies.json.gz:/docker-entrypoint-initdb.d/movies.json.gz:ro
+      - ./dataset/reviews.json.gz:/docker-entrypoint-initdb.d/reviews.json.gz:ro
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --eval \"db.adminCommand('ping').ok\" --quiet || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: flix-rabbitmq
+    restart: unless-stopped
+    entrypoint:
+      - "bash"
+      - "-c"
+      - "echo 'default_user = admin' > /etc/rabbitmq/rabbitmq.conf && echo \"default_pass = $$(cat /run/secrets/rabbitmq_admin_password)\" >> /etc/rabbitmq/rabbitmq.conf && exec docker-entrypoint.sh rabbitmq-server"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      secrets-init:
+        condition: service_completed_successfully
+
+  broker-init:
+    build:
+      context: .
+      dockerfile: infra/rabbitmq/Dockerfile
+    image: dcic-flix26/broker-init:latest
+    container_name: flix-broker-init
+    restart: "no"
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  data-reader:
+    build:
+      context: .
+      dockerfile: services/data-reader/Dockerfile
+    image: dcic-flix26/data-reader:latest
+    container_name: flix-data-reader
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  data-writer:
+    build:
+      context: .
+      dockerfile: services/data-writer/Dockerfile
+    image: dcic-flix26/data-writer:latest
+    container_name: flix-data-writer
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  catalog-service:
+    build:
+      context: .
+      dockerfile: services/catalog-service/Dockerfile
+    image: dcic-flix26/catalog-service:latest
+    container_name: flix-catalog-service
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - backend
+      - messaging
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  recommender-service:
+    build:
+      context: .
+      dockerfile: services/recommender-service/Dockerfile
+    image: dcic-flix26/recommender-service:latest
+    container_name: flix-recommender-service
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - backend
+      - messaging
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  user-service:
+    build:
+      context: .
+      dockerfile: services/user-service/Dockerfile
+    image: dcic-flix26/user-service:latest
+    container_name: flix-user-service
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - backend
+      - messaging
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  llm-service:
+    build:
+      context: .
+      dockerfile: services/llm-service/Dockerfile
+    image: dcic-flix26/llm-service:latest
+    container_name: flix-llm-service
+    restart: unless-stopped
+    environment:
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - backend
+      - messaging
+      - egress
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  cleaning-agent:
+    build:
+      context: .
+      dockerfile: services/cleaning-agent/Dockerfile
+    image: dcic-flix26/cleaning-agent:latest
+    container_name: flix-cleaning-agent
+    restart: unless-stopped
+    volumes:
+      - secrets_data:/run/secrets:ro
+    networks:
+      - messaging
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      broker-init:
+        condition: service_completed_successfully
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    image: dcic-flix26/api-gateway:latest
+    container_name: flix-api-gateway
+    restart: unless-stopped
+    networks:
+      - edge
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      catalog-service:
+        condition: service_healthy
+      recommender-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      llm-service:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: dcic-flix26/frontend:latest
+    container_name: flix-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+
+networks:
+  edge:
+    name: flix_edge
+    driver: bridge
+  backend:
+    name: flix_backend
+    driver: bridge
+    internal: true
+  messaging:
+    name: flix_messaging
+    driver: bridge
+    internal: true
+  data:
+    name: flix_data
+    driver: bridge
+    internal: true
+  egress:
+    name: flix_egress
+    driver: bridge
+
+volumes:
+  secrets_data:
+    name: flix_secrets_data
+  mongo_data:
+    name: flix_mongo_data
+  rabbitmq_data:
+    name: flix_rabbitmq_data
