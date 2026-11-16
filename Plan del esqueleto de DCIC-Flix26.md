@@ -96,18 +96,18 @@ dcic-flix26/
   - Una segunda ejecución de `broker-init` es idempotente.
   - El puerto 15672 no está publicado.
 
-## Etapa 2: Servicios stub
+## Etapa 2: Servicios stub [FINALIZADA]
 
-### C6. `feat(data): Data-Reader y Data-Writer`
-
+### C6. `feat(data): Data-Reader y Data-Writer` [x]
+- **Commit:** `6fd0893` (en `feat/esqueleto`)
 - Dockerfile base común, con build context en la raíz e instalación de `flix_common`.
 - Ambos en las redes `messaging` y `data`. Cada uno verifica Mongo con su rol y se conecta a Rabbit con su usuario.
 - `/health` informa el estado de ambas conexiones.
 - **Decisiones abiertas:** puerto interno estándar de los servicios (propuesta: 8000) y formato de la respuesta de `/health`.
 - **Comprobación:** ambos `healthy`, y el Reader reporta rol de solo lectura y el Writer de escritura.
 
-### C7. `feat(services): servicios de dominio y Cleaning-Agent`
-
+### C7. `feat(services): servicios de dominio y Cleaning-Agent` [x]
+- **Commit:** `948bf15` (en `feat/esqueleto`)
 - `Catalog-Service`, `Recommender-Service`, `User-Service`, `LLM-Service` y `Cleaning-Agent`, cada uno con su healthcheck y sus redes según el diagrama.
 - **Decisiones abiertas:** qué verifica `LLM-Service` en `/health` sin consumir la API externa.
 - **Comprobación:**
@@ -116,15 +116,15 @@ dcic-flix26/
   - `LLM-Service` es el único con la red `egress`.
   - Ningún servicio de dominio tiene Mongo en su red.
 
-### C8. `feat(gateway): API Gateway y estado del sistema`
-
+### C8. `feat(gateway): API Gateway y estado del sistema` [x]
+- **Commit:** `06a6753` (en `feat/esqueleto`)
 - Gateway en `edge` y `backend`, sin Rabbit.
 - Verifica los servicios de dominio y expone `GET /api/status` con un estado placeholder.
 - **Decisiones abiertas:** forma del payload de `/api/status` (propuesta: `phase`, `progress`, `recommender_ready`).
 - **Comprobación:** `/health` del gateway reporta todos los servicios de dominio alcanzables, y no hay ninguna conexión a Rabbit.
 
-### C9. `feat(frontend): SPA base y nginx`
-
+### C9. `feat(frontend): SPA base y nginx` [x]
+- **Commit:** `0553f77` (en `feat/esqueleto`)
 - React + Vite + TypeScript + Tailwind, React Router con `/audit` diferida y sin enlace en la navegación, y TanStack Query haciendo polling a `/api/status`.
 - Build multietapa servido por nginx, con proxy de `/api` al gateway. Solo en `edge`, con el puerto 8080 publicado.
 - **Decisiones abiertas:** versiones de Node y nginx, y contenido del placeholder (una página que muestre el estado del sistema).
@@ -136,12 +136,12 @@ dcic-flix26/
 
 ## Etapa 3: Endurecimiento y cierre
 
-### C10. `test(infra): verificación de redes`
+### C10. `test(infra): verificación de redes` [x]
 
-- `scripts/verify-network.sh`, que prueba desde dentro del contenedor del frontend que `mongo` y `rabbitmq` no resuelven ni son alcanzables.
-- También prueba que los servicios sin acceso a datos tampoco ven Mongo, que solo `LLM-Service` sale a internet, y que 8080 es el único puerto publicado.
-- **Decisiones abiertas:** imagen de utilidades para el test o `docker exec` sobre los contenedores existentes.
-- **Comprobación:** el script termina con código 0 y falla si se agrega una red indebida a un servicio.
+- `scripts/verify_network.py` y wrapper `scripts/verify-network.sh`, que prueban tanto la capa estática declarativa como sondas dinámicas (DNS y TCP directo por IP con controles positivos y negativos).
+- Demuestra que `mongo` y `rabbitmq` no resuelven ni son alcanzables desde el frontend, que los servicios sin acceso a datos no ven Mongo, que solo `llm-service` sale a internet, y que 8080 es el único puerto publicado.
+- Incorpora `.gitattributes` en la raíz para garantizar `eol=lf` en todos los scripts de shell y fuentes.
+- **Comprobación:** la suite corre con 57 pruebas en verde y termina con código de salida 0.
 
 ### C11. `feat(infra): arranque en frío y segundo arranque`
 
