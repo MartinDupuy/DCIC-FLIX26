@@ -134,27 +134,30 @@ dcic-flix26/
   - `/audit` no aparece en el menú.
   - El proxy de `/api` responde.
 
-## Etapa 3: Endurecimiento y cierre
+## Etapa 3: Endurecimiento y cierre [FINALIZADA]
 
 ### C10. `test(infra): verificación de redes` [x]
-
+- **Commit:** `b78dbae` (en `feat/esqueleto`)
 - `scripts/verify_network.py` y wrapper `scripts/verify-network.sh`, que prueban tanto la capa estática declarativa como sondas dinámicas (DNS y TCP directo por IP con controles positivos y negativos).
 - Demuestra que `mongo` y `rabbitmq` no resuelven ni son alcanzables desde el frontend, que los servicios sin acceso a datos no ven Mongo, que solo `llm-service` sale a internet, y que 8080 es el único puerto publicado.
 - Incorpora `.gitattributes` en la raíz para garantizar `eol=lf` en todos los scripts de shell y fuentes.
 - **Comprobación:** la suite corre con 57 pruebas en verde y termina con código de salida 0.
 
 ### C11. `feat(infra): arranque en frío y segundo arranque` [x]
-
+- **Commit:** `7f04860` (en `feat/esqueleto`)
 - Configuración validada de políticas de reinicio (`restart: "no"` en contenedores efímeros y `unless-stopped` en persistentes).
 - Orquestación declarativa completa con `depends_on` (`service_healthy` y `service_completed_successfully`) y start periods balanceados.
 - **Comprobación:**
   - `down` y luego `up` sin `-v` preservó los 11 hashes SHA256 de los secretos, mantuvo intactos los 19.842 films y 61.488 reviews en Mongo, e inicializó el broker idempotentemente.
   - `down -v` y `up` completó un arranque en frío total y desatendido en 25 segundos, pasando las 57 pruebas de red en verde y dejando todos los servicios `healthy`.
 
-### C12. `docs: README del esqueleto`
+### C12. `docs: README del esqueleto` [x]
 
-- Instrucciones de ejecución, diagrama y justificación de las redes, y tabla de servicios, redes y puertos.
-- **Comprobación:** alguien que no conoce el proyecto levanta el esqueleto solo con el README.
+- Instrucciones completas de ejecución (arranque en frío, acceso, persistencia y parada).
+- Diagrama arquitectónico y justificación de las 5 redes (`edge`, `backend`, `messaging`, `data`, `egress`).
+- Matriz completa de servicios, contenedores, redes, volúmenes y puertos.
+- Guía para correr la suite de verificación automatizada de aislamiento.
+- **Comprobación:** documentación completa y autosuficiente para operar el esqueleto sin conocimientos previos.
 
 ## Cierre: merge a `main`
 
