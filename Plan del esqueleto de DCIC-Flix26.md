@@ -152,7 +152,7 @@ dcic-flix26/
   - `down -v` y `up` completó un arranque en frío total y desatendido en 25 segundos, pasando las 57 pruebas de red en verde y dejando todos los servicios `healthy`.
 
 ### C12. `docs: README del esqueleto` [x]
-
+- **Commit:** `3362f6c` (en `feat/esqueleto`)
 - Instrucciones completas de ejecución (arranque en frío, acceso, persistencia y parada).
 - Diagrama arquitectónico y justificación de las 5 redes (`edge`, `backend`, `messaging`, `data`, `egress`).
 - Matriz completa de servicios, contenedores, redes, volúmenes y puertos.
