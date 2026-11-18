@@ -15,6 +15,7 @@ RPC_ERR_NOT_FOUND = "NOT_FOUND"
 RPC_ERR_TIMEOUT = "TIMEOUT"
 RPC_ERR_INTERNAL = "INTERNAL"
 RPC_ERR_VALIDATION_ERROR = "VALIDATION_ERROR"
+RPC_ERR_UNAVAILABLE = "UNAVAILABLE"
 
 
 class RpcError(BaseModel):
@@ -22,6 +23,7 @@ class RpcError(BaseModel):
 
     code: str
     detail: str
+    retryable: bool = False
 
 
 class RpcRequest(BaseMessage):

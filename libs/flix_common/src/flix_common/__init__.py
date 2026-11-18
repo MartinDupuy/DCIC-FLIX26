@@ -64,6 +64,19 @@ from flix_common.contracts.lifecycle import (
     ReviewPersistedEvent,
     ReviewPersistedPayload,
 )
+from flix_common.contracts.llm import (
+    IMPUTATION_MAX_BATCH_SIZE,
+    IMPUTATION_MAX_JUSTIFICATION_LENGTH,
+    IMPUTATION_MAX_TEXT_LENGTH,
+    ImputationFailure,
+    ImputationFailureReason,
+    ImputedRating,
+    LlmImputationRequest,
+    LlmImputationRequestPayload,
+    LlmImputationResponse,
+    LlmImputationResponsePayload,
+    ReviewForImputation,
+)
 from flix_common.health import (
     HealthCheckResponse,
     HealthStatus,
@@ -101,6 +114,7 @@ from flix_common.rpc import (
     RPC_ERR_INTERNAL,
     RPC_ERR_NOT_FOUND,
     RPC_ERR_TIMEOUT,
+    RPC_ERR_UNAVAILABLE,
     RPC_ERR_VALIDATION_ERROR,
     RPC_TIMEOUT_BULK,
     RPC_TIMEOUT_DEFAULT,
@@ -155,6 +169,7 @@ __all__ = [
     "RPC_ERR_TIMEOUT",
     "RPC_ERR_INTERNAL",
     "RPC_ERR_VALIDATION_ERROR",
+    "RPC_ERR_UNAVAILABLE",
     "RpcError",
     "RpcRequest",
     "RpcResponse",
@@ -220,4 +235,16 @@ __all__ = [
     "RecommenderReadyEvent",
     "ReviewPersistedPayload",
     "ReviewPersistedEvent",
+    # Canal de imputación LLM
+    "IMPUTATION_MAX_BATCH_SIZE",
+    "IMPUTATION_MAX_TEXT_LENGTH",
+    "IMPUTATION_MAX_JUSTIFICATION_LENGTH",
+    "ImputationFailureReason",
+    "ReviewForImputation",
+    "ImputedRating",
+    "ImputationFailure",
+    "LlmImputationRequestPayload",
+    "LlmImputationRequest",
+    "LlmImputationResponsePayload",
+    "LlmImputationResponse",
 ]

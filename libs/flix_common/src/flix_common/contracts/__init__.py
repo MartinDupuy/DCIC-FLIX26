@@ -65,6 +65,19 @@ from flix_common.contracts.lifecycle import (
     ReviewPersistedEvent,
     ReviewPersistedPayload,
 )
+from flix_common.contracts.llm import (
+    IMPUTATION_MAX_BATCH_SIZE,
+    IMPUTATION_MAX_JUSTIFICATION_LENGTH,
+    IMPUTATION_MAX_TEXT_LENGTH,
+    ImputationFailure,
+    ImputationFailureReason,
+    ImputedRating,
+    LlmImputationRequest,
+    LlmImputationRequestPayload,
+    LlmImputationResponse,
+    LlmImputationResponsePayload,
+    ReviewForImputation,
+)
 
 __all__ = [
     # Tipos comunes y auditoría
@@ -127,4 +140,16 @@ __all__ = [
     "RecommenderReadyEvent",
     "ReviewPersistedPayload",
     "ReviewPersistedEvent",
+    # Canal de imputación LLM
+    "IMPUTATION_MAX_BATCH_SIZE",
+    "IMPUTATION_MAX_TEXT_LENGTH",
+    "IMPUTATION_MAX_JUSTIFICATION_LENGTH",
+    "ImputationFailureReason",
+    "ReviewForImputation",
+    "ImputedRating",
+    "ImputationFailure",
+    "LlmImputationRequestPayload",
+    "LlmImputationRequest",
+    "LlmImputationResponsePayload",
+    "LlmImputationResponse",
 ]

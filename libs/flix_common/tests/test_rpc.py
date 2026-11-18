@@ -4,6 +4,7 @@ import uuid
 from flix_common.rpc import (
     RPC_ERR_NOT_FOUND,
     RPC_ERR_TIMEOUT,
+    RPC_ERR_UNAVAILABLE,
     RPC_TIMEOUT_BULK,
     RPC_TIMEOUT_DEFAULT,
     RpcError,
@@ -17,12 +18,21 @@ def test_rpc_constants():
     assert RPC_TIMEOUT_BULK == 30
     assert RPC_ERR_NOT_FOUND == "NOT_FOUND"
     assert RPC_ERR_TIMEOUT == "TIMEOUT"
+    assert RPC_ERR_UNAVAILABLE == "UNAVAILABLE"
 
 
 def test_rpc_error_model():
     err = RpcError(code=RPC_ERR_NOT_FOUND, detail="Movie m123 not found")
     assert err.code == "NOT_FOUND"
     assert err.detail == "Movie m123 not found"
+    assert err.retryable is False
+
+    retryable_err = RpcError(
+        code=RPC_ERR_UNAVAILABLE,
+        detail="Provider busy",
+        retryable=True,
+    )
+    assert retryable_err.retryable is True
 
 
 def test_rpc_request_default_correlation_id():
@@ -98,7 +108,11 @@ def test_rpc_response_error():
 
 
 def test_rpc_response_json_roundtrip():
-    err = RpcError(code=RPC_ERR_TIMEOUT, detail="Request timed out")
+    err = RpcError(
+        code=RPC_ERR_TIMEOUT,
+        detail="Request timed out",
+        retryable=True,
+    )
     resp = RpcResponse(
         correlation_id="cid-timeout",
         success=False,
@@ -111,3 +125,4 @@ def test_rpc_response_json_roundtrip():
     assert restored.correlation_id == resp.correlation_id
     assert restored.success is False
     assert restored.error.code == RPC_ERR_TIMEOUT
+    assert restored.error.retryable is True
