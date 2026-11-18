@@ -2,6 +2,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from flix_common.contracts.audit import EntityType
+
 # Nombres de operaciones RPC para data-writer
 OP_UPSERT_MOVIE = "upsert_movie"
 OP_UPSERT_MOVIES_BATCH = "upsert_movies_batch"
@@ -26,6 +28,13 @@ class DeleteReviewsParams(BaseModel):
     """Parámetros para eliminación de reseñas por ID."""
 
     review_ids: list[str]
+
+
+class DeleteEntitiesParams(BaseModel):
+    """Parámetros genéricos para eliminación de entidades por tipo e ID."""
+
+    entity_type: EntityType
+    ids: list[str]
 
 
 class UpdateMovieFieldsParams(BaseModel):

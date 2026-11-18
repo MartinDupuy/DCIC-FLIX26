@@ -1,5 +1,10 @@
 """Contratos de comunicación entre microservicios de DCIC-Flix26."""
 
+from flix_common.contracts.audit import (
+    AuditEntry,
+    CurationState,
+    EntityType,
+)
 from flix_common.contracts.data_reader import (
     OP_COUNT_MOVIES,
     OP_COUNT_REVIEWS,
@@ -37,13 +42,35 @@ from flix_common.contracts.data_writer import (
     OP_UPSERT_MOVIES_BATCH,
     OP_UPSERT_REVIEW,
     OP_UPSERT_REVIEWS_BATCH,
+    DeleteEntitiesParams,
     DeleteMoviesParams,
     DeleteReviewsParams,
     UpdateMovieFieldsParams,
     UpdateReviewFieldsParams,
 )
+from flix_common.contracts.interaction import (
+    InteractionRequest,
+    UserInteraction,
+    UserInteractionPayload,
+)
+from flix_common.contracts.lifecycle import (
+    CleaningDoneEvent,
+    CleaningDonePayload,
+    CleaningProgressEvent,
+    CleaningProgressPayload,
+    DataReadyEvent,
+    DataReadyPayload,
+    RecommenderReadyEvent,
+    RecommenderReadyPayload,
+    ReviewPersistedEvent,
+    ReviewPersistedPayload,
+)
 
 __all__ = [
+    # Tipos comunes y auditoría
+    "EntityType",
+    "AuditEntry",
+    "CurationState",
     # Data reader
     "OP_GET_MOVIES",
     "OP_GET_MOVIE_BY_ID",
@@ -82,6 +109,22 @@ __all__ = [
     "OP_UPDATE_REVIEW_FIELDS",
     "DeleteMoviesParams",
     "DeleteReviewsParams",
+    "DeleteEntitiesParams",
     "UpdateMovieFieldsParams",
     "UpdateReviewFieldsParams",
+    # Interacción
+    "InteractionRequest",
+    "UserInteractionPayload",
+    "UserInteraction",
+    # Ciclo de vida
+    "CleaningProgressPayload",
+    "CleaningProgressEvent",
+    "CleaningDonePayload",
+    "CleaningDoneEvent",
+    "DataReadyPayload",
+    "DataReadyEvent",
+    "RecommenderReadyPayload",
+    "RecommenderReadyEvent",
+    "ReviewPersistedPayload",
+    "ReviewPersistedEvent",
 ]

@@ -1,4 +1,9 @@
 from flix_common import contracts
+from flix_common.contracts.audit import (
+    AuditEntry,
+    CurationState,
+    EntityType,
+)
 from flix_common.contracts.data_reader import (
     OP_COUNT_MOVIES,
     OP_COUNT_REVIEWS,
@@ -36,10 +41,28 @@ from flix_common.contracts.data_writer import (
     OP_UPSERT_MOVIES_BATCH,
     OP_UPSERT_REVIEW,
     OP_UPSERT_REVIEWS_BATCH,
+    DeleteEntitiesParams,
     DeleteMoviesParams,
     DeleteReviewsParams,
     UpdateMovieFieldsParams,
     UpdateReviewFieldsParams,
+)
+from flix_common.contracts.interaction import (
+    InteractionRequest,
+    UserInteraction,
+    UserInteractionPayload,
+)
+from flix_common.contracts.lifecycle import (
+    CleaningDoneEvent,
+    CleaningDonePayload,
+    CleaningProgressEvent,
+    CleaningProgressPayload,
+    DataReadyEvent,
+    DataReadyPayload,
+    RecommenderReadyEvent,
+    RecommenderReadyPayload,
+    ReviewPersistedEvent,
+    ReviewPersistedPayload,
 )
 from flix_common.health import (
     HealthCheckResponse,
@@ -91,6 +114,7 @@ from flix_common.secrets import (
 )
 
 __all__ = [
+    # Secretos y observabilidad
     "load_secret",
     "load_secret_optional",
     "setup_logger",
@@ -98,6 +122,7 @@ __all__ = [
     "HealthStatus",
     "HealthCheckResponse",
     "create_health_response",
+    # Mensajería base y constantes
     "BaseMessage",
     "EXCHANGE_SYSTEM_EVENTS",
     "QUEUE_RAW_DATA",
@@ -123,6 +148,7 @@ __all__ = [
     "RK_REVIEW_PERSISTED",
     "QUEUE_LIFECYCLE_CATALOG",
     "QUEUE_LIFECYCLE_RECOMMENDER",
+    # RPC
     "RPC_TIMEOUT_DEFAULT",
     "RPC_TIMEOUT_BULK",
     "RPC_ERR_NOT_FOUND",
@@ -132,7 +158,13 @@ __all__ = [
     "RpcError",
     "RpcRequest",
     "RpcResponse",
+    # Módulo de contratos
     "contracts",
+    # Tipos comunes y auditoría
+    "EntityType",
+    "AuditEntry",
+    "CurationState",
+    # Contratos data-reader
     "OP_GET_MOVIES",
     "OP_GET_MOVIE_BY_ID",
     "OP_GET_REVIEWS",
@@ -156,6 +188,7 @@ __all__ = [
     "MoviesBatchParams",
     "ReviewsBatchParams",
     "AuditDetailsParams",
+    # Contratos data-writer
     "OP_UPSERT_MOVIE",
     "OP_UPSERT_MOVIES_BATCH",
     "OP_DELETE_MOVIES",
@@ -169,6 +202,22 @@ __all__ = [
     "OP_UPDATE_REVIEW_FIELDS",
     "DeleteMoviesParams",
     "DeleteReviewsParams",
+    "DeleteEntitiesParams",
     "UpdateMovieFieldsParams",
     "UpdateReviewFieldsParams",
+    # Interacción
+    "InteractionRequest",
+    "UserInteractionPayload",
+    "UserInteraction",
+    # Ciclo de vida
+    "CleaningProgressPayload",
+    "CleaningProgressEvent",
+    "CleaningDonePayload",
+    "CleaningDoneEvent",
+    "DataReadyPayload",
+    "DataReadyEvent",
+    "RecommenderReadyPayload",
+    "RecommenderReadyEvent",
+    "ReviewPersistedPayload",
+    "ReviewPersistedEvent",
 ]

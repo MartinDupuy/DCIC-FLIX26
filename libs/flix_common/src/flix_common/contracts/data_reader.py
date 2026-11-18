@@ -2,6 +2,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from flix_common.contracts.audit import EntityType
+
 # Nombres de operaciones RPC para data-reader
 OP_GET_MOVIES = "get_movies"
 OP_GET_MOVIE_BY_ID = "get_movie_by_id"
@@ -80,3 +82,4 @@ class AuditDetailsParams(PaginationParams):
     """Parámetros para consultar el detalle de auditoría."""
 
     anomaly_type: str | None = None
+    entity_type: EntityType | None = None
