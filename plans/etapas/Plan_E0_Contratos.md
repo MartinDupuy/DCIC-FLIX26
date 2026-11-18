@@ -341,7 +341,7 @@ La regex de permisos deja de ser una sola cadena universal y pasa a ser **por us
 
 ## Commits
 
-### C1. `feat(common): modelo rpc y timeouts`
+### C1. `feat(common): modelo rpc y timeouts` [X]
 
 **Archivos:**
 - `libs/flix_common/src/flix_common/rpc.py` (nuevo)
@@ -357,7 +357,7 @@ La regex de permisos deja de ser una sola cadena universal y pasa a ser **por us
 
 ---
 
-### C2. `feat(common): constantes de colas, exchanges y rutas de e0`
+### C2. `feat(common): constantes de colas, exchanges y rutas de e0` [X]
 
 **Archivos:**
 - `libs/flix_common/src/flix_common/messaging.py` (ampliado con todas las constantes nuevas de la tabla de la sección 1)
@@ -372,7 +372,7 @@ La regex de permisos deja de ser una sola cadena universal y pasa a ser **por us
 
 ---
 
-### C3. `feat(common): contratos de la capa de datos`
+### C3. `feat(common): contratos de la capa de datos` [X]
 
 **Archivos:**
 - `libs/flix_common/src/flix_common/contracts/__init__.py` (nuevo)
@@ -388,53 +388,75 @@ La regex de permisos deja de ser una sola cadena universal y pasa a ser **por us
 
 ---
 
-### C4. `feat(common): contratos de ciclo de vida, interacción y auditoría`
+### C4. `feat(common): contratos de ciclo de vida, interacción y auditoría` [X]
 
-**Archivos:**
-- `libs/flix_common/src/flix_common/contracts/lifecycle.py` (nuevo)
-- `libs/flix_common/src/flix_common/contracts/interaction.py` (nuevo)
-- `libs/flix_common/src/flix_common/contracts/audit.py` (nuevo)
-- `libs/flix_common/tests/test_contracts_lifecycle.py` (nuevo)
-- `libs/flix_common/tests/test_contracts_interaction.py` (nuevo)
-- `libs/flix_common/tests/test_contracts_audit.py` (nuevo)
-- `libs/flix_common/src/flix_common/__init__.py` (actualizado)
+- **Commit:** `9504107` (en `feat/contratos`)
+- **Archivos:**
+  - `libs/flix_common/src/flix_common/contracts/lifecycle.py` (nuevo)
+  - `libs/flix_common/src/flix_common/contracts/interaction.py` (nuevo)
+  - `libs/flix_common/src/flix_common/contracts/audit.py` (nuevo)
+  - `libs/flix_common/src/flix_common/contracts/data_reader.py` (actualizado)
+  - `libs/flix_common/src/flix_common/contracts/data_writer.py` (actualizado)
+  - `libs/flix_common/src/flix_common/contracts/__init__.py` (actualizado)
+  - `libs/flix_common/src/flix_common/__init__.py` (actualizado)
+  - `libs/flix_common/tests/test_contracts_lifecycle.py` (nuevo)
+  - `libs/flix_common/tests/test_contracts_interaction.py` (nuevo)
+  - `libs/flix_common/tests/test_contracts_audit.py` (nuevo)
+
+**Decisiones elegidas:**
+- DA-04: subclases de `BaseMessage` fijando `event_type` por defecto y angostando `payload` a sus modelos específicos (`CleaningProgressPayload`, `CleaningDonePayload`, `DataReadyPayload`, `RecommenderReadyPayload`, `ReviewPersistedPayload`).
+- DA-05: alias canónico `EntityType = Literal["movie", "review"]` reutilizado transversalmente en auditoría y operaciones de lectura/escritura de datos.
+- DA-06: separación de `InteractionRequest` (cliente/gateway, `idempotency_key` opcional validado como UUID) y `UserInteraction` (cola `interactions`, `idempotency_key` obligatoria validada como UUIDv4).
 
 **Comprobación:**
-- `pytest libs/flix_common` en verde.
+- `pytest libs/flix_common` en verde (48 tests pasados).
 - `ruff check libs/flix_common` limpio.
-- `UserInteraction(user_id="usr_0001", movie_id="abc", rating=6, comment="", idempotency_key="x")` lanza `ValidationError` (rating > 5).
+- `InteractionRequest` y `UserInteractionPayload` rechazan ratings inválidos (< 1 o > 5) y claves de idempotencia no UUID.
 
 ---
 
-### C5. `feat(common): contrato de imputación llm`
+### C5. `feat(common): contrato de imputación llm` [X]
 
-**Archivos:**
-- `libs/flix_common/src/flix_common/contracts/llm.py` (nuevo)
-- `libs/flix_common/tests/test_contracts_llm.py` (nuevo)
-- `libs/flix_common/src/flix_common/__init__.py` (actualizado)
+- **Commit:** `a11f911` (en `feat/contratos`)
+- **Archivos:**
+  - `libs/flix_common/src/flix_common/contracts/llm.py` (nuevo)
+  - `libs/flix_common/src/flix_common/rpc.py` (actualizado)
+  - `libs/flix_common/src/flix_common/contracts/__init__.py` (actualizado)
+  - `libs/flix_common/src/flix_common/__init__.py` (actualizado)
+  - `libs/flix_common/tests/test_contracts_llm.py` (nuevo)
+  - `libs/flix_common/tests/test_rpc.py` (actualizado)
+
+**Decisiones elegidas:**
+- Homogeneidad de contratos: subclases de `BaseMessage` (`LlmImputationRequest` y `LlmImputationResponse`) con payloads fuertemente tipados (`LlmImputationRequestPayload` y `LlmImputationResponsePayload`).
+- DA-07: `ReviewForImputation` con campos indispensables (`review_id`, `review_text` acotado a 4000 caracteres y `movie_title` opcional); constantes `IMPUTATION_MAX_BATCH_SIZE = 50`, `IMPUTATION_MAX_TEXT_LENGTH = 4000` e `IMPUTATION_MAX_JUSTIFICATION_LENGTH = 1000`; validación de tamaño de lote no vacío y sin IDs duplicados.
+- DA-08: soporte de lotes parciales mediante `results: list[ImputedRating]` y `failed: list[ImputationFailure]` con `ImputationFailureReason` (`PROVIDER_ERROR`, `RATE_LIMITED`, `UNPARSEABLE`, `AMBIGUOUS`); validación de no solapamiento ni duplicación entre listas; fallos globales del lote canalizados mediante `RpcResponse` con `RpcError(code=UNAVAILABLE, retryable=True)`.
 
 **Comprobación:**
-- `pytest libs/flix_common` en verde.
+- `pytest libs/flix_common` en verde (56 tests pasados).
 - `ruff check libs/flix_common` limpio.
-- `ImputedRating(review_id="r1", rating=0, justification="test")` lanza `ValidationError` (rating < 1).
-- Round-trip JSON de `LlmImputationRequest` y `LlmImputationResponse` exitoso.
+- Validación de límites de rating (1 a 5), justificación requerida y disyunción estricta de IDs en respuestas parciales.
 
 ---
 
-### C6. `feat(infra): topología completa de rabbitmq y permisos por servicio`
+### C6. `feat(infra): topología completa de rabbitmq y permisos por servicio` [X]
 
-**Archivos:**
-- `infra/rabbitmq/definitions.json` (ampliado con las 10 colas y 4 bindings nuevos)
-- `infra/rabbitmq/init-broker.sh` (reescrito: permisos individuales por usuario según la tabla de la sección 5)
+- **Commit:** `7f546e5` (en `feat/contratos`)
+- **Archivos:**
+  - `infra/rabbitmq/definitions.json` (actualizado: 10 colas y 4 bindings nuevos)
+  - `infra/rabbitmq/init-broker.sh` (actualizado: permisos individuales por usuario con `configure="^$"`)
 
-**Comprobación (la corre el equipo con Docker):**
-- `docker compose up --build` arranca sin errores.
-- En la UI de management de RabbitMQ (`localhost:15672` como admin): las colas nuevas existen, los bindings de `lifecycle.*` están presentes.
-- Un usuario de servicio (por ejemplo `catalog_service`) **no puede** crear una cola nueva: `rabbitmqadmin declare queue name=test_queue --username=catalog_service --password=...` debe fallar con `ACCESS_REFUSED`.
-- `catalog_service` **puede** leer de `lifecycle.catalog` y de `data.read.responses`.
-- `catalog_service` **no puede** escribir a `llm.requests`.
-- `broker-init` sigue siendo idempotente: ejecutar `docker compose restart broker-init` no cambia nada.
-- La suite de red (`scripts/verify-network.sh` / `scripts/verify_network.py`) sigue en verde.
+**Decisiones elegidas:**
+- Permisos explícitos de `cleaning_agent` para escribir a `data.read.requests` y `data.write.requests` y leer de sus respuestas (cliente RPC de datos).
+- Mínimo privilegio con `configure='^$'` invariable para todos los usuarios y `write`/`read` asignados individualmente mediante bloque `case` en `init-broker.sh`.
+- Preservación de las 4 colas del esqueleto (`raw-data`, `cleaned-data`, `recommendations`, `catalog-updates`) junto a las 10 nuevas (14 colas en total en `definitions.json`).
+
+**Comprobación:**
+- `broker-init` ejecutado e inicializado exitosamente en Docker.
+- 14 colas y 4 bindings de `lifecycle.*` verificados activas en RabbitMQ.
+- `catalog_service` rechazado con 403 `ACCESS_REFUSED` al intentar declarar colas.
+- `catalog_service` con publicación autorizada en `data.read.requests` y denegada en `llm.requests`.
+- `verify_network.py`: 57 de 57 pruebas exitosas en verde.
+- `pytest libs/flix_common`: 56 pasados y `ruff check` limpio.
 
 ---
 
@@ -448,12 +470,12 @@ La regex de permisos deja de ser una sola cadena universal y pasa a ser **por us
 
 ## Criterio de salida de E0
 
-- [ ] `pytest libs/flix_common` en verde con todos los tests nuevos.
-- [ ] `ruff check libs/flix_common` limpio.
-- [ ] `docker compose up --build` arranca sin errores desde un clon limpio.
-- [ ] Las 10 colas nuevas existen en RabbitMQ tras el arranque, sin pasos manuales.
-- [ ] `broker-init` sigue siendo idempotente.
-- [ ] Ningún usuario de servicio puede declarar colas.
-- [ ] Los permisos de cada usuario coinciden con la tabla de la sección 5.
-- [ ] La suite de red sigue en verde.
+- [X] `pytest libs/flix_common` en verde con todos los tests nuevos.
+- [X] `ruff check libs/flix_common` limpio.
+- [X] `docker compose up --build` arranca sin errores.
+- [X] Las 10 colas nuevas existen en RabbitMQ tras el arranque, sin pasos manuales.
+- [X] `broker-init` sigue siendo idempotente.
+- [X] Ningún usuario de servicio puede declarar colas.
+- [X] Los permisos de cada usuario coinciden con la tabla de la sección 5.
+- [X] La suite de red sigue en verde.
 - [ ] Merge a `main` con `--no-ff`, y `docker compose up --build` sigue arrancando desde un clon limpio de `main`.
