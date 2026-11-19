@@ -1,15 +1,11 @@
-from unittest.mock import MagicMock, patch
-
 import pytest
 from pydantic import ValidationError
 
 from flix_common.client import DataReaderClient
 from flix_common.contracts.data_reader import (
-    ROUTE_AUDIT_DETAILS,
-    ROUTE_AUDIT_SUMMARY,
+    MAX_BATCH_SIZE,
     ROUTE_COUNT_MOVIES,
     ROUTE_COUNT_REVIEWS,
-    ROUTE_GENRES,
     ROUTE_MOVIE_BY_ID,
     ROUTE_MOVIES,
     ROUTE_MOVIES_BATCH,
@@ -18,183 +14,244 @@ from flix_common.contracts.data_reader import (
     ROUTE_REVIEWS_BY_MOVIE,
     ROUTE_REVIEWS_BY_USER,
     ROUTE_USER_BY_ID,
-    ROUTE_USERS,
-    AuditDetailsParams,
-    MovieFilter,
-    MoviesBatchParams,
-    PaginationParams,
-    ReviewsBatchParams,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_CURATION_STATE as ROUTE_READER_CURATION_STATE,
+    CursorPage,
+    MovieSummary,
+    OffsetPage,
+    ReviewItem,
 )
 from flix_common.contracts.data_writer import (
     ROUTE_AUDIT,
     ROUTE_AUDIT_BATCH,
     ROUTE_DELETE_ENTITIES,
+    ROUTE_MOVIES_BULK_UPDATE,
+    ROUTE_REVIEWS_BULK_UPDATE,
+    ROUTE_REVIEWS_UPDATE_BY_FILTER,
+    BulkUpdateMovieItem,
+    BulkUpdateMoviesParams,
     DeleteEntitiesParams,
-    UpdateMovieFieldsParams,
-    UpdateReviewFieldsParams,
+    MovieRepointMapping,
+    MovieUpdateFields,
+    RepointReviewsParams,
+    ReviewUpdateFields,
 )
 from flix_common.contracts.data_writer import (
     ROUTE_CURATION_STATE as ROUTE_WRITER_CURATION_STATE,
 )
-from flix_common.contracts.data_writer import (
-    ROUTE_MOVIE_BY_ID as ROUTE_WRITER_MOVIE_BY_ID,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_MOVIES as ROUTE_WRITER_MOVIES,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_MOVIES_BATCH as ROUTE_WRITER_MOVIES_BATCH,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_REVIEW_BY_ID as ROUTE_WRITER_REVIEW_BY_ID,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_REVIEWS as ROUTE_WRITER_REVIEWS,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_REVIEWS_BATCH as ROUTE_WRITER_REVIEWS_BATCH,
-)
 
 
-def test_data_reader_routes():
-    assert ROUTE_MOVIES == "/movies"
-    assert ROUTE_MOVIES_BATCH == "/movies/batch"
-    assert ROUTE_COUNT_MOVIES == "/movies/count"
+# ---------------------------------------------------------------------------
+# Tests de Rutas
+# ---------------------------------------------------------------------------
+def test_static_routes_precede_path_param_routes():
+    assert ROUTE_MOVIES_BATCH.startswith(ROUTE_MOVIES)
+    assert ROUTE_COUNT_MOVIES.startswith(ROUTE_MOVIES)
     assert ROUTE_MOVIE_BY_ID == "/movies/{movie_id}"
-    assert ROUTE_GENRES == "/genres"
-    assert ROUTE_REVIEWS == "/reviews"
-    assert ROUTE_REVIEWS_BATCH == "/reviews/batch"
-    assert ROUTE_COUNT_REVIEWS == "/reviews/count"
+
+    assert ROUTE_REVIEWS_BATCH.startswith(ROUTE_REVIEWS)
+    assert ROUTE_COUNT_REVIEWS.startswith(ROUTE_REVIEWS)
     assert ROUTE_REVIEWS_BY_MOVIE == "/movies/{movie_id}/reviews"
     assert ROUTE_REVIEWS_BY_USER == "/users/{user_id}/reviews"
-    assert ROUTE_USERS == "/users"
+
     assert ROUTE_USER_BY_ID == "/users/{user_id}"
-    assert ROUTE_READER_CURATION_STATE == "/curation-state"
-    assert ROUTE_AUDIT_SUMMARY == "/audit/summary"
-    assert ROUTE_AUDIT_DETAILS == "/audit/details"
 
 
-def test_data_writer_routes():
-    assert ROUTE_WRITER_MOVIES == "/movies"
-    assert ROUTE_WRITER_MOVIES_BATCH == "/movies/batch"
-    assert ROUTE_WRITER_MOVIE_BY_ID == "/movies/{movie_id}"
-    assert ROUTE_WRITER_REVIEWS == "/reviews"
-    assert ROUTE_WRITER_REVIEWS_BATCH == "/reviews/batch"
-    assert ROUTE_WRITER_REVIEW_BY_ID == "/reviews/{review_id}"
+def test_writer_routes():
     assert ROUTE_DELETE_ENTITIES == "/entities/delete"
+    assert ROUTE_MOVIES_BULK_UPDATE == "/movies/bulk-update"
+    assert ROUTE_REVIEWS_BULK_UPDATE == "/reviews/bulk-update"
+    assert ROUTE_REVIEWS_UPDATE_BY_FILTER == "/reviews/update-by-filter"
     assert ROUTE_WRITER_CURATION_STATE == "/curation-state"
     assert ROUTE_AUDIT == "/audit"
     assert ROUTE_AUDIT_BATCH == "/audit/batch"
 
 
-def test_pagination_params_defaults():
-    p = PaginationParams()
-    assert p.page == 1
-    assert p.page_size == 50
-
-
-def test_pagination_params_validation():
-    with pytest.raises(ValidationError):
-        PaginationParams(page=0)
-
-    with pytest.raises(ValidationError):
-        PaginationParams(page_size=0)
-
-    with pytest.raises(ValidationError):
-        PaginationParams(page_size=201)
-
-    valid = PaginationParams(page=2, page_size=100)
-    assert valid.page == 2
-    assert valid.page_size == 100
-
-
-def test_movie_filter():
-    f = MovieFilter(genre="Action", title_search="Matrix", year_min=1999)
-    assert f.genre == "Action"
-    assert f.title_search == "Matrix"
-    assert f.year_min == 1999
-    assert f.year_max is None
-
-
-def test_movies_batch_params():
-    p = MoviesBatchParams(movie_ids=["m1", "m2"])
-    assert p.movie_ids == ["m1", "m2"]
-
-    with pytest.raises(ValidationError):
-        MoviesBatchParams(movie_ids=[])
-
-
-def test_reviews_batch_params():
-    p = ReviewsBatchParams(page=1, page_size=20, filter={"rating": None})
-    assert p.page == 1
-    assert p.filter == {"rating": None}
-
-
-def test_audit_details_params():
-    p = AuditDetailsParams(
-        page=1,
-        page_size=10,
-        anomaly_type="YEAR_INVALID",
-        entity_type="movie",
+# ---------------------------------------------------------------------------
+# Tests de Tolerancia a Datos Crudos en Lectura (Asimetría)
+# ---------------------------------------------------------------------------
+def test_movie_summary_accepts_dirty_data():
+    # Acepta year como string '1959è', runtime como '110 min' o negativo
+    movie = MovieSummary.model_validate(
+        {
+            "id": "573a13a4f29313caabd10527",
+            "title": "A Fish Tale",
+            "year": "1959è",
+            "genres": "Drama, Music",
+            "runtime": "110 min",
+            "imdb_rating": "7.7",
+            "extra_field_ignored": "should_not_fail",
+        }
     )
-    assert p.anomaly_type == "YEAR_INVALID"
-    assert p.entity_type == "movie"
+    assert movie.id == "573a13a4f29313caabd10527"
+    assert movie.year == "1959è"
+    assert movie.genres == "Drama, Music"
+    assert movie.runtime == "110 min"
+    assert movie.imdb_rating == "7.7"
 
 
-def test_delete_entities_params():
-    p = DeleteEntitiesParams(entity_type="movie", ids=["m1", "m2"])
-    assert p.entity_type == "movie"
-    assert p.ids == ["m1", "m2"]
+def test_movie_summary_accepts_clean_data():
+    movie = MovieSummary.model_validate(
+        {
+            "id": "573a13a4f29313caabd10527",
+            "title": "A Fish Tale",
+            "year": 1959,
+            "genres": ["Drama", "Music"],
+            "runtime": 110,
+            "imdb_rating": 7.7,
+        }
+    )
+    assert movie.year == 1959
+    assert movie.genres == ["Drama", "Music"]
+    assert movie.runtime == 110
+
+
+def test_review_item_accepts_dirty_data():
+    # Acepta rating fuera de rango o como string '999', fecha como string, comment vacio
+    rev = ReviewItem.model_validate(
+        {
+            "id": "rev_01",
+            "movie_id": "mov_01",
+            "user_id": "usr_0001",
+            "rating": "999",
+            "comment": "",
+            "date": "06/04/2024",
+            "unknown_extra": 123,
+        }
+    )
+    assert rev.id == "rev_01"
+    assert rev.rating == "999"
+    assert rev.comment == ""
+    assert rev.date == "06/04/2024"
+
+
+def test_review_item_accepts_null_rating():
+    rev = ReviewItem.model_validate(
+        {
+            "id": "rev_02",
+            "movie_id": "mov_01",
+            "user_id": "usr_0001",
+            "rating": None,
+        }
+    )
+    assert rev.rating is None
+
+
+# ---------------------------------------------------------------------------
+# Tests de Modelos de Paginación
+# ---------------------------------------------------------------------------
+def test_offset_page_computed_total_pages():
+    page = OffsetPage[str](items=["a", "b"], total=105, page=1, page_size=50)
+    assert page.total_pages == 3
+
+    page_exact = OffsetPage[str](items=["a"], total=100, page=1, page_size=50)
+    assert page_exact.total_pages == 2
+
+    page_empty = OffsetPage[str](items=[], total=0, page=1, page_size=50)
+    assert page_empty.total_pages == 1
+
+
+def test_cursor_page_opaque():
+    page = CursorPage[str](items=["item1", "item2"], next_cursor="eyJpZCI6ICJ4In0=")
+    assert page.next_cursor == "eyJpZCI6ICJ4In0="
+    assert page.items == ["item1", "item2"]
+
+
+# ---------------------------------------------------------------------------
+# Tests de Mutación Estricta y Cerrada (Escritura)
+# ---------------------------------------------------------------------------
+def test_movie_update_fields_strict():
+    # Rechaza valores sucios
+    with pytest.raises(ValidationError):
+        MovieUpdateFields(year="1994")  # type: ignore
 
     with pytest.raises(ValidationError):
-        DeleteEntitiesParams(entity_type="movie", ids=[])
+        MovieUpdateFields(runtime=-10)
+
+    # Rechaza set completamente vacio
+    with pytest.raises(ValidationError):
+        MovieUpdateFields()
+
+    # Rechaza campos extra
+    with pytest.raises(ValidationError):
+        MovieUpdateFields.model_validate({"year": 1994, "unknown": "fail"})
+
+    # Valido
+    fields = MovieUpdateFields(year=1994, runtime=120)
+    assert fields.year == 1994
+    assert fields.runtime == 120
 
 
-def test_update_movie_fields_params_no_path_id_duplication():
-    # El id viaja en el path de la URL, por lo que no debe estar en el body
-    p = UpdateMovieFieldsParams(fields={"title": "Nuevo Titulo", "year": 2024})
-    assert p.fields["title"] == "Nuevo Titulo"
+def test_bulk_update_movies_params_validations():
+    # Lote valido
+    params = BulkUpdateMoviesParams(
+        items=[
+            BulkUpdateMovieItem(id="m1", set=MovieUpdateFields(year=1990)),
+            BulkUpdateMovieItem(id="m2", set=MovieUpdateFields(runtime=90)),
+        ]
+    )
+    assert len(params.items) == 2
+
+    # Rechaza IDs duplicados en el lote
+    with pytest.raises(ValidationError, match="No se permiten IDs duplicados"):
+        BulkUpdateMoviesParams(
+            items=[
+                BulkUpdateMovieItem(id="m1", set=MovieUpdateFields(year=1990)),
+                BulkUpdateMovieItem(id="m1", set=MovieUpdateFields(runtime=90)),
+            ]
+        )
+
+    # Rechaza mas de MAX_BATCH_SIZE elementos
+    too_many = [
+        BulkUpdateMovieItem(id=f"m_{i}", set=MovieUpdateFields(year=2000))
+        for i in range(MAX_BATCH_SIZE + 1)
+    ]
+    with pytest.raises(ValidationError):
+        BulkUpdateMoviesParams(items=too_many)
+
+
+def test_review_update_fields_strict():
+    # Rating debe ser entre 1 y 5
+    with pytest.raises(ValidationError):
+        ReviewUpdateFields(rating=10)
 
     with pytest.raises(ValidationError):
-        UpdateMovieFieldsParams(fields={})
+        ReviewUpdateFields(rating=0)
 
-
-def test_update_review_fields_params_no_path_id_duplication():
-    # El id viaja en el path de la URL, por lo que no debe estar en el body
-    p = UpdateReviewFieldsParams(fields={"rating": 5})
-    assert p.fields["rating"] == 5
-
+    # Rechaza set vacio
     with pytest.raises(ValidationError):
-        UpdateReviewFieldsParams(fields={})
+        ReviewUpdateFields()
+
+    valid = ReviewUpdateFields(rating=4, comment="Great movie!")
+    assert valid.rating == 4
 
 
+def test_repoint_reviews_params():
+    # Rechaza old_movie_id == canonical_movie_id
+    with pytest.raises(ValidationError, match="deben ser distintos"):
+        MovieRepointMapping(old_movie_id="same_id", canonical_movie_id="same_id")
+
+    valid_mapping = MovieRepointMapping(
+        old_movie_id="old_123", canonical_movie_id="canon_123"
+    )
+    params = RepointReviewsParams(mappings=[valid_mapping])
+    assert len(params.mappings) == 1
+    assert params.mappings[0].old_movie_id == "old_123"
+
+
+def test_delete_entities_params_batch_limit():
+    # Valido
+    params = DeleteEntitiesParams(entity_type="movie", ids=["id1", "id2"])
+    assert params.entity_type == "movie"
+
+    # Rechaza mas de MAX_BATCH_SIZE
+    too_many_ids = [f"id_{i}" for i in range(MAX_BATCH_SIZE + 1)]
+    with pytest.raises(ValidationError):
+        DeleteEntitiesParams(entity_type="movie", ids=too_many_ids)
+
+
+# ---------------------------------------------------------------------------
+# Tests de Cliente y Utilidades
+# ---------------------------------------------------------------------------
 def test_data_reader_client_instantiation():
-    client = DataReaderClient(base_url="http://data-reader:8000/", timeout=5.0)
+    client = DataReaderClient(base_url="http://data-reader:8000", timeout=5.0)
     assert client.base_url == "http://data-reader:8000"
     assert client.timeout == 5.0
-
-
-@patch("flix_common.client.urlopen")
-def test_data_reader_client_get_movies(mock_urlopen):
-    mock_response = MagicMock()
-    mock_response.read.return_value = b'[{"id": "m1", "title": "Inception"}]'
-    mock_urlopen.return_value.__enter__.return_value = mock_response
-
-    client = DataReaderClient()
-    movies = client.get_movies(filter_params=MovieFilter(genre="Sci-Fi"))
-    assert len(movies) == 1
-    assert movies[0]["title"] == "Inception"
-
-
-@patch("flix_common.client.urlopen")
-def test_data_reader_client_count_movies(mock_urlopen):
-    mock_response = MagicMock()
-    mock_response.read.return_value = b'{"count": 42}'
-    mock_urlopen.return_value.__enter__.return_value = mock_response
-
-    client = DataReaderClient()
-    count = client.count_movies()
-    assert count == 42

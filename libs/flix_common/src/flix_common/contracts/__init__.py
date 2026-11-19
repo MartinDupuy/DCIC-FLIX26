@@ -1,72 +1,68 @@
-"""Contratos de comunicación entre microservicios de DCIC-Flix26."""
-
 from flix_common.contracts.audit import (
+    AnomalyType,
     AuditEntry,
+    AuditSummaryResponse,
     CurationState,
     EntityType,
 )
 from flix_common.contracts.data_reader import (
+    MAX_BATCH_SIZE,
     ROUTE_AUDIT_DETAILS,
     ROUTE_AUDIT_SUMMARY,
     ROUTE_COUNT_MOVIES,
     ROUTE_COUNT_REVIEWS,
+    ROUTE_CURATION_STATE,
     ROUTE_GENRES,
+    ROUTE_MOVIE_BY_ID,
+    ROUTE_MOVIES,
+    ROUTE_MOVIES_BATCH,
+    ROUTE_REVIEWS,
+    ROUTE_REVIEWS_BATCH,
     ROUTE_REVIEWS_BY_MOVIE,
     ROUTE_REVIEWS_BY_USER,
     ROUTE_USER_BY_ID,
     ROUTE_USERS,
     AuditDetailsParams,
+    CursorPage,
+    CursorParams,
+    MovieDetail,
     MovieFilter,
     MoviesBatchParams,
+    MovieSummary,
+    OffsetPage,
     PaginationParams,
+    RawDate,
+    RawGenres,
+    RawRating,
+    RawRuntime,
+    RawYear,
+    ReviewItem,
     ReviewsBatchParams,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_CURATION_STATE as ROUTE_READER_CURATION_STATE,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_MOVIE_BY_ID as ROUTE_READER_MOVIE_BY_ID,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_MOVIES as ROUTE_READER_MOVIES,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_MOVIES_BATCH as ROUTE_READER_MOVIES_BATCH,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_REVIEWS as ROUTE_READER_REVIEWS,
-)
-from flix_common.contracts.data_reader import (
-    ROUTE_REVIEWS_BATCH as ROUTE_READER_REVIEWS_BATCH,
+    ReviewSortParams,
+    UserFilterParams,
+    UserSummary,
 )
 from flix_common.contracts.data_writer import (
     ROUTE_AUDIT,
     ROUTE_AUDIT_BATCH,
     ROUTE_DELETE_ENTITIES,
+    ROUTE_MOVIES_BULK_UPDATE,
+    ROUTE_REVIEWS_BULK_UPDATE,
+    ROUTE_REVIEWS_UPDATE_BY_FILTER,
+    BulkUpdateMovieItem,
+    BulkUpdateMoviesParams,
+    BulkUpdateReviewItem,
+    BulkUpdateReviewsParams,
+    BulkWriteResult,
     DeleteEntitiesParams,
+    DeleteResult,
+    MovieRepointMapping,
+    MovieUpdateFields,
+    RepointResult,
+    RepointReviewsParams,
+    ReviewUpdateFields,
     UpdateMovieFieldsParams,
     UpdateReviewFieldsParams,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_CURATION_STATE as ROUTE_WRITER_CURATION_STATE,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_MOVIE_BY_ID as ROUTE_WRITER_MOVIE_BY_ID,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_MOVIES as ROUTE_WRITER_MOVIES,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_MOVIES_BATCH as ROUTE_WRITER_MOVIES_BATCH,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_REVIEW_BY_ID as ROUTE_WRITER_REVIEW_BY_ID,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_REVIEWS as ROUTE_WRITER_REVIEWS,
-)
-from flix_common.contracts.data_writer import (
-    ROUTE_REVIEWS_BATCH as ROUTE_WRITER_REVIEWS_BATCH,
 )
 from flix_common.contracts.interaction import (
     InteractionRequest,
@@ -86,69 +82,85 @@ from flix_common.contracts.lifecycle import (
     ReviewPersistedPayload,
 )
 from flix_common.contracts.llm import (
-    IMPUTATION_MAX_BATCH_SIZE,
-    IMPUTATION_MAX_JUSTIFICATION_LENGTH,
-    IMPUTATION_MAX_TEXT_LENGTH,
-    LLM_ERR_INTERNAL,
-    LLM_ERR_TIMEOUT,
-    LLM_ERR_UNAVAILABLE,
     ImputationFailure,
     ImputationFailureReason,
     ImputedRating,
     LlmBatchError,
     LlmBatchErrorResponse,
     LlmImputationRequest,
-    LlmImputationRequestPayload,
     LlmImputationResponse,
-    LlmImputationResponsePayload,
     ReviewForImputation,
 )
 
 __all__ = [
-    # Tipos comunes y auditoría
-    "EntityType",
+    # audit
+    "AnomalyType",
     "AuditEntry",
+    "AuditSummaryResponse",
     "CurationState",
-    # Data reader - Rutas y Parámetros
-    "ROUTE_READER_MOVIES",
-    "ROUTE_READER_MOVIES_BATCH",
+    "EntityType",
+    # data_reader
+    "MAX_BATCH_SIZE",
+    "ROUTE_MOVIES",
+    "ROUTE_MOVIES_BATCH",
     "ROUTE_COUNT_MOVIES",
-    "ROUTE_READER_MOVIE_BY_ID",
+    "ROUTE_MOVIE_BY_ID",
     "ROUTE_GENRES",
-    "ROUTE_READER_REVIEWS",
-    "ROUTE_READER_REVIEWS_BATCH",
+    "ROUTE_REVIEWS",
+    "ROUTE_REVIEWS_BATCH",
     "ROUTE_COUNT_REVIEWS",
     "ROUTE_REVIEWS_BY_MOVIE",
     "ROUTE_REVIEWS_BY_USER",
     "ROUTE_USERS",
     "ROUTE_USER_BY_ID",
-    "ROUTE_READER_CURATION_STATE",
+    "ROUTE_CURATION_STATE",
     "ROUTE_AUDIT_SUMMARY",
     "ROUTE_AUDIT_DETAILS",
+    "RawYear",
+    "RawRuntime",
+    "RawGenres",
+    "RawRating",
+    "RawDate",
+    "CursorParams",
+    "CursorPage",
     "PaginationParams",
+    "OffsetPage",
     "MovieFilter",
     "MoviesBatchParams",
     "ReviewsBatchParams",
+    "ReviewSortParams",
+    "UserFilterParams",
     "AuditDetailsParams",
-    # Data writer - Rutas y Parámetros
-    "ROUTE_WRITER_MOVIES",
-    "ROUTE_WRITER_MOVIES_BATCH",
-    "ROUTE_WRITER_MOVIE_BY_ID",
-    "ROUTE_WRITER_REVIEWS",
-    "ROUTE_WRITER_REVIEWS_BATCH",
-    "ROUTE_WRITER_REVIEW_BY_ID",
+    "MovieSummary",
+    "MovieDetail",
+    "ReviewItem",
+    "UserSummary",
+    # data_writer
+    "ROUTE_MOVIES_BULK_UPDATE",
+    "ROUTE_REVIEWS_BULK_UPDATE",
+    "ROUTE_REVIEWS_UPDATE_BY_FILTER",
     "ROUTE_DELETE_ENTITIES",
-    "ROUTE_WRITER_CURATION_STATE",
     "ROUTE_AUDIT",
     "ROUTE_AUDIT_BATCH",
+    "BulkWriteResult",
     "DeleteEntitiesParams",
+    "DeleteResult",
+    "MovieUpdateFields",
+    "BulkUpdateMovieItem",
+    "BulkUpdateMoviesParams",
     "UpdateMovieFieldsParams",
+    "ReviewUpdateFields",
+    "BulkUpdateReviewItem",
+    "BulkUpdateReviewsParams",
     "UpdateReviewFieldsParams",
-    # Interacción
+    "MovieRepointMapping",
+    "RepointReviewsParams",
+    "RepointResult",
+    # interaction
     "InteractionRequest",
     "UserInteractionPayload",
     "UserInteraction",
-    # Ciclo de vida
+    # lifecycle
     "CleaningProgressPayload",
     "CleaningProgressEvent",
     "CleaningDonePayload",
@@ -159,21 +171,13 @@ __all__ = [
     "RecommenderReadyEvent",
     "ReviewPersistedPayload",
     "ReviewPersistedEvent",
-    # Canal de imputación LLM
-    "IMPUTATION_MAX_BATCH_SIZE",
-    "IMPUTATION_MAX_TEXT_LENGTH",
-    "IMPUTATION_MAX_JUSTIFICATION_LENGTH",
-    "LLM_ERR_UNAVAILABLE",
-    "LLM_ERR_TIMEOUT",
-    "LLM_ERR_INTERNAL",
-    "ImputationFailureReason",
+    # llm
     "ReviewForImputation",
+    "LlmImputationRequest",
     "ImputedRating",
+    "ImputationFailureReason",
     "ImputationFailure",
+    "LlmImputationResponse",
     "LlmBatchError",
     "LlmBatchErrorResponse",
-    "LlmImputationRequestPayload",
-    "LlmImputationRequest",
-    "LlmImputationResponsePayload",
-    "LlmImputationResponse",
 ]

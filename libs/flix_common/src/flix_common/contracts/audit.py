@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -8,17 +9,33 @@ from pydantic import BaseModel, Field
 EntityType = Literal["movie", "review"]
 
 
+class AnomalyType(StrEnum):
+    """Tipos de anomalías tipadas según los requisitos de curación de §5.1 / §5.3."""
+
+    DUPLICATE_MOVIE = "duplicate_movie"
+    INVALID_YEAR = "invalid_year"
+    INVALID_RUNTIME = "invalid_runtime"
+    UNFORMATTED_GENRES = "unformatted_genres"
+    INVALID_RATING = "invalid_rating"
+    MISSING_RATING = "missing_rating"
+    ORPHAN_REVIEW = "orphan_review"
+    DUPLICATE_REVIEW = "duplicate_review"
+    UNRESOLVABLE_RATING = "unresolvable_rating"
+
+
 class AuditEntry(BaseModel):
     """Registro de una anomalía diagnosticada y saneada por cleaning-agent."""
 
     entry_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    anomaly_type: str = Field(
-        description="Identificador de la anomalía (ej: duplicate_movie, corrupt_year)"
+    anomaly_type: AnomalyType = Field(
+        description="Identificador tipado de la anomalía saneada",
     )
     entity_type: EntityType = Field(
-        description="Tipo de documento afectado ('movie' o 'review')"
+        description="Tipo de documento afectado ('movie' o 'review')",
     )
-    entity_id: str = Field(description="Identificador del documento en MongoDB")
+    entity_id: str = Field(
+        description="Identificador canónico del documento en MongoDB",
+    )
     description: str = Field(description="Explicación legible de la acción tomada")
     before: dict[str, Any] | None = Field(
         default=None,
@@ -32,9 +49,35 @@ class AuditEntry(BaseModel):
         default=None,
         description="Justificación semántica del LLM si intervino en la corrección",
     )
+    run_id: str | None = Field(
+        default=None,
+        description="Identificador informativo de corrida o reintento de curación",
+    )
     timestamp: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
         description="Momento exacto en que se registró la operación de auditoría",
+    )
+
+
+class AuditSummaryResponse(BaseModel):
+    """Resumen consolidado de auditoría para el tablero y métricas macro (§5.3)."""
+
+    total_anomalies: int = Field(
+        ge=0,
+        description="Total general de anomalías detectadas y saneadas",
+    )
+    by_type: dict[str, int] = Field(
+        default_factory=dict,
+        description="Conteo agrupado por tipo de anomalía",
+    )
+    by_entity: dict[str, int] = Field(
+        default_factory=dict,
+        description="Conteo agrupado por entidad (movie/review)",
+    )
+    unresolvable_reviews_count: int = Field(
+        default=0,
+        ge=0,
+        description="Cantidad de reseñas que el LLM no pudo imputar",
     )
 
 
