@@ -5,10 +5,6 @@ from flix_common.messaging import (
     EXCHANGE_SYSTEM_EVENTS,
     QUEUE_CATALOG_UPDATES,
     QUEUE_CLEANED_DATA,
-    QUEUE_DATA_READ_REQUESTS,
-    QUEUE_DATA_READ_RESPONSES,
-    QUEUE_DATA_WRITE_REQUESTS,
-    QUEUE_DATA_WRITE_RESPONSES,
     QUEUE_INTERACTIONS,
     QUEUE_INTERACTIONS_DLQ,
     QUEUE_LIFECYCLE_CATALOG,
@@ -40,13 +36,6 @@ def test_messaging_constants_skeleton():
     assert ROUTING_KEY_CLEANED_DATA == "data.cleaned"
     assert ROUTING_KEY_RECOMMENDATIONS == "data.recommendations"
     assert ROUTING_KEY_CATALOG_UPDATES == "data.catalog"
-
-
-def test_messaging_constants_rpc():
-    assert QUEUE_DATA_READ_REQUESTS == "data.read.requests"
-    assert QUEUE_DATA_READ_RESPONSES == "data.read.responses"
-    assert QUEUE_DATA_WRITE_REQUESTS == "data.write.requests"
-    assert QUEUE_DATA_WRITE_RESPONSES == "data.write.responses"
 
 
 def test_messaging_constants_llm():

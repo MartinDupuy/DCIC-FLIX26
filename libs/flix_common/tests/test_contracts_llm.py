@@ -7,9 +7,12 @@ from flix_common.contracts.llm import (
     IMPUTATION_MAX_BATCH_SIZE,
     IMPUTATION_MAX_JUSTIFICATION_LENGTH,
     IMPUTATION_MAX_TEXT_LENGTH,
+    LLM_ERR_UNAVAILABLE,
     ImputationFailure,
     ImputationFailureReason,
     ImputedRating,
+    LlmBatchError,
+    LlmBatchErrorResponse,
     LlmImputationRequest,
     LlmImputationRequestPayload,
     LlmImputationResponse,
@@ -17,7 +20,6 @@ from flix_common.contracts.llm import (
     ReviewForImputation,
 )
 from flix_common.messaging import BaseMessage
-from flix_common.rpc import RPC_ERR_UNAVAILABLE, RpcError, RpcResponse
 
 
 def test_llm_constants():
@@ -192,19 +194,19 @@ def test_llm_imputation_roundtrip():
     assert typed_resp.payload.results[0].rating == 5
 
 
-def test_llm_global_failure_rpc_response():
-    # Caso de fallo de todo el lote usando RpcResponse con UNAVAILABLE
-    err = RpcError(
-        code=RPC_ERR_UNAVAILABLE,
+def test_llm_batch_error_response():
+    # Caso de fallo de todo el lote usando LlmBatchErrorResponse con UNAVAILABLE
+    err = LlmBatchError(
+        code=LLM_ERR_UNAVAILABLE,
         detail="Proveedor LLM no responde tras reintentos",
         retryable=True,
     )
-    rpc_resp = RpcResponse(
-        correlation_id="corr_batch_100",
+    resp = LlmBatchErrorResponse(
+        batch_id="batch_100",
         success=False,
         error=err,
     )
-    assert rpc_resp.success is False
-    assert rpc_resp.error is not None
-    assert rpc_resp.error.code == "UNAVAILABLE"
-    assert rpc_resp.error.retryable is True
+    assert resp.batch_id == "batch_100"
+    assert resp.success is False
+    assert resp.error.code == "UNAVAILABLE"
+    assert resp.error.retryable is True

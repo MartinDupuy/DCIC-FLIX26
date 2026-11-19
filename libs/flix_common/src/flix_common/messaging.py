@@ -19,12 +19,6 @@ ROUTING_KEY_CLEANED_DATA = "data.cleaned"
 ROUTING_KEY_RECOMMENDATIONS = "data.recommendations"
 ROUTING_KEY_CATALOG_UPDATES = "data.catalog"
 
-# Colas RPC de la capa de datos
-QUEUE_DATA_READ_REQUESTS = "data.read.requests"
-QUEUE_DATA_READ_RESPONSES = "data.read.responses"
-QUEUE_DATA_WRITE_REQUESTS = "data.write.requests"
-QUEUE_DATA_WRITE_RESPONSES = "data.write.responses"
-
 # Colas del canal de imputación LLM (D5)
 QUEUE_LLM_REQUESTS = "llm.requests"
 QUEUE_LLM_RESPONSES = "llm.responses"
