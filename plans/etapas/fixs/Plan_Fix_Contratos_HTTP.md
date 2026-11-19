@@ -8,26 +8,44 @@
 
 ## 1. Fundamentos y Principios de la Arquitectura Simplificada
 
-1. **HTTP interno para operaciones síncronas/inmediatas:**
+1. **Delimitación estricta de flujos (HTTP vs RabbitMQ):**
+   - **HTTP interno (síncrono/inmediato):**
+     * Consultas de catálogo y lecturas generales de datos (`catalog-service`, `recommender-service`, `user-service` hacia `data-reader`).
+     * Lecturas masivas y escrituras masivas durante la fase de curación y limpieza (`cleaning-agent` hacia `data-reader` y `data-writer`).
+     * Consultas de auditoría e inspección (`/audit/summary`, `/audit/details`, `/curation-state`).
+   - **RabbitMQ (asíncrono/desacoplado):**
+     * Ingesta asíncrona de interacciones de usuario: `user-service` publica en la cola `interactions`, `data-writer` consume y redirige a `interactions.dlq` si falla el procesamiento.
+     * Eventos de ciclo de vida (`system.events` exchange topic): `cleaning-agent` publica `lifecycle.cleaning.*` y `lifecycle.data.ready`; `recommender-service` publica `lifecycle.recommender.ready`; `data-writer` publica `lifecycle.review.persisted`.
+     * Canal asíncrono de inferencia/imputación de reseñas: `cleaning-agent` publica en `llm.requests` y consume de `llm.responses` provistas por `llm-service`.
+     * Colas del esqueleto (`raw-data`, `cleaned-data`, `recommendations`, `catalog-updates`).
+
+2. **Acceso a datos y riesgo de mínimo privilegio:**
    - `data-reader` (puerto 8000, FastAPI): único componente autorizado para consultar MongoDB.
-   - `data-writer` (puerto 8000, FastAPI): único componente autorizado para escribir/actualizar MongoDB y promover colecciones.
-   - Ambos servicios son accesibles mediante HTTP en la red Docker `messaging`, compartida con `catalog-service`, `recommender-service`, `user-service` y `cleaning-agent`.
-2. **RabbitMQ para eventos, notificaciones y trabajo asíncrono:**
-   - Exchange de tópicos `system.events`: eventos de ciclo de vida (`lifecycle.cleaning.*`, `lifecycle.data.ready`, `lifecycle.recommender.ready`, `lifecycle.review.persisted`).
-   - Ingesta de interacciones: cola `interactions` y su respectiva `interactions.dlq`.
-   - Canal asíncrono de imputación LLM: `llm.requests` y `llm.responses`.
-   - Colas del esqueleto (`raw-data`, `cleaned-data`, `recommendations`, `catalog-updates`).
+   - `data-writer` (puerto 8000, FastAPI): único componente autorizado para escribir/actualizar MongoDB.
+   - Ambos servicios se encuentran en la red Docker `messaging`.
+   - **Aceptación de riesgo de red:** Dado que Docker no provee control de acceso HTTP nativo dentro de una misma red interna (`messaging`), cualquier servicio en dicha red tiene alcance de red hacia `data-writer`. Se acepta este riesgo en pos de la simplicidad operativa frente al RPC, mitigado por:
+     * La delimitación explícita de endpoints mínimos en `data-writer`.
+     * La ausencia de endpoints de riesgo no consolidados (se posterga promoción de colecciones staging hasta consensuar su diseño).
+     * El borrado unificado únicamente vía `POST /entities/delete` por `EntityType` e IDs explícitos.
+     * Los servicios de consumo regular (`catalog`, `recommender`, `user`) solo consumen `data-reader` y no llaman a `data-writer`.
+
 3. **Eliminación del overhead innecesario:**
    - Desaparición de las colas `data.read.requests`, `data.read.responses`, `data.write.requests` y `data.write.responses`.
    - Eliminación del sobre `RpcRequest` (con `correlation_id` y `reply_to`) para datos, aprovechando semántica REST, códigos de estado HTTP nativos y modelos Pydantic como esquemas de validación de FastAPI.
+   - Provisión de un cliente tipado compartido `DataReaderClient` en `flix_common` para centralizar y homogeneizar las llamadas HTTP al lector sin duplicar lógica en cada servicio.
 
 ---
 
 ## 2. Decisiones Técnicas del Plan
 
-### D-HTTP-01: Rutas canónicas HTTP en contratos de datos
-- **Propuesta:** Reemplazar las constantes `OP_*` de nombres de operación RPC por rutas canónicas HTTP (`ROUTE_*`) en `contracts/data_reader.py` y `contracts/data_writer.py`.
-- **Efecto:** Mantiene los mismos modelos Pydantic (`MovieFilter`, `PaginationParams`, `DeleteMoviesParams`, etc.) como schemas de entrada y salida para FastAPI, garantizando que el contrato esté fuertemente tipado.
+### D-HTTP-01: Rutas canónicas HTTP en contratos de datos y eliminación de redundancias
+- **Propuesta:** Reemplazar las constantes `OP_*` de nombres de operación RPC por rutas canónicas HTTP (`ROUTE_*`) en `contracts/data_reader.py` y `contracts/data_writer.py`, con las siguientes correcciones:
+  * **Ordenamiento estricto:** Rutas fijas como `/movies/batch` y `/movies/count` se declaran y configuran antes de rutas parametrizadas como `/movies/{movie_id}` para evitar colisiones de path en FastAPI.
+  * **Borrado genérico unificado:** Se elimina el uso de DELETE con cuerpo y se reemplaza por `POST /entities/delete` con `DeleteEntitiesParams` (`entity_type` e `ids`), descartando borrados específicos por colección.
+  * **Descarte de promoción de staging:** Se excluye `/collections/promote` hasta que la decisión de staging esté cerrada en etapas posteriores.
+  * **Eliminación de IDs duplicados en modelos:** Los modelos cuyos IDs ya viajan en el path de la URL eliminan dicho campo (se eliminan `MovieByIdParams`, `UserByIdParams` y las redundancias de `ReviewsByMovieParams` / `ReviewsByUserParams`; `UpdateMovieFieldsParams` y `UpdateReviewFieldsParams` contienen únicamente `fields: dict[str, Any]`).
+  * **Cliente tipado compartido:** Se incorpora `DataReaderClient` en `flix_common` para encapsular las llamadas HTTP hacia `data-reader` y evitar código duplicado entre los microservicios.
+- **Efecto:** Rutas REST limpias, sin colisiones de ruteo, sin duplicación de identificadores entre path y body, y cliente centralizado reusable.
 
 ### D-HTTP-02: Destino de la infraestructura RPC (`flix_common/rpc.py`)
 - **Propuesta:** Al no existir RPC general en el sistema, eliminar `flix_common/rpc.py` y `test_rpc.py`. En su lugar, el soporte de error global del lote LLM (DA-08) se incorpora de forma nativa en `contracts/llm.py` (`LlmBatchErrorResponse` o modelo equivalente). Los errores de la capa de datos pasan a modelarse con códigos de estado HTTP y respuestas JSON estándar de FastAPI.
@@ -73,18 +91,21 @@
 
 ---
 
-### C2: `refactor(common): transformar contratos de datos a rutas http internas`
+### C2: `refactor(common): transformar contratos de datos a rutas http internas` [X]
 
-- **Archivos a modificar:**
-  - `libs/flix_common/src/flix_common/contracts/data_reader.py`: transformar `OP_*` en rutas canónicas `ROUTE_*` de endpoints HTTP REST (`/movies`, `/movies/{movie_id}`, `/reviews`, `/users`, `/stats`, `/audit/summary`, etc.). Mantener todos los esquemas Pydantic (`PaginationParams`, `MovieFilter`, `ReviewsByMovieParams`, etc.).
-  - `libs/flix_common/src/flix_common/contracts/data_writer.py`: transformar `OP_*` en rutas canónicas `ROUTE_*` (`/movies`, `/reviews`, `/entities`, `/bulk-upsert`, `/collections/promote`, etc.). Mantener todos los esquemas Pydantic (`DeleteMoviesParams`, `UpdateMovieFieldsParams`, etc.).
-  - `libs/flix_common/src/flix_common/contracts/__init__.py`: actualizar re-exports.
-  - `libs/flix_common/src/flix_common/__init__.py`: actualizar re-exports.
-  - `libs/flix_common/tests/test_contracts_data.py`: actualizar tests verificando las constantes de rutas y la validación de los modelos Pydantic correspondientes.
-- **Criterios de Aceptación (Tests obligatorios):**
-  1. `pytest libs/flix_common` pasa al 100% (verde, 0 fallos).
-  2. `ruff check libs/flix_common` completamente limpio.
-  3. Cada operación de lectura y escritura tiene una ruta canónica definida como constante y modelos Pydantic asociados para query/body/response.
+- **Commit:** `9a54501` (en `fix/contratos`)
+- **Archivos modificados/creados:**
+  - `libs/flix_common/src/flix_common/contracts/data_reader.py`: transformar `OP_*` en rutas canónicas `ROUTE_*` de endpoints HTTP REST con ordenamiento estricto (`/movies/batch` y `/movies/count` antes de `/movies/{movie_id}`). Eliminados modelos redundantes `MovieByIdParams`, `UserByIdParams`, `ReviewsByMovieParams`, `ReviewsByUserParams`.
+  - `libs/flix_common/src/flix_common/contracts/data_writer.py`: transformar `OP_*` en rutas canónicas `ROUTE_*`, unificado borrado en `ROUTE_DELETE_ENTITIES = "/entities/delete"`, descartada promoción de colecciones, y actualizados `UpdateMovieFieldsParams` y `UpdateReviewFieldsParams` para contener únicamente `fields: dict[str, Any]`.
+  - `libs/flix_common/src/flix_common/client.py`: creado `DataReaderClient` tipado con biblioteca estándar (`urllib`).
+  - `libs/flix_common/src/flix_common/contracts/__init__.py`: re-exports actualizados.
+  - `libs/flix_common/src/flix_common/__init__.py`: re-exports actualizados e incluido `DataReaderClient`.
+  - `libs/flix_common/tests/test_contracts_data.py`: tests actualizados verificando rutas, ausencia de duplicación de ID, borrado genérico y cliente tipado.
+- **Criterios de Aceptación superados:**
+  1. `python -m pytest libs/flix_common` pasa al 100% (54 pasados en 0.23s).
+  2. `python -m ruff check libs/flix_common` completamente limpio.
+  3. Las rutas estáticas preceden a las rutas con path parameter.
+  4. Los modelos de actualización y borrado no duplican parámetros del path.
 
 ---
 
