@@ -20,13 +20,13 @@ curl -s -f -u "admin:$ADMIN_PASS" -H "Content-Type: application/json" -X POST \
 
 echo "[broker-init] Creando usuarios de servicios y configurando permisos con minimo privilegio..."
 
+# Nota: data_reader no figura en SERVICE_USERS (DA-15: solo atiende consultas HTTP internas)
 SERVICE_USERS="
 catalog_service
 recommender_service
 user_service
 llm_service
 cleaning_agent
-data_reader
 data_writer
 "
 
@@ -47,34 +47,33 @@ for user in $SERVICE_USERS; do
         -d "$user_payload" > /dev/null
 
     # Asignar permisos estrictos de minimo privilegio (configure='^$' para todos)
+    # En RabbitMQ:
+    # - write evalua el exchange destino (el default exchange "" es rechazado para todos).
+    # - read evalua la cola desde la que se consume.
     case "$user" in
-        data_reader)
-            write_regex="^(data\.read\.responses)$"
-            read_regex="^(data\.read\.requests)$"
-            ;;
         data_writer)
-            write_regex="^(data\.write\.responses|system\.events|interactions\.dlq)$"
-            read_regex="^(data\.write\.requests|interactions)$"
+            write_regex="^(system\.events|interactions)$"
+            read_regex="^(interactions)$"
             ;;
         cleaning_agent)
-            write_regex="^(system\.events|llm\.requests|data\.read\.requests|data\.write\.requests)$"
-            read_regex="^(llm\.responses|data\.read\.responses|data\.write\.responses)$"
+            write_regex="^(system\.events|llm)$"
+            read_regex="^(llm\.responses)$"
             ;;
         llm_service)
-            write_regex="^(llm\.responses)$"
+            write_regex="^(llm)$"
             read_regex="^(llm\.requests)$"
             ;;
         catalog_service)
-            write_regex="^(data\.read\.requests)$"
-            read_regex="^(data\.read\.responses|lifecycle\.catalog)$"
+            write_regex="^$"
+            read_regex="^(lifecycle\.catalog)$"
             ;;
         recommender_service)
-            write_regex="^(system\.events|data\.read\.requests)$"
-            read_regex="^(data\.read\.responses|lifecycle\.recommender)$"
+            write_regex="^(system\.events)$"
+            read_regex="^(lifecycle\.recommender)$"
             ;;
         user_service)
-            write_regex="^(interactions|data\.read\.requests)$"
-            read_regex="^(data\.read\.responses)$"
+            write_regex="^(interactions)$"
+            read_regex="^$"
             ;;
         *)
             echo "[broker-init] Error: Usuario desconocido $user"

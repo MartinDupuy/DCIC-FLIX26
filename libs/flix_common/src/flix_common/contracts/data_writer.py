@@ -1,51 +1,54 @@
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from flix_common.contracts.audit import EntityType
 
-# Nombres de operaciones RPC para data-writer
-OP_UPSERT_MOVIE = "upsert_movie"
-OP_UPSERT_MOVIES_BATCH = "upsert_movies_batch"
-OP_DELETE_MOVIES = "delete_movies"
-OP_UPSERT_REVIEW = "upsert_review"
-OP_UPSERT_REVIEWS_BATCH = "upsert_reviews_batch"
-OP_DELETE_REVIEWS = "delete_reviews"
-OP_SET_CURATION_STATE = "set_curation_state"
-OP_SAVE_AUDIT_ENTRY = "save_audit_entry"
-OP_SAVE_AUDIT_ENTRIES_BATCH = "save_audit_entries_batch"
-OP_UPDATE_MOVIE_FIELDS = "update_movie_fields"
-OP_UPDATE_REVIEW_FIELDS = "update_review_fields"
+# Rutas canónicas HTTP para data-writer
+# Nota: La promoción de colecciones queda descartada hasta definir staging
+# en etapas posteriores.
+ROUTE_MOVIES = "/movies"
+ROUTE_MOVIES_BATCH = "/movies/batch"
+ROUTE_MOVIE_BY_ID = "/movies/{movie_id}"
 
+ROUTE_REVIEWS = "/reviews"
+ROUTE_REVIEWS_BATCH = "/reviews/batch"
+ROUTE_REVIEW_BY_ID = "/reviews/{review_id}"
 
-class DeleteMoviesParams(BaseModel):
-    """Parámetros para eliminación de películas por ID."""
+# Borrado genérico unificado por POST para evitar DELETE con cuerpo en HTTP
+ROUTE_DELETE_ENTITIES = "/entities/delete"
 
-    movie_ids: list[str]
-
-
-class DeleteReviewsParams(BaseModel):
-    """Parámetros para eliminación de reseñas por ID."""
-
-    review_ids: list[str]
+ROUTE_CURATION_STATE = "/curation-state"
+ROUTE_AUDIT = "/audit"
+ROUTE_AUDIT_BATCH = "/audit/batch"
 
 
 class DeleteEntitiesParams(BaseModel):
-    """Parámetros genéricos para eliminación de entidades por tipo e ID."""
+    """Parámetros genéricos para eliminación de entidades por tipo e IDs."""
 
     entity_type: EntityType
-    ids: list[str]
+    ids: list[str] = Field(min_length=1, description="Lista de IDs a eliminar")
 
 
 class UpdateMovieFieldsParams(BaseModel):
-    """Parámetros para actualización parcial de campos de una película."""
+    """Parámetros para actualización parcial de campos de una película.
 
-    movie_id: str
-    fields: dict[str, Any]
+    El movie_id viaja exclusivamente en el path (/movies/{movie_id}).
+    """
+
+    fields: dict[str, Any] = Field(
+        min_length=1,
+        description="Diccionario de campos y nuevos valores a actualizar",
+    )
 
 
 class UpdateReviewFieldsParams(BaseModel):
-    """Parámetros para actualización parcial de campos de una reseña."""
+    """Parámetros para actualización parcial de campos de una reseña.
 
-    review_id: str
-    fields: dict[str, Any]
+    El review_id viaja exclusivamente en el path (/reviews/{review_id}).
+    """
+
+    fields: dict[str, Any] = Field(
+        min_length=1,
+        description="Diccionario de campos y nuevos valores a actualizar",
+    )

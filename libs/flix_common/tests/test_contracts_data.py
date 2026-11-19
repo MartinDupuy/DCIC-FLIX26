@@ -1,78 +1,93 @@
+from unittest.mock import MagicMock, patch
+
 import pytest
 from pydantic import ValidationError
 
+from flix_common.client import DataReaderClient
 from flix_common.contracts.data_reader import (
-    OP_COUNT_MOVIES,
-    OP_COUNT_REVIEWS,
-    OP_GET_AUDIT_DETAILS,
-    OP_GET_AUDIT_SUMMARY,
-    OP_GET_CURATION_STATE,
-    OP_GET_GENRES,
-    OP_GET_MOVIE_BY_ID,
-    OP_GET_MOVIES,
-    OP_GET_MOVIES_BATCH,
-    OP_GET_REVIEWS,
-    OP_GET_REVIEWS_BATCH,
-    OP_GET_REVIEWS_BY_USER,
-    OP_GET_USER_BY_ID,
-    OP_GET_USERS,
+    ROUTE_AUDIT_DETAILS,
+    ROUTE_AUDIT_SUMMARY,
+    ROUTE_COUNT_MOVIES,
+    ROUTE_COUNT_REVIEWS,
+    ROUTE_GENRES,
+    ROUTE_MOVIE_BY_ID,
+    ROUTE_MOVIES,
+    ROUTE_MOVIES_BATCH,
+    ROUTE_REVIEWS,
+    ROUTE_REVIEWS_BATCH,
+    ROUTE_REVIEWS_BY_MOVIE,
+    ROUTE_REVIEWS_BY_USER,
+    ROUTE_USER_BY_ID,
+    ROUTE_USERS,
     AuditDetailsParams,
-    MovieByIdParams,
     MovieFilter,
     MoviesBatchParams,
     PaginationParams,
-    ReviewsByMovieParams,
-    ReviewsByUserParams,
-    UserByIdParams,
+    ReviewsBatchParams,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_CURATION_STATE as ROUTE_READER_CURATION_STATE,
 )
 from flix_common.contracts.data_writer import (
-    OP_DELETE_MOVIES,
-    OP_DELETE_REVIEWS,
-    OP_SAVE_AUDIT_ENTRIES_BATCH,
-    OP_SAVE_AUDIT_ENTRY,
-    OP_SET_CURATION_STATE,
-    OP_UPDATE_MOVIE_FIELDS,
-    OP_UPDATE_REVIEW_FIELDS,
-    OP_UPSERT_MOVIE,
-    OP_UPSERT_MOVIES_BATCH,
-    OP_UPSERT_REVIEW,
-    OP_UPSERT_REVIEWS_BATCH,
-    DeleteMoviesParams,
-    DeleteReviewsParams,
+    ROUTE_AUDIT,
+    ROUTE_AUDIT_BATCH,
+    ROUTE_DELETE_ENTITIES,
+    DeleteEntitiesParams,
     UpdateMovieFieldsParams,
     UpdateReviewFieldsParams,
 )
+from flix_common.contracts.data_writer import (
+    ROUTE_CURATION_STATE as ROUTE_WRITER_CURATION_STATE,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_MOVIE_BY_ID as ROUTE_WRITER_MOVIE_BY_ID,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_MOVIES as ROUTE_WRITER_MOVIES,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_MOVIES_BATCH as ROUTE_WRITER_MOVIES_BATCH,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_REVIEW_BY_ID as ROUTE_WRITER_REVIEW_BY_ID,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_REVIEWS as ROUTE_WRITER_REVIEWS,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_REVIEWS_BATCH as ROUTE_WRITER_REVIEWS_BATCH,
+)
 
 
-def test_data_reader_constants():
-    assert OP_GET_MOVIES == "get_movies"
-    assert OP_GET_MOVIE_BY_ID == "get_movie_by_id"
-    assert OP_GET_REVIEWS == "get_reviews"
-    assert OP_GET_REVIEWS_BY_USER == "get_reviews_by_user"
-    assert OP_GET_USERS == "get_users"
-    assert OP_GET_USER_BY_ID == "get_user_by_id"
-    assert OP_GET_CURATION_STATE == "get_curation_state"
-    assert OP_GET_AUDIT_SUMMARY == "get_audit_summary"
-    assert OP_GET_AUDIT_DETAILS == "get_audit_details"
-    assert OP_GET_MOVIES_BATCH == "get_movies_batch"
-    assert OP_GET_REVIEWS_BATCH == "get_reviews_batch"
-    assert OP_COUNT_MOVIES == "count_movies"
-    assert OP_COUNT_REVIEWS == "count_reviews"
-    assert OP_GET_GENRES == "get_genres"
+def test_data_reader_routes():
+    assert ROUTE_MOVIES == "/movies"
+    assert ROUTE_MOVIES_BATCH == "/movies/batch"
+    assert ROUTE_COUNT_MOVIES == "/movies/count"
+    assert ROUTE_MOVIE_BY_ID == "/movies/{movie_id}"
+    assert ROUTE_GENRES == "/genres"
+    assert ROUTE_REVIEWS == "/reviews"
+    assert ROUTE_REVIEWS_BATCH == "/reviews/batch"
+    assert ROUTE_COUNT_REVIEWS == "/reviews/count"
+    assert ROUTE_REVIEWS_BY_MOVIE == "/movies/{movie_id}/reviews"
+    assert ROUTE_REVIEWS_BY_USER == "/users/{user_id}/reviews"
+    assert ROUTE_USERS == "/users"
+    assert ROUTE_USER_BY_ID == "/users/{user_id}"
+    assert ROUTE_READER_CURATION_STATE == "/curation-state"
+    assert ROUTE_AUDIT_SUMMARY == "/audit/summary"
+    assert ROUTE_AUDIT_DETAILS == "/audit/details"
 
 
-def test_data_writer_constants():
-    assert OP_UPSERT_MOVIE == "upsert_movie"
-    assert OP_UPSERT_MOVIES_BATCH == "upsert_movies_batch"
-    assert OP_DELETE_MOVIES == "delete_movies"
-    assert OP_UPSERT_REVIEW == "upsert_review"
-    assert OP_UPSERT_REVIEWS_BATCH == "upsert_reviews_batch"
-    assert OP_DELETE_REVIEWS == "delete_reviews"
-    assert OP_SET_CURATION_STATE == "set_curation_state"
-    assert OP_SAVE_AUDIT_ENTRY == "save_audit_entry"
-    assert OP_SAVE_AUDIT_ENTRIES_BATCH == "save_audit_entries_batch"
-    assert OP_UPDATE_MOVIE_FIELDS == "update_movie_fields"
-    assert OP_UPDATE_REVIEW_FIELDS == "update_review_fields"
+def test_data_writer_routes():
+    assert ROUTE_WRITER_MOVIES == "/movies"
+    assert ROUTE_WRITER_MOVIES_BATCH == "/movies/batch"
+    assert ROUTE_WRITER_MOVIE_BY_ID == "/movies/{movie_id}"
+    assert ROUTE_WRITER_REVIEWS == "/reviews"
+    assert ROUTE_WRITER_REVIEWS_BATCH == "/reviews/batch"
+    assert ROUTE_WRITER_REVIEW_BY_ID == "/reviews/{review_id}"
+    assert ROUTE_DELETE_ENTITIES == "/entities/delete"
+    assert ROUTE_WRITER_CURATION_STATE == "/curation-state"
+    assert ROUTE_AUDIT == "/audit"
+    assert ROUTE_AUDIT_BATCH == "/audit/batch"
 
 
 def test_pagination_params_defaults():
@@ -103,45 +118,83 @@ def test_movie_filter():
     assert f.year_min == 1999
     assert f.year_max is None
 
-    empty = MovieFilter()
-    assert empty.genre is None
+
+def test_movies_batch_params():
+    p = MoviesBatchParams(movie_ids=["m1", "m2"])
+    assert p.movie_ids == ["m1", "m2"]
+
+    with pytest.raises(ValidationError):
+        MoviesBatchParams(movie_ids=[])
 
 
-def test_data_reader_param_models():
-    m_by_id = MovieByIdParams(movie_id="m123")
-    assert m_by_id.movie_id == "m123"
-
-    rev_by_m = ReviewsByMovieParams(movie_id="m123", page=2, page_size=20)
-    assert rev_by_m.movie_id == "m123"
-    assert rev_by_m.page == 2
-    assert rev_by_m.page_size == 20
-
-    rev_by_u = ReviewsByUserParams(user_id="usr_0001")
-    assert rev_by_u.user_id == "usr_0001"
-    assert rev_by_u.page == 1
-
-    u_by_id = UserByIdParams(user_id="usr_0001")
-    assert u_by_id.user_id == "usr_0001"
-
-    batch = MoviesBatchParams(movie_ids=["m1", "m2"])
-    assert batch.movie_ids == ["m1", "m2"]
-
-    audit_params = AuditDetailsParams(anomaly_type="corrupt_year", page=1, page_size=25)
-    assert audit_params.anomaly_type == "corrupt_year"
-    assert audit_params.page_size == 25
+def test_reviews_batch_params():
+    p = ReviewsBatchParams(page=1, page_size=20, filter={"rating": None})
+    assert p.page == 1
+    assert p.filter == {"rating": None}
 
 
-def test_data_writer_param_models():
-    del_m = DeleteMoviesParams(movie_ids=["m1", "m2"])
-    assert del_m.movie_ids == ["m1", "m2"]
+def test_audit_details_params():
+    p = AuditDetailsParams(
+        page=1,
+        page_size=10,
+        anomaly_type="YEAR_INVALID",
+        entity_type="movie",
+    )
+    assert p.anomaly_type == "YEAR_INVALID"
+    assert p.entity_type == "movie"
 
-    del_r = DeleteReviewsParams(review_ids=["r1"])
-    assert del_r.review_ids == ["r1"]
 
-    up_m = UpdateMovieFieldsParams(movie_id="m1", fields={"year": 1994})
-    assert up_m.movie_id == "m1"
-    assert up_m.fields == {"year": 1994}
+def test_delete_entities_params():
+    p = DeleteEntitiesParams(entity_type="movie", ids=["m1", "m2"])
+    assert p.entity_type == "movie"
+    assert p.ids == ["m1", "m2"]
 
-    up_r = UpdateReviewFieldsParams(review_id="r1", fields={"rating": 4})
-    assert up_r.review_id == "r1"
-    assert up_r.fields == {"rating": 4}
+    with pytest.raises(ValidationError):
+        DeleteEntitiesParams(entity_type="movie", ids=[])
+
+
+def test_update_movie_fields_params_no_path_id_duplication():
+    # El id viaja en el path de la URL, por lo que no debe estar en el body
+    p = UpdateMovieFieldsParams(fields={"title": "Nuevo Titulo", "year": 2024})
+    assert p.fields["title"] == "Nuevo Titulo"
+
+    with pytest.raises(ValidationError):
+        UpdateMovieFieldsParams(fields={})
+
+
+def test_update_review_fields_params_no_path_id_duplication():
+    # El id viaja en el path de la URL, por lo que no debe estar en el body
+    p = UpdateReviewFieldsParams(fields={"rating": 5})
+    assert p.fields["rating"] == 5
+
+    with pytest.raises(ValidationError):
+        UpdateReviewFieldsParams(fields={})
+
+
+def test_data_reader_client_instantiation():
+    client = DataReaderClient(base_url="http://data-reader:8000/", timeout=5.0)
+    assert client.base_url == "http://data-reader:8000"
+    assert client.timeout == 5.0
+
+
+@patch("flix_common.client.urlopen")
+def test_data_reader_client_get_movies(mock_urlopen):
+    mock_response = MagicMock()
+    mock_response.read.return_value = b'[{"id": "m1", "title": "Inception"}]'
+    mock_urlopen.return_value.__enter__.return_value = mock_response
+
+    client = DataReaderClient()
+    movies = client.get_movies(filter_params=MovieFilter(genre="Sci-Fi"))
+    assert len(movies) == 1
+    assert movies[0]["title"] == "Inception"
+
+
+@patch("flix_common.client.urlopen")
+def test_data_reader_client_count_movies(mock_urlopen):
+    mock_response = MagicMock()
+    mock_response.read.return_value = b'{"count": 42}'
+    mock_urlopen.return_value.__enter__.return_value = mock_response
+
+    client = DataReaderClient()
+    count = client.count_movies()
+    assert count == 42

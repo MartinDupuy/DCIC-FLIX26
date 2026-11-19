@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, model_validator
@@ -8,6 +9,11 @@ from flix_common.messaging import BaseMessage
 IMPUTATION_MAX_BATCH_SIZE = 50
 IMPUTATION_MAX_TEXT_LENGTH = 4000
 IMPUTATION_MAX_JUSTIFICATION_LENGTH = 1000
+
+# Códigos estándar de error para fallos globales de lote LLM
+LLM_ERR_UNAVAILABLE = "UNAVAILABLE"
+LLM_ERR_TIMEOUT = "TIMEOUT"
+LLM_ERR_INTERNAL = "INTERNAL"
 
 
 class ImputationFailureReason(StrEnum):
@@ -113,3 +119,27 @@ class LlmImputationResponse(BaseMessage):
     source: str = "llm-service"
     event_type: str = "llm.imputation.response"
     payload: LlmImputationResponsePayload
+
+
+class LlmBatchError(BaseModel):
+    """Detalle de un fallo global que impide procesar el lote completo."""
+
+    code: str = Field(
+        description="Código de error de fallo de lote (ej. UNAVAILABLE)",
+    )
+    detail: str = Field(description="Descripción técnica legible del fallo")
+    retryable: bool = Field(
+        default=False,
+        description="Indica si el lote puede reintentarse",
+    )
+
+
+class LlmBatchErrorResponse(BaseModel):
+    """Respuesta emitida cuando el lote completo de imputación falla."""
+
+    batch_id: str
+    success: bool = False
+    error: LlmBatchError
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )

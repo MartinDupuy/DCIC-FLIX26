@@ -16,7 +16,6 @@ recommender_service_password
 user_service_password
 llm_service_password
 cleaning_agent_password
-data_reader_password
 data_writer_password
 "
 

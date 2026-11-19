@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 
 # Exchanges
 EXCHANGE_SYSTEM_EVENTS = "system.events"
+EXCHANGE_INTERACTIONS = "interactions"
+EXCHANGE_LLM = "llm"
 
 # Colas estándar del esqueleto
 QUEUE_RAW_DATA = "raw-data"
@@ -18,12 +20,6 @@ ROUTING_KEY_RAW_DATA = "data.raw"
 ROUTING_KEY_CLEANED_DATA = "data.cleaned"
 ROUTING_KEY_RECOMMENDATIONS = "data.recommendations"
 ROUTING_KEY_CATALOG_UPDATES = "data.catalog"
-
-# Colas RPC de la capa de datos
-QUEUE_DATA_READ_REQUESTS = "data.read.requests"
-QUEUE_DATA_READ_RESPONSES = "data.read.responses"
-QUEUE_DATA_WRITE_REQUESTS = "data.write.requests"
-QUEUE_DATA_WRITE_RESPONSES = "data.write.responses"
 
 # Colas del canal de imputación LLM (D5)
 QUEUE_LLM_REQUESTS = "llm.requests"

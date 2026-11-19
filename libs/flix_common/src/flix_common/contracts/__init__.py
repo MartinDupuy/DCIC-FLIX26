@@ -6,47 +6,67 @@ from flix_common.contracts.audit import (
     EntityType,
 )
 from flix_common.contracts.data_reader import (
-    OP_COUNT_MOVIES,
-    OP_COUNT_REVIEWS,
-    OP_GET_AUDIT_DETAILS,
-    OP_GET_AUDIT_SUMMARY,
-    OP_GET_CURATION_STATE,
-    OP_GET_GENRES,
-    OP_GET_MOVIE_BY_ID,
-    OP_GET_MOVIES,
-    OP_GET_MOVIES_BATCH,
-    OP_GET_REVIEWS,
-    OP_GET_REVIEWS_BATCH,
-    OP_GET_REVIEWS_BY_USER,
-    OP_GET_USER_BY_ID,
-    OP_GET_USERS,
+    ROUTE_AUDIT_DETAILS,
+    ROUTE_AUDIT_SUMMARY,
+    ROUTE_COUNT_MOVIES,
+    ROUTE_COUNT_REVIEWS,
+    ROUTE_GENRES,
+    ROUTE_REVIEWS_BY_MOVIE,
+    ROUTE_REVIEWS_BY_USER,
+    ROUTE_USER_BY_ID,
+    ROUTE_USERS,
     AuditDetailsParams,
-    MovieByIdParams,
     MovieFilter,
     MoviesBatchParams,
     PaginationParams,
     ReviewsBatchParams,
-    ReviewsByMovieParams,
-    ReviewsByUserParams,
-    UserByIdParams,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_CURATION_STATE as ROUTE_READER_CURATION_STATE,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_MOVIE_BY_ID as ROUTE_READER_MOVIE_BY_ID,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_MOVIES as ROUTE_READER_MOVIES,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_MOVIES_BATCH as ROUTE_READER_MOVIES_BATCH,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_REVIEWS as ROUTE_READER_REVIEWS,
+)
+from flix_common.contracts.data_reader import (
+    ROUTE_REVIEWS_BATCH as ROUTE_READER_REVIEWS_BATCH,
 )
 from flix_common.contracts.data_writer import (
-    OP_DELETE_MOVIES,
-    OP_DELETE_REVIEWS,
-    OP_SAVE_AUDIT_ENTRIES_BATCH,
-    OP_SAVE_AUDIT_ENTRY,
-    OP_SET_CURATION_STATE,
-    OP_UPDATE_MOVIE_FIELDS,
-    OP_UPDATE_REVIEW_FIELDS,
-    OP_UPSERT_MOVIE,
-    OP_UPSERT_MOVIES_BATCH,
-    OP_UPSERT_REVIEW,
-    OP_UPSERT_REVIEWS_BATCH,
+    ROUTE_AUDIT,
+    ROUTE_AUDIT_BATCH,
+    ROUTE_DELETE_ENTITIES,
     DeleteEntitiesParams,
-    DeleteMoviesParams,
-    DeleteReviewsParams,
     UpdateMovieFieldsParams,
     UpdateReviewFieldsParams,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_CURATION_STATE as ROUTE_WRITER_CURATION_STATE,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_MOVIE_BY_ID as ROUTE_WRITER_MOVIE_BY_ID,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_MOVIES as ROUTE_WRITER_MOVIES,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_MOVIES_BATCH as ROUTE_WRITER_MOVIES_BATCH,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_REVIEW_BY_ID as ROUTE_WRITER_REVIEW_BY_ID,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_REVIEWS as ROUTE_WRITER_REVIEWS,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_REVIEWS_BATCH as ROUTE_WRITER_REVIEWS_BATCH,
 )
 from flix_common.contracts.interaction import (
     InteractionRequest,
@@ -69,9 +89,14 @@ from flix_common.contracts.llm import (
     IMPUTATION_MAX_BATCH_SIZE,
     IMPUTATION_MAX_JUSTIFICATION_LENGTH,
     IMPUTATION_MAX_TEXT_LENGTH,
+    LLM_ERR_INTERNAL,
+    LLM_ERR_TIMEOUT,
+    LLM_ERR_UNAVAILABLE,
     ImputationFailure,
     ImputationFailureReason,
     ImputedRating,
+    LlmBatchError,
+    LlmBatchErrorResponse,
     LlmImputationRequest,
     LlmImputationRequestPayload,
     LlmImputationResponse,
@@ -84,44 +109,38 @@ __all__ = [
     "EntityType",
     "AuditEntry",
     "CurationState",
-    # Data reader
-    "OP_GET_MOVIES",
-    "OP_GET_MOVIE_BY_ID",
-    "OP_GET_REVIEWS",
-    "OP_GET_REVIEWS_BY_USER",
-    "OP_GET_USERS",
-    "OP_GET_USER_BY_ID",
-    "OP_GET_CURATION_STATE",
-    "OP_GET_AUDIT_SUMMARY",
-    "OP_GET_AUDIT_DETAILS",
-    "OP_GET_MOVIES_BATCH",
-    "OP_GET_REVIEWS_BATCH",
-    "OP_COUNT_MOVIES",
-    "OP_COUNT_REVIEWS",
-    "OP_GET_GENRES",
+    # Data reader - Rutas y Parámetros
+    "ROUTE_READER_MOVIES",
+    "ROUTE_READER_MOVIES_BATCH",
+    "ROUTE_COUNT_MOVIES",
+    "ROUTE_READER_MOVIE_BY_ID",
+    "ROUTE_GENRES",
+    "ROUTE_READER_REVIEWS",
+    "ROUTE_READER_REVIEWS_BATCH",
+    "ROUTE_COUNT_REVIEWS",
+    "ROUTE_REVIEWS_BY_MOVIE",
+    "ROUTE_REVIEWS_BY_USER",
+    "ROUTE_USERS",
+    "ROUTE_USER_BY_ID",
+    "ROUTE_READER_CURATION_STATE",
+    "ROUTE_AUDIT_SUMMARY",
+    "ROUTE_AUDIT_DETAILS",
     "PaginationParams",
     "MovieFilter",
-    "MovieByIdParams",
-    "ReviewsByMovieParams",
-    "ReviewsByUserParams",
-    "UserByIdParams",
     "MoviesBatchParams",
     "ReviewsBatchParams",
     "AuditDetailsParams",
-    # Data writer
-    "OP_UPSERT_MOVIE",
-    "OP_UPSERT_MOVIES_BATCH",
-    "OP_DELETE_MOVIES",
-    "OP_UPSERT_REVIEW",
-    "OP_UPSERT_REVIEWS_BATCH",
-    "OP_DELETE_REVIEWS",
-    "OP_SET_CURATION_STATE",
-    "OP_SAVE_AUDIT_ENTRY",
-    "OP_SAVE_AUDIT_ENTRIES_BATCH",
-    "OP_UPDATE_MOVIE_FIELDS",
-    "OP_UPDATE_REVIEW_FIELDS",
-    "DeleteMoviesParams",
-    "DeleteReviewsParams",
+    # Data writer - Rutas y Parámetros
+    "ROUTE_WRITER_MOVIES",
+    "ROUTE_WRITER_MOVIES_BATCH",
+    "ROUTE_WRITER_MOVIE_BY_ID",
+    "ROUTE_WRITER_REVIEWS",
+    "ROUTE_WRITER_REVIEWS_BATCH",
+    "ROUTE_WRITER_REVIEW_BY_ID",
+    "ROUTE_DELETE_ENTITIES",
+    "ROUTE_WRITER_CURATION_STATE",
+    "ROUTE_AUDIT",
+    "ROUTE_AUDIT_BATCH",
     "DeleteEntitiesParams",
     "UpdateMovieFieldsParams",
     "UpdateReviewFieldsParams",
@@ -144,10 +163,15 @@ __all__ = [
     "IMPUTATION_MAX_BATCH_SIZE",
     "IMPUTATION_MAX_TEXT_LENGTH",
     "IMPUTATION_MAX_JUSTIFICATION_LENGTH",
+    "LLM_ERR_UNAVAILABLE",
+    "LLM_ERR_TIMEOUT",
+    "LLM_ERR_INTERNAL",
     "ImputationFailureReason",
     "ReviewForImputation",
     "ImputedRating",
     "ImputationFailure",
+    "LlmBatchError",
+    "LlmBatchErrorResponse",
     "LlmImputationRequestPayload",
     "LlmImputationRequest",
     "LlmImputationResponsePayload",
