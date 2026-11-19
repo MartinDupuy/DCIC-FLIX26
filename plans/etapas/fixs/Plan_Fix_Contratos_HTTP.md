@@ -55,20 +55,21 @@
 
 ## 3. Desglose de Commits y Criterios de Aceptación (Tests)
 
-### C1: `refactor(common): eliminar colas rpc e integrar errores llm en contratos`
+### C1: `refactor(common): eliminar colas rpc e integrar errores llm en contratos` [X]
 
-- **Archivos a modificar/eliminar:**
+- **Commit:** `ce5ee9d` (en `fix/contratos`)
+- **Archivos modificados/eliminados:**
   - `libs/flix_common/src/flix_common/messaging.py`: eliminar `QUEUE_DATA_READ_REQUESTS`, `QUEUE_DATA_READ_RESPONSES`, `QUEUE_DATA_WRITE_REQUESTS`, `QUEUE_DATA_WRITE_RESPONSES`.
   - `libs/flix_common/src/flix_common/contracts/llm.py`: incorporar modelo de error global del lote (`LlmBatchErrorResponse` / `LlmBatchError`) para independizar el canal LLM de `rpc.py`.
-  - `libs/flix_common/src/flix_common/rpc.py`: eliminar.
+  - `libs/flix_common/src/flix_common/rpc.py`: eliminado.
   - `libs/flix_common/src/flix_common/__init__.py`: remover exports de RPC y de colas RPC eliminadas.
   - `libs/flix_common/tests/test_messaging.py`: eliminar asserts sobre las 4 colas RPC.
-  - `libs/flix_common/tests/test_rpc.py`: eliminar.
+  - `libs/flix_common/tests/test_rpc.py`: eliminado.
   - `libs/flix_common/tests/test_contracts_llm.py`: actualizar assertions de fallo global de lote sin depender de `rpc.py`.
-- **Criterios de Aceptación (Tests obligatorios):**
-  1. `pytest libs/flix_common` pasa al 100% (verde, 0 fallos).
-  2. `ruff check libs/flix_common` completamente limpio.
-  3. No quedan referencias huérfanas a `flix_common.rpc` en la librería ni en los tests.
+- **Criterios de Aceptación superados:**
+  1. `python -m pytest libs/flix_common` pasa al 100% (47 pasados en 0.31s).
+  2. `python -m ruff check libs/flix_common` completamente limpio.
+  3. Cero referencias residuales a `flix_common.rpc` o colas RPC de datos.
 
 ---
 
