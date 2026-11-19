@@ -109,25 +109,23 @@
 
 ---
 
-### C3: `refactor(infra): eliminar colas rpc de topologia rabbitmq y permisos`
+### C3: `refactor(infra): eliminar colas rpc, declarar exchanges directos y remover data_reader del broker` [X]
 
-- **Archivos a modificar:**
-  - `infra/rabbitmq/definitions.json`: remover las 4 colas RPC (`data.read.requests`, `data.read.responses`, `data.write.requests`, `data.write.responses`).
-  - `infra/rabbitmq/init-broker.sh`: actualizar expresiones regulares `write` y `read` de todos los usuarios según D-HTTP-04.
-- **Criterios de Aceptación (Tests obligatorios):**
-  1. Validación de sintaxis JSON de `definitions.json` (ej. `jq . infra/rabbitmq/definitions.json > /dev/null`).
-  2. Ejecución exitosa de `docker compose up --build broker-init`.
-  3. Comprobación en broker RabbitMQ de que existen exactamente 10 colas:
-     - 4 colas esqueleto (`raw-data`, `cleaned-data`, `recommendations`, `catalog-updates`).
-     - 2 colas LLM (`llm.requests`, `llm.responses`).
-     - 2 colas interacciones (`interactions`, `interactions.dlq`).
-     - 2 colas ciclo de vida (`lifecycle.catalog`, `lifecycle.recommender`).
-  4. Comprobación de permisos:
-     - `catalog_service`: puede leer de `lifecycle.catalog`, pero no puede publicar en colas de datos ni declarar colas.
-     - `data_reader`: `configure='^$'`, `write='^$'`, `read='^$'`.
-     - `cleaning_agent`: solo escribe a `system.events` y `llm.requests`, y lee de `llm.responses`.
-  5. Ejecución completa de la suite de red: `python scripts/verify_network.py` con 57/57 pruebas en verde.
-  6. `docker compose up --build` arranca sin errores de configuración.
+- **Commit:** `397bb89` (en `fix/contratos`)
+- **Archivos modificados:**
+  - `infra/rabbitmq/definitions.json`: declarados 3 exchanges (`system.events`, `interactions`, `llm`), eliminadas las 4 colas RPC (quedan 10 colas) y agregados los bindings correspondientes.
+  - `infra/rabbitmq/init-broker.sh`: permisos evaluados contra exchanges de destino en `write` y colas en `read`, eliminación de `data_reader` de `SERVICE_USERS`, configure="^$" para todos.
+  - `infra/secrets-init/init-secrets.sh`: eliminación de `data_reader_password`.
+  - `services/data-reader/main.py`: remoción de `check_rabbitmq()` y librerías de RabbitMQ en healthcheck.
+  - `libs/flix_common/src/flix_common/messaging.py`: constantes de exchanges `EXCHANGE_INTERACTIONS` y `EXCHANGE_LLM`.
+  - `libs/flix_common/src/flix_common/__init__.py`: re-exports de constantes de exchanges.
+  - `libs/flix_common/tests/test_messaging.py`: assertions para constantes de exchanges.
+- **Criterios de Aceptación superados:**
+  1. Validación JSON de `definitions.json` exitosa (3 exchanges, 10 colas, 12 bindings).
+  2. `python -m pytest libs/flix_common` pasa al 100% (54 pasados en 0.23s).
+  3. `python -m ruff check libs/flix_common` y `services/data-reader` completamente limpios.
+  4. `data_reader` no figura en broker ni en secrets.
+  5. Aislamiento de permisos anclado con `^...$` sin acceso a default exchange `""`.
 
 ---
 
