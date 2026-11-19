@@ -460,6 +460,45 @@ La regex de permisos deja de ser una sola cadena universal y pasa a ser **por us
 
 ---
 
+## Simplificación de la Arquitectura de Comunicación (`fix/contratos`)
+
+En la rama `fix/contratos`, se refinó la arquitectura de comunicación para superar las limitaciones y la sobrecarga operativa de implementar RPC sobre RabbitMQ para consultas de datos síncronas.
+
+### 1. Principio rector de la simplificación
+- **HTTP interno REST (síncrono/inmediato):** Consultas de lectura y escrituras masivas canalizadas directamente vía FastAPI en el puerto 8000 de `data-reader` y `data-writer` sobre la red `messaging`.
+  - Se eliminó la infraestructura de `flix_common/rpc.py`.
+  - Rutas canónicas estáticas declaradas antes de rutas con parámetros de path (`/movies/batch` y `/movies/count` antes de `/movies/{movie_id}`) para evitar colisiones en FastAPI.
+  - Borrado unificado genérico vía `POST /entities/delete` con `DeleteEntitiesParams(entity_type, ids)`, eliminando DELETE con cuerpo.
+  - Eliminación de campos de ID redundantes en los modelos de request body cuyos IDs ya viajan en el path de la URL (`UpdateMovieFieldsParams`, `UpdateReviewFieldsParams`).
+  - Provisión de `DataReaderClient` en `flix_common.client` (cero dependencias externas, estándar `urllib`) para centralizar el acceso a datos.
+- **RabbitMQ (asíncrono/desacoplado):** Reservado estrictamente para flujos asíncronos:
+  - Exchange `system.events` (topic) para eventos de ciclo de vida (`lifecycle.*`).
+  - Exchange `interactions` (direct) para ingesta de votos/reseñas hacia `interactions` e `interactions.dlq`.
+  - Exchange `llm` (direct) para inferencia/imputación de reseñas entre `cleaning-agent` y `llm-service` (`llm.requests` y `llm.responses`).
+  - Colas del esqueleto (`raw-data`, `cleaned-data`, `recommendations`, `catalog-updates`).
+
+### 2. Topología final de RabbitMQ
+- **3 Exchanges declarados:** `system.events` (topic), `interactions` (direct), `llm` (direct).
+- **10 Colas declaradas:** 4 de esqueleto, 2 de interacciones (`interactions`, `interactions.dlq`), 2 de imputación (`llm.requests`, `llm.responses`), y 2 de ciclo de vida (`lifecycle.catalog`, `lifecycle.recommender`).
+- **Eliminación de colas RPC de datos:** `data.read.requests`, `data.read.responses`, `data.write.requests`, `data.write.responses` eliminadas.
+
+### 3. Matriz de permisos estricta por exchange y cola (`init-broker.sh`)
+La directiva `write` evalúa contra el exchange de publicación. Al no conceder permisos sobre el exchange por defecto (`""`), la publicación al exchange por defecto queda rechazada para todos los servicios. `configure="^$"` invariable.
+`data_reader` no figura como usuario de RabbitMQ (DA-15).
+
+| Usuario del broker | `configure` | `write` (Exchange) | `read` (Cola) |
+|---|---|---|---|
+| `data_writer` | `^$` | `^(system\.events\|interactions)$` | `^(interactions)$` |
+| `cleaning_agent` | `^$` | `^(system\.events\|llm)$` | `^(llm\.responses)$` |
+| `llm_service` | `^$` | `^(llm)$` | `^(llm\.requests)$` |
+| `catalog_service` | `^$` | `^$` | `^(lifecycle\.catalog)$` |
+| `recommender_service` | `^$` | `^(system\.events)$` | `^(lifecycle\.recommender)$` |
+| `user_service` | `^$` | `^(interactions)$` | `^$` |
+
+El detalle de ejecución de los commits de esta refactorización se encuentra en [Plan_Fix_Contratos_HTTP.md](fixs/Plan_Fix_Contratos_HTTP.md).
+
+---
+
 ## Resumen de riesgos
 
 | Riesgo | Mitigación |

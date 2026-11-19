@@ -129,14 +129,14 @@
 
 ---
 
-### C4: `docs(plan): documentar arquitectura de comunicacion simplificada en plan e0`
+### C4: `docs(plan): documentar arquitectura de comunicacion simplificada en plan e0` [X]
 
-- **Archivos a modificar:**
-  - `plans/etapas/Plan_E0_Contratos.md`: actualizar el plan general de contratos documentando la decisión de simplificación HTTP interno + RabbitMQ asíncrono, el inventario final de colas (10) y el inventario de rutas HTTP internas de datos.
-  - `plans/Plan_de_desarrollo_de_microservicios_DCIC-Flix26.md`: actualizar referencias si aplica.
-- **Criterios de Aceptación (Tests obligatorios):**
-  1. Revisión de coherencia documental: el plan refleja con precisión el estado del código y la infraestructura.
-  2. `git status` limpio y listo para el proceso de integración.
+- **Archivos modificados:**
+  - `plans/etapas/Plan_E0_Contratos.md`: actualizado con la sección de simplificación de comunicación HTTP interno + RabbitMQ, nueva topología de 3 exchanges, 10 colas, bindings directos, matriz de permisos de mínimo privilegio y remoción de `data_reader`.
+  - `plans/etapas/fixs/Plan_Fix_Contratos_HTTP.md`: cierre de todas las tareas y trazabilidad de commits.
+- **Criterios de Aceptación superados:**
+  1. Coherencia documental plena entre los planes y el código de infraestructura y contratos.
+  2. Todos los puntos y comprobaciones de la rama completados.
 
 ---
 
