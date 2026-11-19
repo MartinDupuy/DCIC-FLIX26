@@ -1,0 +1,190 @@
+import json
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from flix_common.contracts.data_reader import (
+    ROUTE_AUDIT_DETAILS,
+    ROUTE_AUDIT_SUMMARY,
+    ROUTE_COUNT_MOVIES,
+    ROUTE_COUNT_REVIEWS,
+    ROUTE_CURATION_STATE,
+    ROUTE_GENRES,
+    ROUTE_MOVIE_BY_ID,
+    ROUTE_MOVIES,
+    ROUTE_MOVIES_BATCH,
+    ROUTE_REVIEWS,
+    ROUTE_REVIEWS_BATCH,
+    ROUTE_REVIEWS_BY_MOVIE,
+    ROUTE_REVIEWS_BY_USER,
+    ROUTE_USER_BY_ID,
+    ROUTE_USERS,
+    AuditDetailsParams,
+    MovieFilter,
+    MoviesBatchParams,
+    PaginationParams,
+    ReviewsBatchParams,
+)
+
+
+class DataReaderClientError(Exception):
+    """Excepción base para errores de comunicación con data-reader."""
+
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class DataReaderClient:
+    """Cliente HTTP tipado para el servicio data-reader."""
+
+    def __init__(
+        self,
+        base_url: str = "http://data-reader:8000",
+        timeout: float = 10.0,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        query_params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> Any:
+        url = f"{self.base_url}{path}"
+        if query_params:
+            clean_params = {k: v for k, v in query_params.items() if v is not None}
+            if clean_params:
+                url = f"{url}?{urlencode(clean_params)}"
+
+        data = None
+        headers = {"Accept": "application/json"}
+        if json_body is not None:
+            data = json.dumps(json_body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        req = Request(url=url, data=data, headers=headers, method=method)
+
+        try:
+            with urlopen(req, timeout=self.timeout) as resp:
+                resp_data = resp.read().decode("utf-8")
+                if not resp_data:
+                    return None
+                return json.loads(resp_data)
+        except HTTPError as e:
+            if e.code == 404:
+                return None
+            body = e.read().decode("utf-8", errors="replace")
+            raise DataReaderClientError(
+                f"Error HTTP {e.code} desde data-reader: {body}",
+                status_code=e.code,
+            ) from e
+        except URLError as e:
+            raise DataReaderClientError(
+                f"Fallo de conexión hacia data-reader ({url}): {e.reason}"
+            ) from e
+
+    def get_movies(
+        self,
+        filter_params: MovieFilter | None = None,
+        pagination: PaginationParams | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if filter_params:
+            params.update(filter_params.model_dump(exclude_none=True))
+        if pagination:
+            params.update(pagination.model_dump(exclude_none=True))
+        return self._request("GET", ROUTE_MOVIES, query_params=params) or []
+
+    def get_movie_by_id(self, movie_id: str) -> dict[str, Any] | None:
+        path = ROUTE_MOVIE_BY_ID.format(movie_id=movie_id)
+        return self._request("GET", path)
+
+    def get_movies_batch(self, movie_ids: list[str]) -> list[dict[str, Any]]:
+        payload = MoviesBatchParams(movie_ids=movie_ids).model_dump()
+        return self._request("POST", ROUTE_MOVIES_BATCH, json_body=payload) or []
+
+    def count_movies(self) -> int:
+        res = self._request("GET", ROUTE_COUNT_MOVIES)
+        if isinstance(res, int):
+            return res
+        if isinstance(res, dict):
+            return res.get("count", 0)
+        return 0
+
+    def get_genres(self) -> list[str]:
+        return self._request("GET", ROUTE_GENRES) or []
+
+    def get_reviews(
+        self,
+        pagination: PaginationParams | None = None,
+    ) -> list[dict[str, Any]]:
+        params = pagination.model_dump(exclude_none=True) if pagination else {}
+        return self._request("GET", ROUTE_REVIEWS, query_params=params) or []
+
+    def get_reviews_by_movie(
+        self,
+        movie_id: str,
+        pagination: PaginationParams | None = None,
+    ) -> list[dict[str, Any]]:
+        path = ROUTE_REVIEWS_BY_MOVIE.format(movie_id=movie_id)
+        params = pagination.model_dump(exclude_none=True) if pagination else {}
+        return self._request("GET", path, query_params=params) or []
+
+    def get_reviews_by_user(
+        self,
+        user_id: str,
+        pagination: PaginationParams | None = None,
+    ) -> list[dict[str, Any]]:
+        path = ROUTE_REVIEWS_BY_USER.format(user_id=user_id)
+        params = pagination.model_dump(exclude_none=True) if pagination else {}
+        return self._request("GET", path, query_params=params) or []
+
+    def get_reviews_batch(
+        self,
+        params: ReviewsBatchParams,
+    ) -> list[dict[str, Any]]:
+        return self._request(
+            "POST",
+            ROUTE_REVIEWS_BATCH,
+            json_body=params.model_dump(),
+        ) or []
+
+    def count_reviews(self) -> int:
+        res = self._request("GET", ROUTE_COUNT_REVIEWS)
+        if isinstance(res, int):
+            return res
+        if isinstance(res, dict):
+            return res.get("count", 0)
+        return 0
+
+    def get_users(
+        self,
+        pagination: PaginationParams | None = None,
+    ) -> list[dict[str, Any]]:
+        params = pagination.model_dump(exclude_none=True) if pagination else {}
+        return self._request("GET", ROUTE_USERS, query_params=params) or []
+
+    def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
+        path = ROUTE_USER_BY_ID.format(user_id=user_id)
+        return self._request("GET", path)
+
+    def get_curation_state(self) -> dict[str, Any] | None:
+        return self._request("GET", ROUTE_CURATION_STATE)
+
+    def get_audit_summary(self) -> dict[str, Any]:
+        return self._request("GET", ROUTE_AUDIT_SUMMARY) or {}
+
+    def get_audit_details(
+        self,
+        params: AuditDetailsParams | None = None,
+    ) -> list[dict[str, Any]]:
+        query_params = params.model_dump(exclude_none=True) if params else {}
+        return self._request(
+            "GET",
+            ROUTE_AUDIT_DETAILS,
+            query_params=query_params,
+        ) or []

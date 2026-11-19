@@ -1,13 +1,12 @@
 import os
 from typing import Any
-from fastapi import FastAPI, Response, status
-import pika
-from pymongo import MongoClient
-from pymongo.errors import OperationFailure, PyMongoError
 
+from fastapi import FastAPI, Response, status
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
+from pymongo import MongoClient
+from pymongo.errors import OperationFailure, PyMongoError
 
 logger = setup_logger("data-reader")
 
@@ -17,10 +16,6 @@ MONGO_HOST = os.getenv("MONGO_HOST", "mongo")
 MONGO_PORT = int(os.getenv("MONGO_PORT", "27017"))
 MONGO_DB = os.getenv("MONGO_DB", "peliculas-proyectos")
 MONGO_USER = os.getenv("MONGO_USER", "reader_user")
-
-RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
-RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
-RABBITMQ_USER = os.getenv("RABBITMQ_USER", "data_reader")
 
 
 def check_mongo() -> dict[str, Any]:
@@ -71,39 +66,12 @@ def check_mongo() -> dict[str, Any]:
         client.close()
 
 
-def check_rabbitmq() -> dict[str, Any]:
-    rabbit_pass = load_secret("data_reader_password")
-    credentials = pika.PlainCredentials(RABBITMQ_USER, rabbit_pass)
-    parameters = pika.ConnectionParameters(
-        host=RABBITMQ_HOST,
-        port=RABBITMQ_PORT,
-        credentials=credentials,
-        connection_attempts=3,
-        retry_delay=1,
-    )
-    try:
-        connection = pika.BlockingConnection(parameters)
-        connection.close()
-        return {
-            "status": "connected",
-            "user": RABBITMQ_USER,
-        }
-    except Exception as e:
-        logger.error(f"Error al conectar con RabbitMQ: {e}")
-        return {
-            "status": "disconnected",
-            "error": str(e),
-        }
-
-
 @app.get("/health", response_model=HealthCheckResponse)
 def health(response: Response) -> HealthCheckResponse:
     mongo_status = check_mongo()
-    rabbit_status = check_rabbitmq()
 
     is_healthy = (
         mongo_status.get("status") == "connected"
-        and rabbit_status.get("status") == "connected"
         and mongo_status.get("role") == "read"
     )
 
@@ -116,7 +84,6 @@ def health(response: Response) -> HealthCheckResponse:
         status=current_status,
         details={
             "mongo": mongo_status,
-            "rabbitmq": rabbit_status,
         },
     )
 

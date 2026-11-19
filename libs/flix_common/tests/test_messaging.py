@@ -2,17 +2,64 @@ import json
 import uuid
 
 from flix_common.messaging import (
+    EXCHANGE_INTERACTIONS,
+    EXCHANGE_LLM,
     EXCHANGE_SYSTEM_EVENTS,
+    QUEUE_CATALOG_UPDATES,
     QUEUE_CLEANED_DATA,
+    QUEUE_INTERACTIONS,
+    QUEUE_INTERACTIONS_DLQ,
+    QUEUE_LIFECYCLE_CATALOG,
+    QUEUE_LIFECYCLE_RECOMMENDER,
+    QUEUE_LLM_REQUESTS,
+    QUEUE_LLM_RESPONSES,
     QUEUE_RAW_DATA,
+    QUEUE_RECOMMENDATIONS,
+    RK_CLEANING_DONE,
+    RK_CLEANING_PROGRESS,
+    RK_DATA_READY,
+    RK_RECOMMENDER_READY,
+    RK_REVIEW_PERSISTED,
+    ROUTING_KEY_CATALOG_UPDATES,
+    ROUTING_KEY_CLEANED_DATA,
+    ROUTING_KEY_RAW_DATA,
+    ROUTING_KEY_RECOMMENDATIONS,
     BaseMessage,
 )
 
 
-def test_messaging_constants():
+def test_messaging_constants_skeleton():
     assert EXCHANGE_SYSTEM_EVENTS == "system.events"
+    assert EXCHANGE_INTERACTIONS == "interactions"
+    assert EXCHANGE_LLM == "llm"
     assert QUEUE_RAW_DATA == "raw-data"
     assert QUEUE_CLEANED_DATA == "cleaned-data"
+    assert QUEUE_RECOMMENDATIONS == "recommendations"
+    assert QUEUE_CATALOG_UPDATES == "catalog-updates"
+    assert ROUTING_KEY_RAW_DATA == "data.raw"
+    assert ROUTING_KEY_CLEANED_DATA == "data.cleaned"
+    assert ROUTING_KEY_RECOMMENDATIONS == "data.recommendations"
+    assert ROUTING_KEY_CATALOG_UPDATES == "data.catalog"
+
+
+def test_messaging_constants_llm():
+    assert QUEUE_LLM_REQUESTS == "llm.requests"
+    assert QUEUE_LLM_RESPONSES == "llm.responses"
+
+
+def test_messaging_constants_interactions():
+    assert QUEUE_INTERACTIONS == "interactions"
+    assert QUEUE_INTERACTIONS_DLQ == "interactions.dlq"
+
+
+def test_messaging_constants_lifecycle():
+    assert RK_CLEANING_PROGRESS == "lifecycle.cleaning.progress"
+    assert RK_CLEANING_DONE == "lifecycle.cleaning.done"
+    assert RK_DATA_READY == "lifecycle.data.ready"
+    assert RK_RECOMMENDER_READY == "lifecycle.recommender.ready"
+    assert RK_REVIEW_PERSISTED == "lifecycle.review.persisted"
+    assert QUEUE_LIFECYCLE_CATALOG == "lifecycle.catalog"
+    assert QUEUE_LIFECYCLE_RECOMMENDER == "lifecycle.recommender"
 
 
 def test_base_message_creation():

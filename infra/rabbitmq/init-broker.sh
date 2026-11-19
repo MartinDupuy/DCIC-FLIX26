@@ -18,23 +18,17 @@ curl -s -f -u "admin:$ADMIN_PASS" -H "Content-Type: application/json" -X POST \
     "http://$RABBITMQ_HOST:$RABBITMQ_PORT/api/definitions" \
     -d @/app/definitions.json
 
-echo "[broker-init] Creando usuarios de servicios y configurando permisos..."
+echo "[broker-init] Creando usuarios de servicios y configurando permisos con minimo privilegio..."
 
+# Nota: data_reader no figura en SERVICE_USERS (DA-15: solo atiende consultas HTTP internas)
 SERVICE_USERS="
 catalog_service
 recommender_service
 user_service
 llm_service
 cleaning_agent
-data_reader
 data_writer
 "
-
-RESOURCE_REGEX="^(system\.events|raw-data|cleaned-data|recommendations|catalog-updates)$"
-PERM_PAYLOAD=$(jq -n \
-    --arg conf "^$" \
-    --arg res "$RESOURCE_REGEX" \
-    '{configure: $conf, write: $res, read: $res}')
 
 for user in $SERVICE_USERS; do
     secret_file="$SECRETS_DIR/${user}_password"
@@ -52,10 +46,50 @@ for user in $SERVICE_USERS; do
         "http://$RABBITMQ_HOST:$RABBITMQ_PORT/api/users/$user" \
         -d "$user_payload" > /dev/null
 
-    # Configurar permisos restringidos: configure='^$' (no puede crear colas), write y read acotados
+    # Asignar permisos estrictos de minimo privilegio (configure='^$' para todos)
+    # En RabbitMQ:
+    # - write evalua el exchange destino (el default exchange "" es rechazado para todos).
+    # - read evalua la cola desde la que se consume.
+    case "$user" in
+        data_writer)
+            write_regex="^(system\.events|interactions)$"
+            read_regex="^(interactions)$"
+            ;;
+        cleaning_agent)
+            write_regex="^(system\.events|llm)$"
+            read_regex="^(llm\.responses)$"
+            ;;
+        llm_service)
+            write_regex="^(llm)$"
+            read_regex="^(llm\.requests)$"
+            ;;
+        catalog_service)
+            write_regex="^$"
+            read_regex="^(lifecycle\.catalog)$"
+            ;;
+        recommender_service)
+            write_regex="^(system\.events)$"
+            read_regex="^(lifecycle\.recommender)$"
+            ;;
+        user_service)
+            write_regex="^(interactions)$"
+            read_regex="^$"
+            ;;
+        *)
+            echo "[broker-init] Error: Usuario desconocido $user"
+            exit 1
+            ;;
+    esac
+
+    perm_payload=$(jq -n \
+        --arg conf "^$" \
+        --arg w "$write_regex" \
+        --arg r "$read_regex" \
+        '{configure: $conf, write: $w, read: $r}')
+
     curl -s -f -u "admin:$ADMIN_PASS" -H "Content-Type: application/json" -X PUT \
         "http://$RABBITMQ_HOST:$RABBITMQ_PORT/api/permissions/%2F/$user" \
-        -d "$PERM_PAYLOAD" > /dev/null
+        -d "$perm_payload" > /dev/null
 done
 
 echo "[broker-init] Inicializacion de RabbitMQ finalizada exitosamente."

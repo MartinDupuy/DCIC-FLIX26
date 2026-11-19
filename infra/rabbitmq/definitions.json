@@ -15,6 +15,24 @@
       "auto_delete": false,
       "internal": false,
       "arguments": {}
+    },
+    {
+      "name": "interactions",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "llm",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
     }
   ],
   "queues": [
@@ -41,6 +59,48 @@
     },
     {
       "name": "catalog-updates",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "llm.requests",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "llm.responses",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "interactions",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "interactions.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "lifecycle.catalog",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "lifecycle.recommender",
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
@@ -78,6 +138,70 @@
       "destination": "catalog-updates",
       "destination_type": "queue",
       "routing_key": "data.catalog",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.catalog",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.#",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.recommender",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.cleaning.done",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.recommender",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.data.ready",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.recommender",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.review.persisted",
+      "arguments": {}
+    },
+    {
+      "source": "interactions",
+      "vhost": "/",
+      "destination": "interactions",
+      "destination_type": "queue",
+      "routing_key": "interactions",
+      "arguments": {}
+    },
+    {
+      "source": "interactions",
+      "vhost": "/",
+      "destination": "interactions.dlq",
+      "destination_type": "queue",
+      "routing_key": "interactions.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "llm",
+      "vhost": "/",
+      "destination": "llm.requests",
+      "destination_type": "queue",
+      "routing_key": "llm.requests",
+      "arguments": {}
+    },
+    {
+      "source": "llm",
+      "vhost": "/",
+      "destination": "llm.responses",
+      "destination_type": "queue",
+      "routing_key": "llm.responses",
       "arguments": {}
     }
   ]
