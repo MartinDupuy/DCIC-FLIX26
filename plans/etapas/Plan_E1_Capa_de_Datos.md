@@ -119,12 +119,12 @@
 
 ## 5. Desglose de Commits y Criterios de Aceptación (Tests)
 
-### Commit 1: `feat(infra): tokens de servicio en secrets-init y dlx en rabbitmq` [ ]
-- **Rama:** `feat/data-layer`
-- **Archivos a modificar:**
+### Commit 1: `feat(infra): tokens de servicio en secrets-init y dlx en rabbitmq` [x]
+- **Commit:** `2177940` (en `feat/data-layer`)
+- **Archivos modificados:**
   - `infra/secrets-init/init-secrets.sh`: agregar tokens por servicio (`catalog_token`, `recommender_token`, `user_service_token`, `cleaning_agent_token`, `llm_service_token`) con generación idempotente archivo por archivo.
   - `infra/rabbitmq/definitions.json`: configurar `"x-dead-letter-exchange": ""` y `"x-dead-letter-routing-key": "interactions.dlq"` en los argumentos de la cola `interactions`.
-- **Comprobación:**
+- **Comprobación superada:**
   - Ejecución de `init-secrets.sh`: genera los 5 tokens nuevos sin modificar los hashes de los secretos existentes.
   - Segunda ejecución de `init-secrets.sh`: no modifica ningún archivo.
   - Validación de `definitions.json`: sintaxis JSON válida y argumentos DLX configurados.
@@ -144,17 +144,31 @@
   - `python -m pytest libs/flix_common`: 56/56 pasados.
   - `python -m ruff check libs/flix_common`: limpio sin errores.
 
-### Commit 3: `feat(data-reader): endpoints de consulta con paginacion por cursor, proyecciones y auth` [ ]
+### Commit 3a: `feat(data-reader): auth granular, cursor opaco y endpoints de catalogo y reseñas` [x]
+- **Rama:** `feat/data-layer`
+- **Archivos modificados/creados:**
+  - `services/data-reader/requirements.txt`: remover `pika`.
+  - `services/data-reader/Dockerfile`: copia de todos los módulos `*.py`.
+  - `docker-compose.yml`: remover dependencia de `rabbitmq` y `broker-init` para `data-reader`.
+  - `services/data-reader/auth.py`: validador Bearer Token con `hmac.compare_digest` contra secretos autorizados por llamador (`require_caller`), sin exponer OpenAPI ni docs.
+  - `services/data-reader/cursor.py`: cursor opaco base64 `{"t": "oid"|"str", "v": "..."}`, 400 ante cursor malformado, queries tolerantes `build_id_query` y `build_movie_id_query`.
+  - `services/data-reader/main.py`: endpoints de películas y reseñas con paginación por cursor (`after`, `limit + 1`, cálculo con último doc leído) y offset, filtros de catálogo, géneros con caché y entrega de documentos crudos para `cleaning_agent`.
+  - `services/data-reader/tests/test_auth.py`: tests unitarios de auth (401, 403, 200, docs 404).
+  - `services/data-reader/tests/test_reader_movies_reviews.py`: tests unitarios de cursor, batches crudos y géneros.
+- **Comprobación superada:**
+  - `python -m pytest -o pythonpath=services/data-reader services/data-reader/tests`: 11/11 pasados.
+  - `python -m ruff check services/data-reader`: limpio sin errores.
+  - Comprobación en Docker: `data-reader` levanta en `docker compose up -d data-reader` conectado a MongoDB; responde `200` en `/health`, `404` en `/docs` y `/openapi.json`, `401` sin token, `403` con token inválido, `200` con token válido de `catalog`, y `400` ante cursor inválido.
+
+### Commit 3b: `feat(data-reader): usuarios, estado de curacion y auditoria` [ ]
 - **Rama:** `feat/data-layer`
 - **Archivos a modificar/crear:**
-  - `services/data-reader/requirements.txt`: remover `pika`.
-  - `services/data-reader/auth.py`: validador Bearer Token con `hmac.compare_digest` contra secretos autorizados.
-  - `services/data-reader/main.py`: implementación de rutas canónicas con cursor pagination, proyecciones, tolerancia a datos crudos, caché de usuarios y estado de curación por defecto.
-  - `services/data-reader/tests/test_reader_api.py`: suite unitaria testeando endpoints con y sin token (401/403), cursores y filtros.
-- **Comprobación:**
-  - `python -m pytest services/data-reader/tests` en verde al 100%.
-  - `python -m ruff check services/data-reader` limpio.
-  - Comprobación en Docker: llamadas sin token devuelven 401; con token devuelven 200. Reader con rol `read` falla al intentar escribir.
+  - `services/data-reader/main.py`: implementar `GET /users` ($group sobre reseñas con caché y búsqueda por prefijo `q`), `GET /curation-state` (singleton `_id: "curation"` o default `completed=False`), `GET /audit/summary` (un solo camino con $group sobre `audit_log` y caché breve) y `GET /audit/details` (cursor y filtros).
+  - `services/data-reader/tests/test_reader_users_audit.py`: tests unitarios para usuarios, curación y auditoría.
+- **Comprobación requerida:**
+  - `python -m pytest -o pythonpath=services/data-reader services/data-reader/tests`: todas las pruebas pasando.
+  - `python -m ruff check services/data-reader`: limpio.
+  - Comprobación en Docker de endpoints de usuarios, curación y auditoría.
 
 ### Commit 4: `feat(data-writer): endpoints masivos de mutacion, auditoria idempotente y lifespan de indices` [ ]
 - **Rama:** `feat/data-layer`
