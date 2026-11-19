@@ -2,6 +2,8 @@ import json
 import uuid
 
 from flix_common.messaging import (
+    EXCHANGE_INTERACTIONS,
+    EXCHANGE_LLM,
     EXCHANGE_SYSTEM_EVENTS,
     QUEUE_CATALOG_UPDATES,
     QUEUE_CLEANED_DATA,
@@ -28,6 +30,8 @@ from flix_common.messaging import (
 
 def test_messaging_constants_skeleton():
     assert EXCHANGE_SYSTEM_EVENTS == "system.events"
+    assert EXCHANGE_INTERACTIONS == "interactions"
+    assert EXCHANGE_LLM == "llm"
     assert QUEUE_RAW_DATA == "raw-data"
     assert QUEUE_CLEANED_DATA == "cleaned-data"
     assert QUEUE_RECOMMENDATIONS == "recommendations"

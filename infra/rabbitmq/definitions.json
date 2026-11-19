@@ -15,6 +15,24 @@
       "auto_delete": false,
       "internal": false,
       "arguments": {}
+    },
+    {
+      "name": "interactions",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "llm",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
     }
   ],
   "queues": [
@@ -41,34 +59,6 @@
     },
     {
       "name": "catalog-updates",
-      "vhost": "/",
-      "durable": true,
-      "auto_delete": false,
-      "arguments": {}
-    },
-    {
-      "name": "data.read.requests",
-      "vhost": "/",
-      "durable": true,
-      "auto_delete": false,
-      "arguments": {}
-    },
-    {
-      "name": "data.read.responses",
-      "vhost": "/",
-      "durable": true,
-      "auto_delete": false,
-      "arguments": {}
-    },
-    {
-      "name": "data.write.requests",
-      "vhost": "/",
-      "durable": true,
-      "auto_delete": false,
-      "arguments": {}
-    },
-    {
-      "name": "data.write.responses",
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
@@ -180,6 +170,38 @@
       "destination": "lifecycle.recommender",
       "destination_type": "queue",
       "routing_key": "lifecycle.review.persisted",
+      "arguments": {}
+    },
+    {
+      "source": "interactions",
+      "vhost": "/",
+      "destination": "interactions",
+      "destination_type": "queue",
+      "routing_key": "interactions",
+      "arguments": {}
+    },
+    {
+      "source": "interactions",
+      "vhost": "/",
+      "destination": "interactions.dlq",
+      "destination_type": "queue",
+      "routing_key": "interactions.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "llm",
+      "vhost": "/",
+      "destination": "llm.requests",
+      "destination_type": "queue",
+      "routing_key": "llm.requests",
+      "arguments": {}
+    },
+    {
+      "source": "llm",
+      "vhost": "/",
+      "destination": "llm.responses",
+      "destination_type": "queue",
+      "routing_key": "llm.responses",
       "arguments": {}
     }
   ]

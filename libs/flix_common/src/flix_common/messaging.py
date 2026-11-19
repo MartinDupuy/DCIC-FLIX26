@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 
 # Exchanges
 EXCHANGE_SYSTEM_EVENTS = "system.events"
+EXCHANGE_INTERACTIONS = "interactions"
+EXCHANGE_LLM = "llm"
 
 # Colas estándar del esqueleto
 QUEUE_RAW_DATA = "raw-data"

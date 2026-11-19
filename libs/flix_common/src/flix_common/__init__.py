@@ -75,6 +75,8 @@ from flix_common.health import (
 )
 from flix_common.logger import get_logger, setup_logger
 from flix_common.messaging import (
+    EXCHANGE_INTERACTIONS,
+    EXCHANGE_LLM,
     EXCHANGE_SYSTEM_EVENTS,
     QUEUE_CATALOG_UPDATES,
     QUEUE_CLEANED_DATA,
@@ -117,6 +119,8 @@ __all__ = [
     # Mensajería base y constantes
     "BaseMessage",
     "EXCHANGE_SYSTEM_EVENTS",
+    "EXCHANGE_INTERACTIONS",
+    "EXCHANGE_LLM",
     "QUEUE_RAW_DATA",
     "QUEUE_CLEANED_DATA",
     "QUEUE_RECOMMENDATIONS",
