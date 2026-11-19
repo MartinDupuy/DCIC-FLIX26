@@ -130,19 +130,19 @@
   - Validación de `definitions.json`: sintaxis JSON válida y argumentos DLX configurados.
   - Comprobación en Docker: `docker compose up --build secrets-init rabbitmq broker-init` levanta sin errores.
 
-### Commit 2: `feat(common): contratos de capa de datos, modelos tipados y tolerancia a datos crudos` [ ]
-- **Rama:** `feat/data-layer`
-- **Archivos a modificar/crear:**
-  - `libs/flix_common/src/flix_common/contracts/audit.py`: agregar `run_id: str = "initial"` a `AuditEntry` y modelo `AuditSummaryResponse`.
-  - `libs/flix_common/src/flix_common/contracts/data_reader.py`: modelos `CursorPage[T]`, `OffsetPage[T]`, `MovieSummary` (tolerante a int/str en year y list/str en genres), `MovieDetail`, `ReviewItem`, `UserSummary`.
-  - `libs/flix_common/src/flix_common/contracts/data_writer.py`: constante `MAX_BATCH_SIZE = 500`, modelos cerrados `MovieUpdateFields`, `BulkUpdateMoviesParams`, `ReviewUpdateFields`, `BulkUpdateReviewsParams`, `UpdateReviewsByFilterParams`.
-  - `libs/flix_common/src/flix_common/contracts/__init__.py`: re-exports actualizados.
-  - `libs/flix_common/src/flix_common/__init__.py`: re-exports actualizados.
-  - `libs/flix_common/tests/test_contracts_data.py`: tests de serialización, validación de modelos cerrados y límites de lote.
-  - `libs/flix_common/tests/test_contracts_audit.py`: tests de `AuditEntry` con `run_id` y `AuditSummaryResponse`.
-- **Comprobación:**
-  - `python -m pytest libs/flix_common` pasando al 100%.
-  - `python -m ruff check libs/flix_common` limpio sin advertencias.
+### Commit 2: `feat(common): contratos de capa de datos, modelos tipados y tolerancia a datos crudos` [x]
+- **Commit:** `178f854` (en `feat/data-layer`)
+- **Archivos modificados:**
+  - `libs/flix_common/src/flix_common/contracts/audit.py`: enum `AnomalyType`, `run_id` informativo y `AuditSummaryResponse`.
+  - `libs/flix_common/src/flix_common/contracts/data_reader.py`: alias de tipos crudos (`RawYear`, `RawRuntime`, `RawGenres`, `RawRating`, `RawDate`), proyecciones livianas (`MovieSummary`, `ReviewItem`, `UserSummary`), paginación por cursor y offset con `total_pages` computado.
+  - `libs/flix_common/src/flix_common/contracts/data_writer.py`: modelos de mutación cerrados (`MovieUpdateFields`, `ReviewUpdateFields`, `BulkUpdateMoviesParams`, `BulkUpdateReviewsParams`, `RepointReviewsParams`), límite `MAX_BATCH_SIZE = 500` y resultados estructurados.
+  - `libs/flix_common/src/flix_common/contracts/__init__.py`: re-exports de contratos.
+  - `libs/flix_common/src/flix_common/__init__.py`: re-exports principales.
+  - `libs/flix_common/tests/test_contracts_audit.py`: tests de auditoría y enum.
+  - `libs/flix_common/tests/test_contracts_data.py`: tests de asimetría tolerante/estricta, lotes y cursor.
+- **Comprobación superada:**
+  - `python -m pytest libs/flix_common`: 56/56 pasados.
+  - `python -m ruff check libs/flix_common`: limpio sin errores.
 
 ### Commit 3: `feat(data-reader): endpoints de consulta con paginacion por cursor, proyecciones y auth` [ ]
 - **Rama:** `feat/data-layer`
