@@ -17,6 +17,11 @@ user_service_password
 llm_service_password
 cleaning_agent_password
 data_writer_password
+catalog_token
+recommender_token
+user_service_token
+cleaning_agent_token
+llm_service_token
 "
 
 for secret in $SECRETS; do

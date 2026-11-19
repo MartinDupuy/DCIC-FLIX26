@@ -83,7 +83,10 @@
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
-      "arguments": {}
+      "arguments": {
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": "interactions.dlq"
+      }
     },
     {
       "name": "interactions.dlq",
