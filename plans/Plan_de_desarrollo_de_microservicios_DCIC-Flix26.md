@@ -68,7 +68,7 @@ Hoy es 16/11/2026 y la entrega es el 08/12/2026, unos 22 días. Fechas tentativa
 | E6a y E6b | 05/12 (en paralelo a E4 y E5) |
 | E7 | 07/12, con el 08/12 como colchón |
 
-## Etapa E0: Contratos [ ]
+## Etapa E0: Contratos [X]
 
 **Rama:** `feat/contratos`
 **Servicios:** `flix_common`, `infra/rabbitmq` (topología).
