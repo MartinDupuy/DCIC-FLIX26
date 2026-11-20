@@ -72,7 +72,8 @@ La topología ya se encuentra declarada en `definitions.json` y los permisos con
 
 ## 4. Desglose de Commits Atómicos y Criterios de Aceptación
 
-### Commit 1: `feat(llm): motor de inferencia, formateo de prompts y parser estructurado con clasificacion de fallos`
+### Commit 1: [x] `feat(llm): motor de inferencia, formateo de prompts y parser estructurado con clasificacion de fallos`
+- **Estado:** Completado y verificado (18 tests unitarios en verde, sin llamadas a internet, cobertura y tipado estricto).
 - **Rama:** `feat/llm-imputacion`
 - **Funcionalidad única:** Cliente asíncrono hacia Gemini API (`httpx.AsyncClient`), construcción de prompts delimitados, configuración de modelo por entorno y parser estructurado con clasificación de fallos por elemento.
 - **Archivos a modificar/crear:**
