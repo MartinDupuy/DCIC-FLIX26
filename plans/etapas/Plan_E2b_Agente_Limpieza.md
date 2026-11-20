@@ -63,7 +63,8 @@ Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas ant
 
 ## 2. Desglose de Commits Atómicos (Ciclo Estricto)
 
-### Commit 1: `feat(cleaning): reglas puras de normalizacion de peliculas y reseñas con contratos comunes`
+### Commit 1: [x] `feat(cleaning): reglas puras de normalizacion de peliculas y reseñas con contratos comunes`
+- **Estado:** Completado y verificado (11 tests unitarios en verde, normalización de títulos, años, duraciones, géneros, IMDb, fechas ISODate, detección de basura y builder de AuditEntry tipado).
 - **Rama:** `feat/cleaning-agent`
 - **Funcionalidad única:** Funciones puras de saneamiento para películas y reseñas utilizando directamente `AuditEntry` y `AnomalyType` de `flix_common`.
 - **Archivos a modificar/crear:**
