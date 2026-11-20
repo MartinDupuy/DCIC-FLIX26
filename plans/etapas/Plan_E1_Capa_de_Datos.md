@@ -181,16 +181,29 @@
     - `catalog` recibe 403 en `/users`; `recommender` y `user_service` reciben 403 en `/audit/*`.
     - Dos llamadas consecutivas a `/audit/summary` dentro de 5s ejecutan la agregación una sola vez (comprobado por log).
 
-### Commit 4: `feat(data-writer): endpoints masivos de mutacion, auditoria idempotente y lifespan de indices` [ ]
+### Commit 4: `feat(data-writer): endpoints masivos de mutacion, auditoria idempotente y lifespan de indices` [x]
 - **Rama:** `feat/data-layer`
-- **Archivos a modificar/crear:**
-  - `services/data-writer/auth.py`: validador Bearer Token exclusivo para `cleaning_agent_token` con `hmac.compare_digest`.
-  - `services/data-writer/main.py`: endpoints cerrados `bulk-update`, `update-by-filter`, `entities/delete`, `/audit`, `/curation-state`. Lifespan con creación idempotente de índices (`audit_log` único, `reviews.rating`, `reviews.idempotency_key`, `movies.genres`) antes de habilitar `/health`.
-  - `services/data-writer/tests/test_writer_api.py`: suite unitaria verificando `bulk_write`, borrados, upsert de auditoría y rechazo de tokens inválidos.
-- **Comprobación:**
-  - `python -m pytest services/data-writer/tests` en verde.
-  - `python -m ruff check services/data-writer` limpio.
-  - Comprobación en Docker: índice único creado en `audit_log`, llamadas masivas idempotentes, endpoints de inserción eliminados.
+- **Archivos modificados/creados:**
+  - `libs/flix_common/src/flix_common/contracts/data_writer.py`: campos de detalle y conteo en `RepointResult`, validación contra duplicados y encadenamiento (A->B, B->C) en `RepointReviewsParams`, lista de `errors` en `BulkWriteResult`.
+  - `libs/flix_common/src/flix_common/contracts/audit.py`: contrato `AuditBatchResult(saved_count, already_present_count)`.
+  - `libs/flix_common/src/flix_common/__init__.py` y `contracts/__init__.py`: re-export de `AuditBatchResult`.
+  - `services/data-writer/Dockerfile`: copia de todos los módulos `*.py`.
+  - `services/data-writer/auth.py`: validador Bearer Token exclusivo para `cleaning_agent_token` con `hmac.compare_digest` y caching de secretos.
+  - `services/data-writer/main.py`: endpoints masivos de mutación (`/movies/bulk-update`, `/reviews/bulk-update`, `/reviews/update-by-filter`, `/entities/delete`), auditoría idempotente con `$setOnInsert` (`/audit/batch`), persistencia de `POST /curation-state` con protección contra reversión (409 Conflict), lifespan con creación idempotente de índices inspeccionando `index_information()` (`audit_log` único, `reviews.rating_1`, `movies.genres_1`, e índice único de reseñas en warm start). Endpoints muertos de inserción eliminados.
+  - `services/data-writer/tests/test_writer_api.py`: suite de 19 tests unitarios cubriendo RBAC (401, 403, 200), traducción de operadores y conversión `ObjectId`, manejo de `BulkWriteError` sin 500, reapuntado sin ciclos, eliminación idempotente, protección de warm start y creación de índices.
+- **Comprobación superada:**
+  - `python -m pytest libs/flix_common/tests`: 56/56 pasados.
+  - `python -m pytest -o pythonpath=services/data-reader services/data-reader/tests`: 24/24 pasados.
+  - `python -m pytest -o pythonpath=services/data-writer services/data-writer/tests`: 19/19 pasados.
+  - `python -m ruff check libs/flix_common services/data-reader services/data-writer`: limpio sin errores.
+  - Comprobación en vivo en contenedor Docker (`flix-data-writer`):
+    - `GET /health` responde 200 con `role: "readWrite"` e `indexes_ready: true`.
+    - Petición sin token devuelve 401 (`WWW-Authenticate: Bearer`).
+    - Petición con `catalog_token` devuelve 403 (`Acceso exclusivo para cleaning-agent`).
+    - Petición con `cleaning_agent_token` es aceptada.
+    - `POST /audit/batch` es idempotente: primera corrida inserta con `$setOnInsert`, segunda corrida con el mismo documento y campo `before` modificado devuelve `saved_count: 0, already_present_count: 1` y preserva el `before` original en MongoDB sin sobreescribirlo.
+    - `POST /curation-state` con `completed=True` activa la verificación y creación del índice único.
+    - `POST /curation-state` intentando revertir de `completed=True` a `completed=False` responde 409 Conflict con mensaje de protección de warm start.
 
 ### Commit 5: `feat(data-writer): consumidor de interacciones con gating por curacion y dlq` [ ]
 - **Rama:** `feat/data-layer`

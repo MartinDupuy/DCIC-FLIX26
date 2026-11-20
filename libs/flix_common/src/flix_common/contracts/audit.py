@@ -94,6 +94,18 @@ class CurationState(BaseModel):
     metrics: dict[str, int] = Field(default_factory=dict)
 
 
+class AuditBatchResult(BaseModel):
+    """Resultado de persistencia por lote de auditoría ($setOnInsert idempotente)."""
+
+    saved_count: int = Field(
+        ge=0, description="Cantidad de nuevos registros insertados"
+    )
+    already_present_count: int = Field(
+        ge=0,
+        description="Cantidad de registros existentes preservados sin modificación",
+    )
+
+
 # Estado de curación por defecto para arranques en frío antes del saneamiento
 DEFAULT_CURATION_STATE = CurationState(
     completed=False,

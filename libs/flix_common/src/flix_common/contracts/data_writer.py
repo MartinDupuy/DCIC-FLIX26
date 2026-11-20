@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -31,6 +32,10 @@ class BulkWriteResult(BaseModel):
 
     matched_count: int = Field(ge=0, description="Documentos que coincidieron")
     modified_count: int = Field(ge=0, description="Documentos modificados")
+    errors: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Errores parciales por índice si falló alguna operación",
+    )
 
 
 class DeleteEntitiesParams(BaseModel):
@@ -211,9 +216,33 @@ class RepointReviewsParams(BaseModel):
         description="Lista de pares de reapuntado de películas",
     )
 
+    @model_validator(mode="after")
+    def validate_mappings(self) -> "RepointReviewsParams":
+        olds = [m.old_movie_id for m in self.mappings]
+        canonicals = {m.canonical_movie_id for m in self.mappings}
+
+        # Rechazar old_movie_id repetidos
+        if len(olds) != len(set(olds)):
+            raise ValueError(
+                "No se permiten old_movie_id duplicados en el lote de reapuntado"
+            )
+
+        # Rechazar que un canonical aparezca como old (evita cadenas A -> B y B -> C)
+        for old in olds:
+            if old in canonicals:
+                raise ValueError(
+                    f"Conflicto de reapuntado encadenado: '{old}' figura como origen "
+                    "y destino en el mismo lote"
+                )
+        return self
+
 
 class RepointResult(BaseModel):
     """Resultado del reapuntado de reseñas."""
 
     total_mappings_processed: int = Field(ge=0)
     reviews_repointed_count: int = Field(ge=0)
+    details: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Detalle de cantidad de reseñas reapuntadas por cada mapeo",
+    )
