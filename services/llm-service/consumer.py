@@ -1,0 +1,191 @@
+"""Consumidor asíncrono para el canal de inferencia de ratings sobre RabbitMQ."""
+
+import asyncio
+import json
+from typing import Any
+
+import aio_pika
+from flix_common.contracts.llm import (
+    ImputationFailure,
+    ImputationFailureReason,
+    LlmImputationRequest,
+    LlmImputationResponse,
+    LlmImputationResponsePayload,
+)
+from flix_common.logger import setup_logger
+from flix_common.messaging import (
+    EXCHANGE_LLM,
+    QUEUE_LLM_REQUESTS,
+    QUEUE_LLM_RESPONSES,
+)
+from provider import GeminiProvider
+from pydantic import ValidationError
+
+logger = setup_logger("llm-consumer")
+
+
+class LlmConsumer:
+    """Consumidor asíncrono nativo con aio-pika para la cola llm.requests."""
+
+    def __init__(
+        self,
+        connection_url: str,
+        provider: GeminiProvider,
+        prefetch_count: int = 1,
+    ) -> None:
+        self.connection_url = connection_url
+        self.provider = provider
+        self.prefetch_count = prefetch_count
+        self.connection: aio_pika.abc.AbstractRobustConnection | None = None
+        self.channel: aio_pika.abc.AbstractChannel | None = None
+        self.exchange: aio_pika.abc.AbstractExchange | None = None
+        self.queue: aio_pika.abc.AbstractQueue | None = None
+        self._stop_event = asyncio.Event()
+        self.is_connected = False
+        self.is_running = False
+
+    async def connect(self) -> None:
+        """Establece conexión y canal robustos con RabbitMQ."""
+        self.connection = await aio_pika.connect_robust(self.connection_url)
+        self.channel = await self.connection.channel()
+        await self.channel.set_qos(prefetch_count=self.prefetch_count)
+        self.exchange = await self.channel.declare_exchange(
+            EXCHANGE_LLM,
+            aio_pika.ExchangeType.DIRECT,
+            durable=True,
+        )
+        self.queue = await self.channel.declare_queue(
+            QUEUE_LLM_REQUESTS,
+            durable=True,
+        )
+        self.is_connected = True
+
+    async def close(self) -> None:
+        """Cierra ordenadamente los recursos de conexión."""
+        self.is_connected = False
+        self.is_running = False
+        if self.channel and not self.channel.is_closed:
+            await self.channel.close()
+        if self.connection and not self.connection.is_closed:
+            await self.connection.close()
+
+    def stop(self) -> None:
+        """Señala detención ordenada del bucle de consumo."""
+        self._stop_event.set()
+
+    async def process_message(
+        self,
+        message: aio_pika.abc.AbstractIncomingMessage,
+    ) -> bool:
+        """Procesa un mensaje individual con validación estricta y orden seguro de ACK.
+
+        Devuelve True si el mensaje fue procesado (y se publicó respuesta con ACK),
+        o False si fue rechazado sin reencolado (mensaje malformado).
+        """
+        # 1. Parseo y validación de contrato de entrada
+        try:
+            body_str = message.body.decode("utf-8")
+            raw_data: Any = json.loads(body_str)
+            req = LlmImputationRequest.model_validate(raw_data)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValidationError, TypeError) as e:
+            logger.error(
+                f"Mensaje malformado o no conforme al contrato en {QUEUE_LLM_REQUESTS}: {e}. "
+                "Rechazando sin requeue."
+            )
+            await message.reject(requeue=False)
+            return False
+
+        correlation_id = message.correlation_id or req.message_id
+        batch_id = req.payload.batch_id
+        logger.info(
+            f"Procesando lote {batch_id} con {len(req.payload.reviews)} reseñas "
+            f"(correlation_id={correlation_id})"
+        )
+
+        try:
+            # 2. Invocación al proveedor LLM
+            payload, err = await self.provider.generate_ratings(
+                reviews=req.payload.reviews,
+                batch_id=batch_id,
+            )
+
+            # 3. Construcción del payload de respuesta
+            if err is not None:
+                # El lote completo falló a nivel proveedor (rate limit, timeout, sin clave, etc.)
+                reason = (
+                    ImputationFailureReason.RATE_LIMITED
+                    if err.code == "RATE_LIMITED"
+                    else ImputationFailureReason.PROVIDER_ERROR
+                )
+                failed = [
+                    ImputationFailure(
+                        review_id=r.review_id,
+                        reason=reason,
+                        detail=f"[{err.code}] {err.detail}",
+                    )
+                    for r in req.payload.reviews
+                ]
+                response_payload = LlmImputationResponsePayload(
+                    batch_id=batch_id,
+                    results=[],
+                    failed=failed,
+                )
+            else:
+                assert payload is not None
+                response_payload = payload
+
+            response_msg = LlmImputationResponse(payload=response_payload)
+            response_bytes = response_msg.model_dump_json().encode("utf-8")
+
+            # 4. Publicación en llm.responses sobre el exchange llm
+            out_message = aio_pika.Message(
+                body=response_bytes,
+                content_type="application/json",
+                correlation_id=correlation_id,
+                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            )
+            if self.exchange is None:
+                raise RuntimeError("Exchange no inicializado en el consumidor.")
+
+            await self.exchange.publish(
+                out_message,
+                routing_key=QUEUE_LLM_RESPONSES,
+            )
+            logger.info(
+                f"Lote {batch_id} publicado en {QUEUE_LLM_RESPONSES}: "
+                f"{len(response_payload.results)} exitosos, {len(response_payload.failed)} fallidos."
+            )
+
+            # 5. Confirmación estricta (ACK) posterior a la publicación exitosa
+            await message.ack()
+            return True
+
+        except Exception as ex:
+            logger.error(
+                f"Fallo al procesar o publicar lote {batch_id}: {ex}. "
+                "Emitiendo NACK con requeue."
+            )
+            await message.nack(requeue=True)
+            raise
+
+    async def run(self) -> None:
+        """Bucle principal de consumo asíncrono con control de cancelación."""
+        if not self.is_connected or self.queue is None:
+            await self.connect()
+
+        assert self.queue is not None
+        self.is_running = True
+        logger.info(f"Iniciando consumo en cola {QUEUE_LLM_REQUESTS}...")
+
+        try:
+            async with self.queue.iterator() as queue_iter:
+                async for message in queue_iter:
+                    if self._stop_event.is_set():
+                        break
+                    await self.process_message(message)
+        except asyncio.CancelledError:
+            logger.info("Consumidor cancelado; cerrando ordenadamente...")
+            raise
+        finally:
+            self.is_running = False
+            await self.close()

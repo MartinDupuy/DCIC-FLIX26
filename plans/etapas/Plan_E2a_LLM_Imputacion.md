@@ -86,7 +86,8 @@ La topología ya se encuentra declarada en `definitions.json` y los permisos con
   - `python -m ruff check services/llm-service` limpio.
   - `docker compose up --build` continúa funcionando en verde.
 
-### Commit 2: `feat(llm): consumidor asincronico aio-pika con publicacion de respuestas correlacionadas`
+### Commit 2: [x] `feat(llm): consumidor asincronico aio-pika con publicacion de respuestas correlacionadas`
+- **Estado:** Completado y verificado (7 tests unitarios en verde, validación estricta de mensajes, rechazo anti-veneno sin requeue, orden de ACK y preservación de correlación).
 - **Rama:** `feat/llm-imputacion`
 - **Funcionalidad única:** Consumidor nativo asíncrono con `aio-pika` que consume `llm.requests`, ejecuta la inferencia y publica la respuesta en `llm.responses` con confirmación, correlación y orden seguro de ACK.
 - **Archivos a modificar/crear:**
