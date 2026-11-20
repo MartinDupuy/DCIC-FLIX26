@@ -129,7 +129,7 @@ Hoy es 16/11/2026 y la entrega es el 08/12/2026, unos 22 días. Fechas tentativa
 - Round trip de lectura y escritura por RabbitMQ con datos de prueba.
 - Reinicio de un servicio sin pérdida de mensajes pendientes.
 
-## Etapa E2a: LLM de imputación [ ]
+## Etapa E2a: LLM de imputación [x]
 
 **Rama:** `feat/llm-imputacion`
 **Servicio:** `llm-service` (versión mínima).
