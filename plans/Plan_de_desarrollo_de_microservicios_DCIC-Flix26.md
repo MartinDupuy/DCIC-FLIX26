@@ -20,6 +20,7 @@ Se heredan las del plan del esqueleto y se agregan las que siguen.
 - **Mensajes de commit:** Conventional Commits en español, `tipo(alcance): descripción en minúsculas`.
 - **Calidad transversal (rúbrica de código):** estilo y estructura homogéneos entre servicios, sin código muerto, sin dependencias superfluas y sin comentarios genéricos de IA. Cada etapa revisa lo que agregó antes de cerrarse.
 - **Reuso del esqueleto:** todos los servicios usan `flix_common` (secretos, logging, `/health`, constantes de colas y exchanges, `BaseMessage`), puerto interno 8000 y el Dockerfile base común.
+- **Frontend:** todas las implementaciones del fronted se realizaran siguiendo las skills de UI ubicadas en `/skills/flix-frontend-ui`
 
 ## Decisiones tomadas para este plan
 
