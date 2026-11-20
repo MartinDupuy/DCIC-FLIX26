@@ -1,9 +1,23 @@
 import os
 import re
+import threading
+import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from auth import load_service_tokens, require_caller
+from auth import (
+    SCOPE_AUDIT,
+    SCOPE_CURATION_STATE,
+    SCOPE_GENRES,
+    SCOPE_MOVIE_DETAIL,
+    SCOPE_MOVIES_READ,
+    SCOPE_REVIEWS_BATCH,
+    SCOPE_REVIEWS_READ,
+    SCOPE_USERS,
+    load_service_tokens,
+    require_caller,
+)
 from bson import ObjectId
 from bson.errors import InvalidId
 from cursor import (
@@ -14,10 +28,18 @@ from cursor import (
     normalize_id,
 )
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from flix_common.contracts.audit import (
+    DEFAULT_CURATION_STATE,
+    AuditSummaryResponse,
+    CurationState,
+)
 from flix_common.contracts.data_reader import (
     MAX_BATCH_SIZE,
+    ROUTE_AUDIT_DETAILS,
+    ROUTE_AUDIT_SUMMARY,
     ROUTE_COUNT_MOVIES,
     ROUTE_COUNT_REVIEWS,
+    ROUTE_CURATION_STATE,
     ROUTE_GENRES,
     ROUTE_MOVIE_BY_ID,
     ROUTE_MOVIES,
@@ -26,6 +48,8 @@ from flix_common.contracts.data_reader import (
     ROUTE_REVIEWS_BATCH,
     ROUTE_REVIEWS_BY_MOVIE,
     ROUTE_REVIEWS_BY_USER,
+    ROUTE_USER_BY_ID,
+    ROUTE_USERS,
     CursorPage,
     MovieDetail,
     MovieFilter,
@@ -34,6 +58,7 @@ from flix_common.contracts.data_reader import (
     OffsetPage,
     ReviewItem,
     ReviewsBatchParams,
+    UserSummary,
 )
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
@@ -66,6 +91,18 @@ MOVIE_SUMMARY_PROJECTION = {
 
 # Cache en memoria para géneros
 _genres_cache: list[str] | None = None
+
+# Cache en memoria para usuarios (TTL de 60s con doble chequeo y reloj inyectable)
+_users_cache: list[UserSummary] | None = None
+_users_cache_time: float = 0.0
+_users_lock = threading.Lock()
+USERS_CACHE_TTL = 60.0  # segundos
+
+# Cache en memoria para audit_summary (TTL de 5s con doble chequeo y reloj inyectable)
+_audit_summary_cache: AuditSummaryResponse | None = None
+_audit_summary_cache_time: float = 0.0
+_audit_lock = threading.Lock()
+AUDIT_CACHE_TTL = 5.0  # segundos
 
 # Cliente global único de MongoDB
 _mongo_client: MongoClient | None = None
@@ -125,6 +162,106 @@ def check_mongo() -> dict[str, Any]:
             "status": "disconnected",
             "error": str(e),
         }
+
+
+def get_cached_users(
+    db: Database,
+    time_fn: Callable[[], float] = time.time,
+) -> list[UserSummary]:
+    """Obtiene los usuarios agrupados desde MongoDB con caché en memoria (TTL 60s) y doble chequeo."""
+    global _users_cache, _users_cache_time
+    now = time_fn()
+    if _users_cache is None or (now - _users_cache_time) > USERS_CACHE_TTL:
+        with _users_lock:
+            # Doble chequeo dentro del lock
+            if _users_cache is None or (now - _users_cache_time) > USERS_CACHE_TTL:
+                pipeline = [
+                    {"$match": {"user_id": {"$nin": [None, ""], "$exists": True}}},
+                    {
+                        "$group": {
+                            "_id": "$user_id",
+                            "user_name": {"$min": "$user_name"},
+                            "user_email": {"$min": "$user_email"},
+                            "reviews_count": {"$sum": 1},
+                        }
+                    },
+                    {"$sort": {"_id": 1}},
+                ]
+                cursor = db.reviews.aggregate(pipeline, maxTimeMS=5000)
+                users = []
+                for doc in cursor:
+                    users.append(
+                        UserSummary(
+                            user_id=str(doc["_id"]),
+                            user_name=doc.get("user_name"),
+                            user_email=doc.get("user_email"),
+                            reviews_count=doc.get("reviews_count", 0),
+                        )
+                    )
+                _users_cache = users
+                _users_cache_time = now
+    return _users_cache
+
+
+def invalidate_users_cache() -> None:
+    """Invalida la caché de usuarios cuando cambia el estado de curación o datos."""
+    global _users_cache, _users_cache_time
+    with _users_lock:
+        _users_cache = None
+        _users_cache_time = 0.0
+
+
+def get_cached_audit_summary(
+    db: Database,
+    time_fn: Callable[[], float] = time.time,
+) -> AuditSummaryResponse:
+    """Calcula el resumen de auditoría mediante un único camino ($group sobre audit_log y conteo vivo)."""
+    global _audit_summary_cache, _audit_summary_cache_time
+    now = time_fn()
+    if _audit_summary_cache is None or (now - _audit_summary_cache_time) > AUDIT_CACHE_TTL:
+        with _audit_lock:
+            if _audit_summary_cache is None or (now - _audit_summary_cache_time) > AUDIT_CACHE_TTL:
+                logger.info("Recalculando audit_summary mediante agregación...")
+                # Conteo vivo sobre reviews para reseñas con rating ausente o nulo
+                unimputed_count = db.reviews.count_documents({"rating": None})
+
+                # Agrupación por tipo de anomalía
+                by_type: dict[str, int] = {}
+                pipeline_type = [
+                    {"$group": {"_id": "$anomaly_type", "count": {"$sum": 1}}}
+                ]
+                for d in db.audit_log.aggregate(pipeline_type, maxTimeMS=5000):
+                    raw_type = d.get("_id")
+                    if raw_type is not None:
+                        by_type[str(raw_type)] = d["count"]
+
+                # Agrupación por entidad
+                by_entity: dict[str, int] = {}
+                pipeline_entity = [
+                    {"$group": {"_id": "$entity_type", "count": {"$sum": 1}}}
+                ]
+                for d in db.audit_log.aggregate(pipeline_entity, maxTimeMS=5000):
+                    raw_entity = d.get("_id")
+                    if raw_entity is not None:
+                        by_entity[str(raw_entity)] = d["count"]
+
+                total = sum(by_type.values())
+                _audit_summary_cache = AuditSummaryResponse(
+                    total_anomalies=total,
+                    by_type=by_type,
+                    by_entity=by_entity,
+                    unresolvable_reviews_count=unimputed_count,
+                )
+                _audit_summary_cache_time = now
+    return _audit_summary_cache
+
+
+def invalidate_audit_cache() -> None:
+    """Invalida la caché del resumen de auditoría."""
+    global _audit_summary_cache, _audit_summary_cache_time
+    with _audit_lock:
+        _audit_summary_cache = None
+        _audit_summary_cache_time = 0.0
 
 
 @asynccontextmanager
@@ -231,7 +368,7 @@ def get_movies(
     limit: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
     page: int | None = Query(default=None, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=MAX_BATCH_SIZE),
-    caller: str = Depends(require_caller("cleaning_agent", "catalog", "recommender")),
+    caller: str = Depends(require_caller(*SCOPE_MOVIES_READ)),
 ) -> CursorPage[MovieSummary] | OffsetPage[MovieSummary]:
     after_id = decode_cursor(after) if after else None
     db = get_db()
@@ -292,7 +429,7 @@ def get_movies(
 @app.post(ROUTE_MOVIES_BATCH)
 def get_movies_batch(
     params: MoviesBatchParams,
-    caller: str = Depends(require_caller("cleaning_agent", "catalog", "recommender")),
+    caller: str = Depends(require_caller(*SCOPE_MOVIES_READ)),
 ) -> list[dict[str, Any]]:
     """Devuelve documentos crudos con id normalizado sin descartar registros para el agente."""
     db = get_db()
@@ -319,7 +456,7 @@ def count_movies(
     title_search: str | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
-    caller: str = Depends(require_caller("cleaning_agent", "catalog", "recommender")),
+    caller: str = Depends(require_caller(*SCOPE_MOVIES_READ)),
 ) -> dict[str, int]:
     db = get_db()
     movie_filter = MovieFilter(
@@ -336,9 +473,7 @@ def count_movies(
 @app.get(ROUTE_MOVIE_BY_ID)
 def get_movie_by_id(
     movie_id: str,
-    caller: str = Depends(
-        require_caller("cleaning_agent", "catalog", "recommender", "user_service")
-    ),
+    caller: str = Depends(require_caller(*SCOPE_MOVIE_DETAIL)),
 ) -> MovieDetail:
     db = get_db()
     query = build_id_query(movie_id)
@@ -359,7 +494,7 @@ def get_movie_by_id(
 
 @app.get(ROUTE_GENRES)
 def get_genres(
-    caller: str = Depends(require_caller("cleaning_agent", "catalog")),
+    caller: str = Depends(require_caller(*SCOPE_GENRES)),
 ) -> list[str]:
     """Lista de géneros únicos ordenados alfabéticamente con caché en memoria."""
     global _genres_cache
@@ -410,7 +545,7 @@ def get_reviews(
     rating_is_null: bool | None = None,
     movie_id: str | None = None,
     user_id: str | None = None,
-    caller: str = Depends(require_caller("cleaning_agent", "catalog", "recommender")),
+    caller: str = Depends(require_caller(*SCOPE_REVIEWS_READ)),
 ) -> CursorPage[ReviewItem]:
     after_id = decode_cursor(after) if after else None
     db = get_db()
@@ -421,9 +556,9 @@ def get_reviews(
     if user_id:
         query["user_id"] = user_id
     if rating_is_null is True:
-        query["$or"] = [{"rating": None}, {"rating": {"$exists": False}}]
+        query["rating"] = None
     elif rating_is_null is False:
-        query["rating"] = {"$ne": None, "$exists": True}
+        query["rating"] = {"$ne": None}
 
     if after_id is not None:
         query["_id"] = {"$gt": after_id}
@@ -446,7 +581,7 @@ def get_reviews(
 @app.post(ROUTE_REVIEWS_BATCH)
 def get_reviews_batch(
     params: ReviewsBatchParams,
-    caller: str = Depends(require_caller("cleaning_agent")),
+    caller: str = Depends(require_caller(*SCOPE_REVIEWS_BATCH)),
 ) -> CursorPage[dict[str, Any]]:
     """Entrega reseñas crudas con id normalizado para el cleaning-agent."""
     db = get_db()
@@ -454,9 +589,9 @@ def get_reviews_batch(
     if params.movie_id:
         query.update(build_movie_id_query(params.movie_id))
     if params.rating_is_null is True:
-        query["$or"] = [{"rating": None}, {"rating": {"$exists": False}}]
+        query["rating"] = None
     elif params.rating_is_null is False:
-        query["rating"] = {"$ne": None, "$exists": True}
+        query["rating"] = {"$ne": None}
 
     if params.after:
         after_id = decode_cursor(params.after)
@@ -479,7 +614,7 @@ def count_reviews(
     movie_id: str | None = None,
     user_id: str | None = None,
     rating_is_null: bool | None = None,
-    caller: str = Depends(require_caller("cleaning_agent", "catalog", "recommender")),
+    caller: str = Depends(require_caller(*SCOPE_REVIEWS_READ)),
 ) -> dict[str, int]:
     db = get_db()
     query: dict[str, Any] = {}
@@ -488,9 +623,9 @@ def count_reviews(
     if user_id:
         query["user_id"] = user_id
     if rating_is_null is True:
-        query["$or"] = [{"rating": None}, {"rating": {"$exists": False}}]
+        query["rating"] = None
     elif rating_is_null is False:
-        query["rating"] = {"$ne": None, "$exists": True}
+        query["rating"] = {"$ne": None}
 
     total = db.reviews.count_documents(query)
     return {"count": total}
@@ -503,7 +638,7 @@ def get_reviews_by_movie(
     page_size: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
     sort_by: str = "date",
     sort_dir: str = "desc",
-    caller: str = Depends(require_caller("cleaning_agent", "catalog")),
+    caller: str = Depends(require_caller(*SCOPE_MOVIE_DETAIL)),
 ) -> OffsetPage[ReviewItem]:
     db = get_db()
     query = build_movie_id_query(movie_id)
@@ -528,7 +663,7 @@ def get_reviews_by_user(
     user_id: str,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
-    caller: str = Depends(require_caller("cleaning_agent", "catalog", "user_service")),
+    caller: str = Depends(require_caller(*SCOPE_USERS)),
 ) -> OffsetPage[ReviewItem]:
     db = get_db()
     query = {"user_id": user_id}
@@ -543,3 +678,124 @@ def get_reviews_by_user(
             items.append(formatted)
 
     return OffsetPage[ReviewItem](items=items, total=total, page=page, page_size=page_size)
+
+
+# ---------------------------------------------------------------------------
+# Endpoints de Usuarios (§7.3 Selector y Perfil de Usuario)
+# ---------------------------------------------------------------------------
+@app.get(ROUTE_USERS)
+def get_users(
+    q: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
+    caller: str = Depends(require_caller(*SCOPE_USERS)),
+) -> OffsetPage[UserSummary]:
+    """Lista usuarios agrupados determinísticamente con caché (60s) y filtro por prefijo/nombre."""
+    db = get_db()
+    users = get_cached_users(db)
+
+    filtered = users
+    if q:
+        q_clean = q.strip().lower()
+        # user_id por prefijo o user_name como subcadena insensible a mayúsculas
+        filtered = [
+            u
+            for u in users
+            if u.user_id.lower().startswith(q_clean)
+            or (u.user_name and q_clean in u.user_name.lower())
+        ]
+
+    total = len(filtered)
+    skip = (page - 1) * page_size
+    items = filtered[skip : skip + page_size]
+    return OffsetPage[UserSummary](items=items, total=total, page=page, page_size=page_size)
+
+
+@app.get(ROUTE_USER_BY_ID)
+def get_user_by_id(
+    user_id: str,
+    caller: str = Depends(require_caller(*SCOPE_USERS)),
+) -> UserSummary:
+    """Obtiene el resumen de un usuario específico; devuelve 404 si no existe."""
+    db = get_db()
+    users = get_cached_users(db)
+    for u in users:
+        if u.user_id == user_id:
+            return u
+
+    # Fallback si no estuviese en caché
+    doc = db.reviews.find_one({"user_id": user_id})
+    if not doc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Usuario '{user_id}' no encontrado",
+        )
+    count = db.reviews.count_documents({"user_id": user_id})
+    return UserSummary(
+        user_id=user_id,
+        user_name=doc.get("user_name"),
+        user_email=doc.get("user_email"),
+        reviews_count=count,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Endpoints de Estado de Curación y Auditoría (§4.B Warm Start y §5.3 Métricas)
+# ---------------------------------------------------------------------------
+@app.get(ROUTE_CURATION_STATE)
+def get_curation_state(
+    caller: str = Depends(require_caller(*SCOPE_CURATION_STATE)),
+) -> CurationState:
+    """Consulta el singleton curation_state. Devuelve default si no existe y 503 si Mongo no responde."""
+    db = get_db()
+    try:
+        doc = db.curation_state.find_one({"_id": "curation"})
+    except (PyMongoError, OSError) as e:
+        logger.error(f"Error al conectar con MongoDB en curation-state: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Base de datos no disponible para consultar estado de curación",
+        ) from e
+
+    if doc is None:
+        return DEFAULT_CURATION_STATE
+
+    return CurationState.model_validate(doc)
+
+
+@app.get(ROUTE_AUDIT_SUMMARY)
+def get_audit_summary(
+    caller: str = Depends(require_caller(*SCOPE_AUDIT)),
+) -> AuditSummaryResponse:
+    """Resumen agregado de auditoría ($group) con caché breve de 5 segundos."""
+    db = get_db()
+    return get_cached_audit_summary(db)
+
+
+@app.get(ROUTE_AUDIT_DETAILS)
+def get_audit_details(
+    anomaly_type: str | None = None,
+    entity_type: str | None = None,
+    after: str | None = None,
+    limit: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
+    caller: str = Depends(require_caller(*SCOPE_AUDIT)),
+) -> CursorPage[dict[str, Any]]:
+    """Detalle de registros de auditoría saneados paginado por cursor opaco."""
+    after_id = decode_cursor(after) if after else None
+    db = get_db()
+    query: dict[str, Any] = {}
+    if anomaly_type:
+        query["anomaly_type"] = anomaly_type
+    if entity_type:
+        query["entity_type"] = entity_type
+
+    if after_id is not None:
+        query["_id"] = {"$gt": after_id}
+
+    raw_docs = list(db.audit_log.find(query).sort("_id", 1).limit(limit + 1))
+    has_more = len(raw_docs) > limit
+    results_docs = raw_docs[:limit]
+
+    next_cursor = encode_cursor(results_docs[-1]) if (has_more and results_docs) else None
+    items = [normalize_id(d) for d in results_docs]
+    return CursorPage[dict[str, Any]](items=items, next_cursor=next_cursor)

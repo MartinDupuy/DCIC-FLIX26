@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from flix_common.contracts.audit import (
+    DEFAULT_CURATION_STATE,
     AnomalyType,
     AuditEntry,
     AuditSummaryResponse,
@@ -90,3 +91,6 @@ def test_curation_state():
     assert state.completed is False
     assert state.phase == "pending"
     assert state.started_at is None
+
+    assert DEFAULT_CURATION_STATE.completed is False
+    assert DEFAULT_CURATION_STATE.phase == "cleaning"

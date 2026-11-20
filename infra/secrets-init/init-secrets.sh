@@ -21,7 +21,6 @@ catalog_token
 recommender_token
 user_service_token
 cleaning_agent_token
-llm_service_token
 "
 
 for secret in $SECRETS; do

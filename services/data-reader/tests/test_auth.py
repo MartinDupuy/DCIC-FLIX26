@@ -1,8 +1,22 @@
 import auth
+import pytest
+from auth import ENDPOINT_SCOPES
 from fastapi.testclient import TestClient
 from main import app
 
 client = TestClient(app)
+
+MOCK_TOKENS = {
+    "catalog": "cat_token_123",
+    "recommender": "rec_token_123",
+    "user_service": "usr_token_123",
+    "cleaning_agent": "clean_token_123",
+}
+
+
+@pytest.fixture(autouse=True)
+def setup_tokens(monkeypatch):
+    monkeypatch.setattr(auth, "load_service_tokens", lambda: MOCK_TOKENS)
 
 
 def test_health_without_auth(monkeypatch):
@@ -32,23 +46,89 @@ def test_endpoint_requires_auth():
     assert "Bearer" in resp.headers.get("WWW-Authenticate", "")
 
 
-def test_endpoint_invalid_token(monkeypatch):
+def test_endpoint_invalid_token():
     # Token inexistente da 403
-    monkeypatch.setattr(auth, "load_service_tokens", lambda: {"catalog": "valid_token_123"})
     resp = client.get("/movies", headers={"Authorization": "Bearer wrong_token"})
     assert resp.status_code == 403
 
 
-def test_endpoint_unauthorized_caller_scope(monkeypatch):
-    # user_service no tiene permisos sobre /movies
-    monkeypatch.setattr(
-        auth,
-        "load_service_tokens",
-        lambda: {
-            "catalog": "cat_token",
-            "user_service": "usr_token",
-        },
+@pytest.mark.parametrize(
+    ("caller", "expected_users_status", "expected_audit_status"),
+    [
+        ("user_service", 200, 403),
+        ("catalog", 403, 200),
+        ("recommender", 403, 403),
+        ("cleaning_agent", 403, 200),
+    ],
+)
+def test_rbac_table_users_and_audit(monkeypatch, caller, expected_users_status, expected_audit_status):
+    # Mock base para que si pasa el auth retorne algo válido
+    class FakeCol:
+        def aggregate(self, pipeline, **kwargs):
+            return []
+
+        def count_documents(self, query):
+            return 0
+
+        def find(self, query, *args, **kwargs):
+            class FakeCursor:
+                def sort(self, *a, **k):
+                    return self
+
+                def limit(self, *a, **k):
+                    return []
+
+                def skip(self, *a, **k):
+                    return self
+
+            return FakeCursor()
+
+        def find_one(self, *a, **k):
+            return None
+
+    class FakeDb:
+        reviews = FakeCol()
+        audit_log = FakeCol()
+        curation_state = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    monkeypatch.setattr("main._users_cache", None)
+    monkeypatch.setattr("main._audit_summary_cache", None)
+
+    token = MOCK_TOKENS[caller]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Probar /users
+    resp_users = client.get("/users", headers=headers)
+    assert resp_users.status_code == expected_users_status, (
+        f"Caller '{caller}' esperado {expected_users_status} en /users, obtuvo {resp_users.status_code}"
     )
-    # /movies permite cleaning_agent, catalog, recommender. usr_token debe dar 403
-    resp = client.get("/movies", headers={"Authorization": "Bearer usr_token"})
-    assert resp.status_code == 403
+
+    # Probar /audit/summary
+    resp_audit = client.get("/audit/summary", headers=headers)
+    assert resp_audit.status_code == expected_audit_status, (
+        f"Caller '{caller}' esperado {expected_audit_status} en /audit/summary, obtuvo {resp_audit.status_code}"
+    )
+
+
+def test_rbac_matrix_complete_coverage():
+    # Verificar que todas las rutas principales de data-reader estén en ENDPOINT_SCOPES
+    expected_endpoints = {
+        "GET:/movies",
+        "POST:/movies/batch",
+        "GET:/movies/{movie_id}",
+        "GET:/movies/count",
+        "GET:/genres",
+        "GET:/reviews",
+        "POST:/reviews/batch",
+        "GET:/reviews/count",
+        "GET:/movies/{movie_id}/reviews",
+        "GET:/users",
+        "GET:/users/{user_id}",
+        "GET:/users/{user_id}/reviews",
+        "GET:/curation-state",
+        "GET:/audit/summary",
+        "GET:/audit/details",
+    }
+    for ep in expected_endpoints:
+        assert ep in ENDPOINT_SCOPES, f"Ruta {ep} no encontrada en ENDPOINT_SCOPES"

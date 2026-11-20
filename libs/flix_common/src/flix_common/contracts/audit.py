@@ -77,7 +77,10 @@ class AuditSummaryResponse(BaseModel):
     unresolvable_reviews_count: int = Field(
         default=0,
         ge=0,
-        description="Cantidad de reseñas que el LLM no pudo imputar",
+        description=(
+            "Cantidad de reseñas con calificación nula/ausente en reviews "
+            "(pendientes de imputar durante curación, o no resueltas tras finalizar)"
+        ),
     )
 
 
@@ -89,3 +92,13 @@ class CurationState(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     metrics: dict[str, int] = Field(default_factory=dict)
+
+
+# Estado de curación por defecto para arranques en frío antes del saneamiento
+DEFAULT_CURATION_STATE = CurationState(
+    completed=False,
+    phase="cleaning",
+    started_at=None,
+    completed_at=None,
+    metrics={},
+)

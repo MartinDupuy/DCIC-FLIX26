@@ -1,5 +1,6 @@
 from flix_common.client import DataReaderClient, DataReaderClientError
 from flix_common.contracts import (
+    DEFAULT_CURATION_STATE,
     MAX_BATCH_SIZE,
     ROUTE_AUDIT,
     ROUTE_AUDIT_BATCH,
@@ -22,6 +23,7 @@ from flix_common.contracts import (
     ROUTE_REVIEWS_UPDATE_BY_FILTER,
     ROUTE_USER_BY_ID,
     ROUTE_USERS,
+    DEFAULT_CURATION_STATE,
     AnomalyType,
     AuditDetailsParams,
     AuditEntry,
@@ -145,6 +147,7 @@ __all__ = [
     "ROUTING_KEY_RECOMMENDATIONS",
     "ROUTING_KEY_CATALOG_UPDATES",
     # contracts - audit
+    "DEFAULT_CURATION_STATE",
     "EntityType",
     "AnomalyType",
     "AuditEntry",

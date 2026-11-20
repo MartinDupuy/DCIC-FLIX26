@@ -1,4 +1,5 @@
 from flix_common.contracts.audit import (
+    DEFAULT_CURATION_STATE,
     AnomalyType,
     AuditEntry,
     AuditSummaryResponse,
@@ -94,6 +95,7 @@ from flix_common.contracts.llm import (
 
 __all__ = [
     # audit
+    "DEFAULT_CURATION_STATE",
     "AnomalyType",
     "AuditEntry",
     "AuditSummaryResponse",

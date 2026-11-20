@@ -160,15 +160,26 @@
   - `python -m ruff check services/data-reader`: limpio sin errores.
   - Comprobación en Docker: `data-reader` levanta en `docker compose up -d data-reader` conectado a MongoDB; responde `200` en `/health`, `404` en `/docs` y `/openapi.json`, `401` sin token, `403` con token inválido, `200` con token válido de `catalog`, y `400` ante cursor inválido.
 
-### Commit 3b: `feat(data-reader): usuarios, estado de curacion y auditoria` [ ]
+### Commit 3b: `feat(data-reader): usuarios, estado de curacion y auditoria` [x]
 - **Rama:** `feat/data-layer`
-- **Archivos a modificar/crear:**
-  - `services/data-reader/main.py`: implementar `GET /users` ($group sobre reseñas con caché y búsqueda por prefijo `q`), `GET /curation-state` (singleton `_id: "curation"` o default `completed=False`), `GET /audit/summary` (un solo camino con $group sobre `audit_log` y caché breve) y `GET /audit/details` (cursor y filtros).
-  - `services/data-reader/tests/test_reader_users_audit.py`: tests unitarios para usuarios, curación y auditoría.
-- **Comprobación requerida:**
-  - `python -m pytest -o pythonpath=services/data-reader services/data-reader/tests`: todas las pruebas pasando.
-  - `python -m ruff check services/data-reader`: limpio.
-  - Comprobación en Docker de endpoints de usuarios, curación y auditoría.
+- **Archivos modificados/creados:**
+  - `libs/flix_common/src/flix_common/contracts/audit.py`: constante `DEFAULT_CURATION_STATE` (`completed=False, phase="cleaning"`), semántica de `unresolvable_reviews_count` como conteo vivo en reseñas.
+  - `libs/flix_common/src/flix_common/__init__.py` y `contracts/__init__.py`: re-export de `DEFAULT_CURATION_STATE`.
+  - `infra/secrets-init/init-secrets.sh`: remover secreto no utilizado `llm_service_token`.
+  - `services/data-reader/auth.py`: mapa centralizado `ENDPOINT_SCOPES` con aislamiento RBAC estricto (exclusión de `cleaning_agent` en `/users*`).
+  - `services/data-reader/main.py`: endpoints `GET /users` ($group con $min determinístico, caché de 60s con doble chequeo, exclusión de nulos/vacíos y búsqueda insensible por prefijo de user_id o subcadena de user_name), `GET /users/{user_id}`, `GET /users/{user_id}/reviews`, `GET /curation-state` (lookup singleton directo, 503 ante caída de Mongo), `GET /audit/summary` (un solo camino $group con caché de 5s y conteo vivo) y `GET /audit/details` (cursor opaco).
+  - `services/data-reader/tests/test_auth.py`: test por tabla exhaustivo sobre la matriz RBAC completa.
+  - `services/data-reader/tests/test_reader_users_audit.py`: tests unitarios con inyección de reloj para expiración de caché, paginación, filtros y fallbacks.
+- **Comprobación superada:**
+  - `python -m pytest libs/flix_common/tests`: 56/56 pasados.
+  - `python -m pytest -o pythonpath=services/data-reader services/data-reader/tests`: 24/24 pasados.
+  - `python -m ruff check libs/flix_common services/data-reader`: limpio sin errores.
+  - Comprobación en vivo en contenedor Docker (`flix-data-reader`):
+    - `/users?q=usr_00` devuelve resultados estables y ordenados entre llamadas.
+    - `/users` devuelve exactamente 2.001 usuarios (todos con reseñas, excluyendo reviews huérfanas sin user_id).
+    - `/curation-state` devuelve 200 con el default `{"completed": false, "phase": "cleaning"}` en base sin documento y 503 ante desconexión de Mongo.
+    - `catalog` recibe 403 en `/users`; `recommender` y `user_service` reciben 403 en `/audit/*`.
+    - Dos llamadas consecutivas a `/audit/summary` dentro de 5s ejecutan la agregación una sola vez (comprobado por log).
 
 ### Commit 4: `feat(data-writer): endpoints masivos de mutacion, auditoria idempotente y lifespan de indices` [ ]
 - **Rama:** `feat/data-layer`
