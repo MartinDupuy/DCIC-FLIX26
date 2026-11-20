@@ -84,7 +84,8 @@ Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas ant
   - `services/cleaning-agent/tests/test_deduplication_integrity.py`: Tests unitarios verificando conservación referencial, reasignaciones y eliminación de colisiones.
 - **Comprobación:** Tests en verde, ruff limpio.
 
-### Commit 3: `feat(cleaning): clasificador lexico con negaciones y orquestador asincronico llm con fallback`
+### Commit 3: [x] `feat(cleaning): clasificador lexico con negaciones y orquestador asincronico llm con fallback`
+- **Estado:** Completado y verificado (9 tests unitarios en verde, clasificación léxica con inversión por negación en ventana de 3 tokens, orquestación asíncrona aio-pika con correlation_id y timeout, y fallback local determinista garantizado 1..5 con method="fallback").
 - **Rama:** `feat/cleaning-agent`
 - **Funcionalidad única:** Clasificador léxico de sentimiento local con inversión por negación y cliente orquestador con `aio-pika` que envía lotes al LLM con fallback automático hacia el clasificador léxico.
 - **Archivos a modificar/crear:**

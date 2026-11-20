@@ -1,7 +1,8 @@
 import os
 from typing import Any
-from fastapi import FastAPI, Response, status
+
 import pika
+from fastapi import FastAPI, Response, status
 
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
@@ -36,7 +37,7 @@ def check_rabbitmq() -> dict[str, Any]:
             "status": "connected",
             "user": RABBITMQ_USER,
         }
-    except Exception as e:
+    except (pika.exceptions.AMQPError, OSError) as e:
         logger.error(f"Error al conectar con RabbitMQ: {e}")
         return {
             "status": "disconnected",
