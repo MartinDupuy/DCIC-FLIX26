@@ -98,7 +98,7 @@ Hoy es 16/11/2026 y la entrega es el 08/12/2026, unos 22 días. Fechas tentativa
 - Un usuario de servicio sigue sin poder declarar colas.
 - La suite de red (`scripts/verify-network.sh`) sigue en verde.
 
-## Etapa E1: Capa de datos [ ]
+## Etapa E1: Capa de datos [x]
 
 **Rama:** `feat/data-layer`
 **Servicios:** `data-reader`, `data-writer`.

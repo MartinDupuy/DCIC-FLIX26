@@ -1,4 +1,9 @@
-from flix_common.client import DataReaderClient, DataReaderClientError
+from flix_common.client import (
+    DataReaderClient,
+    DataReaderClientError,
+    DataWriterClient,
+    DataWriterClientError,
+)
 from flix_common.contracts import (
     DEFAULT_CURATION_STATE,
     MAX_BATCH_SIZE,
@@ -238,4 +243,6 @@ __all__ = [
     # client
     "DataReaderClient",
     "DataReaderClientError",
+    "DataWriterClient",
+    "DataWriterClientError",
 ]

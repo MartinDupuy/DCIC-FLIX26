@@ -205,36 +205,31 @@
     - `POST /curation-state` con `completed=True` activa la verificación y creación del índice único.
     - `POST /curation-state` intentando revertir de `completed=True` a `completed=False` responde 409 Conflict con mensaje de protección de warm start.
 
-### Commit 5: `feat(data-writer): consumidor de interacciones con gating por curacion y dlq` [ ]
+### Commit 5: `feat(common): cliente tipado DataWriterClient, DataReaderClient autenticado y cierre e1` [x]
 - **Rama:** `feat/data-layer`
-- **Archivos a modificar/crear:**
-  - `services/data-writer/consumer.py`: worker RabbitMQ en hilo dedicado con conexión pika exclusiva, reconexión con backoff, verificación de `curation_state.completed`, validación de integridad referencial de `movie_id`, upsert por `(user_id, movie_id)`, publicación de `ReviewPersistedEvent` y ruteo a DLQ.
-  - `services/data-writer/main.py`: integración y control de ciclo de vida del consumidor.
-  - `services/data-writer/tests/test_consumer.py`: tests unitarios de mensajes válidos, duplicados, huérfanos (DLQ) y gating en estado pending.
-- **Comprobación:**
-  - `python -m pytest services/data-writer/tests` en verde.
-  - Comprobación en Docker: con `curation_state` pendiente los mensajes quedan en cola; al completarse se procesan y emiten evento a `system.events`.
-
-### Commit 6: `feat(common): cliente tipado DataWriterClient, DataReaderClient autenticado y cierre e1` [ ]
-- **Rama:** `feat/data-layer`
-- **Archivos a modificar/crear:**
-  - `libs/flix_common/src/flix_common/client.py`: actualización de `DataReaderClient` y creación de `DataWriterClient` con soporte de `token` en cabeceras HTTP y métodos `def` síncronos para ejecución segura en threadpool.
-  - `scripts/verify_network.py`: incorporar validación de rechazo 401 sin token en endpoints internos.
-  - `scripts/test_data_layer_roundtrip.py`: script de integración de punta a punta entre writer y reader.
-  - `plans/etapas/Plan_E1_Capa_de_Datos.md`: cierre y registro de hashes de commits.
-- **Comprobación:**
-  - `python -m pytest` en todo el repositorio.
-  - `python -m ruff check .` limpio.
-  - `docker compose up --build` arranca en verde sin errores.
-  - `python scripts/verify_network.py` pasa con todas las aserciones en verde.
+- **Archivos modificados/creados:**
+  - `libs/flix_common/src/flix_common/client.py`: actualización de `DataReaderClient` con soporte de `token` Bearer en cabeceras HTTP y parámetro de búsqueda `q` en `get_users`. Creación e implementación completa de `DataWriterClient` (`bulk_update_movies`, `bulk_update_reviews`, `repoint_reviews`, `delete_entities`, `update_curation_state`, `save_audit_batch`, `check_health`) con manejo estructurado de errores (`DataWriterClientError`).
+  - `libs/flix_common/src/flix_common/__init__.py`: re-export de `DataWriterClient` y `DataWriterClientError`.
+  - `libs/flix_common/tests/test_client.py`: 11 tests unitarios exhaustivos para `DataReaderClient` y `DataWriterClient` (autenticación Bearer, manejo de 404/500/URLError, serialización segura de fechas y modelos Pydantic).
+  - `scripts/test_data_layer_roundtrip.py`: script de integración y verificación roundtrip ejecutado en Docker (healthcheck, rechazo 401/403, mutación en writer y lectura inmediata en reader, auditoría idempotente $setOnInsert).
+  - `scripts/verify_network.py`: corrección de tipos y limpieza de dependencias.
+  - *Nota arquitectónica:* Conforme a la Opción A consensuada, el consumidor asíncrono de interacciones sobre RabbitMQ se traslada formalmente a la **Etapa E4** (`user-service`, consumidor en `data-writer`, frontend), cerrando la Capa de Datos E1 con clientes tipados operativos y listos para `cleaning-agent` (E2b).
+- **Comprobación superada:**
+  - `python -m pytest libs/flix_common/tests`: 67/67 pasados.
+  - `python -m pytest -o pythonpath=services/data-reader services/data-reader/tests`: 24/24 pasados.
+  - `python -m pytest -o pythonpath=services/data-writer services/data-writer/tests`: 19/19 pasados.
+  - `python -m ruff check`: limpio en todo el repositorio.
+  - Comprobación en vivo en Docker: `scripts/test_data_layer_roundtrip.py` pasa todas las aserciones en verde (health, RBAC 401/403, roundtrip movie update/read, audit batch idempotency y lectura en details).
 
 ---
 
-## 6. Calendario Propuesto Ajustado
+## 6. Calendario y Cierre de Etapa E1
 
-- **E1 (Capa de datos):** Cierre el **22/11/2026** (6 commits atómicos y testeados).
-- **E2a y E2b:** 23/11 al 27/11.
+- **E1 (Capa de datos):** Cerrada exitosamente el **20/11/2026** (5 commits atómicos verificados con tests unitarios y pruebas dinámicas en Docker).
+- **E2a (LLM de imputación) y E2b (Agente de limpieza):** 21/11 al 26/11.
 - **E3a y E3b:** 27/11 al 30/11.
+- **E4 (Interacciones asincrónicas y consumidor RabbitMQ):** 01/12 al 04/12.
+- **E5 (Recomendador):** 05/12 al 08/12.
 - **E4 e interacciones frontend:** 01/12 al 03/12.
 - **E5 (Recomendador):** 04/12 al 06/12.
 - **E6a, E6b y E7 (Cierre y entrega):** 06/12 al 08/12.

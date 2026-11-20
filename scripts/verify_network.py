@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import time
 from typing import Any
 
 # Matriz estricta de redes declaradas por servicio (excluye contenedores de inicialización efímeros)
@@ -119,7 +118,7 @@ def get_container_ips(service: str) -> dict[str, str]:
     try:
         networks = json.loads(proc_inspect.stdout.strip())
         return {net_name: conf.get("IPAddress", "") for net_name, conf in networks.items() if conf.get("IPAddress")}
-    except Exception:
+    except (json.JSONDecodeError, OSError):
         return {}
 
 
@@ -147,7 +146,7 @@ def probe_tcp(service: str, target: str, port: int, timeout: float = 1.5) -> str
     """Clasifica conexión TCP: CONNECTED, TIMEOUT, NO_ROUTE, REFUSED, o PROBE_ERROR."""
     if service == "frontend":
         # Nginx alpine: usamos nc con timeout
-        t = int(round(timeout)) or 1
+        t = round(timeout) or 1
         proc = run_cmd([
             "docker", "compose", "exec", "-T", service, "sh", "-c",
             f"nc -w {t} -z {target} {port} 2>&1"
@@ -218,10 +217,9 @@ def main() -> int:
     print("\n[2/4] Obtención de IPs de contenedores para pruebas TCP directas")
     mongo_ips = get_container_ips("mongo")
     rabbit_ips = get_container_ips("rabbitmq")
-    gateway_ips = get_container_ips("api-gateway")
 
-    mongo_data_ip = mongo_ips.get("flix_data") or list(mongo_ips.values())[0] if mongo_ips else ""
-    rabbit_msg_ip = rabbit_ips.get("flix_messaging") or list(rabbit_ips.values())[0] if rabbit_ips else ""
+    mongo_data_ip = mongo_ips.get("flix_data") or next(iter(mongo_ips.values())) if mongo_ips else ""
+    rabbit_msg_ip = rabbit_ips.get("flix_messaging") or next(iter(rabbit_ips.values())) if rabbit_ips else ""
 
     print(f"  IP Mongo en flix_data: {mongo_data_ip or 'No disponible'}")
     print(f"  IP RabbitMQ en flix_messaging: {rabbit_msg_ip or 'No disponible'}")

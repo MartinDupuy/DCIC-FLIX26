@@ -4,6 +4,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from flix_common.contracts.audit import (
+    AuditBatchResult,
+    AuditEntry,
+    CurationState,
+)
 from flix_common.contracts.data_reader import (
     ROUTE_AUDIT_DETAILS,
     ROUTE_AUDIT_SUMMARY,
@@ -26,6 +31,23 @@ from flix_common.contracts.data_reader import (
     PaginationParams,
     ReviewsBatchParams,
 )
+from flix_common.contracts.data_writer import (
+    ROUTE_AUDIT_BATCH,
+    ROUTE_DELETE_ENTITIES,
+    ROUTE_MOVIES_BULK_UPDATE,
+    ROUTE_REVIEWS_BULK_UPDATE,
+    ROUTE_REVIEWS_UPDATE_BY_FILTER,
+    BulkUpdateMoviesParams,
+    BulkUpdateReviewsParams,
+    BulkWriteResult,
+    DeleteEntitiesParams,
+    DeleteResult,
+    RepointResult,
+    RepointReviewsParams,
+)
+from flix_common.contracts.data_writer import (
+    ROUTE_CURATION_STATE as ROUTE_WRITER_CURATION_STATE,
+)
 
 
 class DataReaderClientError(Exception):
@@ -42,9 +64,11 @@ class DataReaderClient:
     def __init__(
         self,
         base_url: str = "http://data-reader:8000",
+        token: str | None = None,
         timeout: float = 10.0,
     ):
         self.base_url = base_url.rstrip("/")
+        self.token = token
         self.timeout = timeout
 
     def _request(
@@ -62,8 +86,11 @@ class DataReaderClient:
 
         data = None
         headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+
         if json_body is not None:
-            data = json.dumps(json_body).encode("utf-8")
+            data = json.dumps(json_body, default=str).encode("utf-8")
             headers["Content-Type"] = "application/json"
 
         req = Request(url=url, data=data, headers=headers, method=method)
@@ -163,9 +190,14 @@ class DataReaderClient:
 
     def get_users(
         self,
+        q: str | None = None,
         pagination: PaginationParams | None = None,
     ) -> list[dict[str, Any]]:
-        params = pagination.model_dump(exclude_none=True) if pagination else {}
+        params: dict[str, Any] = {}
+        if q:
+            params["q"] = q
+        if pagination:
+            params.update(pagination.model_dump(exclude_none=True))
         return self._request("GET", ROUTE_USERS, query_params=params) or []
 
     def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
@@ -188,3 +220,145 @@ class DataReaderClient:
             ROUTE_AUDIT_DETAILS,
             query_params=query_params,
         ) or []
+
+    def check_health(self) -> dict[str, Any]:
+        return self._request("GET", "/health") or {}
+
+
+class DataWriterClientError(Exception):
+    """Excepción base para errores de comunicación con data-writer."""
+
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class DataWriterClient:
+    """Cliente HTTP tipado para data-writer con autenticación Bearer estricta."""
+
+    def __init__(
+        self,
+        base_url: str = "http://data-writer:8000",
+        token: str | None = None,
+        timeout: float = 15.0,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        query_params: dict[str, Any] | None = None,
+        json_body: Any = None,
+    ) -> Any:
+        url = f"{self.base_url}{path}"
+        if query_params:
+            clean_params = {k: v for k, v in query_params.items() if v is not None}
+            if clean_params:
+                url = f"{url}?{urlencode(clean_params)}"
+
+        data = None
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+
+        if json_body is not None:
+            data = json.dumps(json_body, default=str).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        req = Request(url=url, data=data, headers=headers, method=method)
+
+        try:
+            with urlopen(req, timeout=self.timeout) as resp:
+                resp_data = resp.read().decode("utf-8")
+                if not resp_data:
+                    return None
+                return json.loads(resp_data)
+        except HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace")
+            raise DataWriterClientError(
+                f"Error HTTP {e.code} desde data-writer: {body}",
+                status_code=e.code,
+            ) from e
+        except URLError as e:
+            raise DataWriterClientError(
+                f"Fallo de conexión hacia data-writer ({url}): {e.reason}"
+            ) from e
+
+    def bulk_update_movies(
+        self,
+        params: BulkUpdateMoviesParams | dict[str, Any],
+    ) -> BulkWriteResult:
+        payload = (
+            params.model_dump()
+            if isinstance(params, BulkUpdateMoviesParams)
+            else params
+        )
+        data = self._request("POST", ROUTE_MOVIES_BULK_UPDATE, json_body=payload)
+        return BulkWriteResult.model_validate(data)
+
+    def bulk_update_reviews(
+        self,
+        params: BulkUpdateReviewsParams | dict[str, Any],
+    ) -> BulkWriteResult:
+        payload = (
+            params.model_dump()
+            if isinstance(params, BulkUpdateReviewsParams)
+            else params
+        )
+        data = self._request("POST", ROUTE_REVIEWS_BULK_UPDATE, json_body=payload)
+        return BulkWriteResult.model_validate(data)
+
+    def repoint_reviews(
+        self,
+        params: RepointReviewsParams | dict[str, Any],
+    ) -> RepointResult:
+        payload = (
+            params.model_dump()
+            if isinstance(params, RepointReviewsParams)
+            else params
+        )
+        data = self._request("POST", ROUTE_REVIEWS_UPDATE_BY_FILTER, json_body=payload)
+        return RepointResult.model_validate(data)
+
+    def delete_entities(
+        self,
+        params: DeleteEntitiesParams | dict[str, Any],
+    ) -> DeleteResult:
+        payload = (
+            params.model_dump()
+            if isinstance(params, DeleteEntitiesParams)
+            else params
+        )
+        data = self._request("POST", ROUTE_DELETE_ENTITIES, json_body=payload)
+        return DeleteResult.model_validate(data)
+
+    def update_curation_state(
+        self,
+        state: CurationState | dict[str, Any],
+    ) -> dict[str, Any]:
+        payload = (
+            state.model_dump()
+            if isinstance(state, CurationState)
+            else state
+        )
+        return (
+            self._request("POST", ROUTE_WRITER_CURATION_STATE, json_body=payload)
+            or {}
+        )
+
+    def save_audit_batch(
+        self,
+        entries: list[AuditEntry] | list[dict[str, Any]],
+    ) -> AuditBatchResult:
+        payload = [
+            e.model_dump(mode="json") if isinstance(e, AuditEntry) else e
+            for e in entries
+        ]
+        data = self._request("POST", ROUTE_AUDIT_BATCH, json_body=payload)
+        return AuditBatchResult.model_validate(data)
+
+    def check_health(self) -> dict[str, Any]:
+        return self._request("GET", "/health") or {}
