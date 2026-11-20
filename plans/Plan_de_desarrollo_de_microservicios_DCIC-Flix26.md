@@ -156,7 +156,7 @@ Hoy es 16/11/2026 y la entrega es el 08/12/2026, unos 22 días. Fechas tentativa
 - Sin `LLM_API_KEY`, el servicio responde con el error acordado y no se cae.
 - Ningún otro servicio tiene la clave en su entorno ni salida a internet (suite de red).
 
-## Etapa E2b: Agente de limpieza [ ]
+## Etapa E2b: Agente de limpieza [x]
 
 **Rama:** `feat/cleaning-agent`
 **Servicio:** `cleaning-agent` (solo en la red `messaging`).
