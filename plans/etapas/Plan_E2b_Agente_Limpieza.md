@@ -98,7 +98,8 @@ Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas ant
     - Casos límite: 0 reseñas pendientes, lote vacío, respuesta con rating fuera de 1..5.
 - **Comprobación:** Tests unitarios en verde, ruff limpio.
 
-### Commit 4: `feat(cleaning): pipeline por fases en orden optimo, reanudacion, auditoria y warm start`
+### Commit 4: [x] `feat(cleaning): pipeline por fases en orden optimo, reanudacion, auditoria y warm start`
+- **Estado:** Completado y verificado (3 tests unitarios en verde, validando bypass inmediato en warm start, ejecución ordenada de las 7 fases con persistencia de auditoría por lotes previa a mutaciones, resolución de huérfanas, colisiones y basura, e imputación semántica final).
 - **Rama:** `feat/cleaning-agent`
 - **Funcionalidad única:** Máquina de estados del pipeline de curación: ejecución secuencial de fases en orden óptimo, mutaciones masivas en `data-writer`, persistencia de auditoría por lotes, emisión de eventos de progreso en RabbitMQ y warm start.
 - **Archivos a modificar/crear:**
