@@ -74,7 +74,8 @@ Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas ant
   - `services/cleaning-agent/tests/test_rules.py`: Suite de tests unitarios verificando casos normales, bordes y datos corruptos.
 - **Comprobación:** Tests unitarios de reglas en verde al 100%, ruff limpio.
 
-### Commit 2: `feat(cleaning): deduplicacion de peliculas, depuracion de huerfanas y colisiones de votos`
+### Commit 2: [x] `feat(cleaning): deduplicacion de peliculas, depuracion de huerfanas y colisiones de votos`
+- **Estado:** Completado y verificado (4 tests unitarios en verde, deduplicación canónica por título normalizado y año con generación de mapa de reapuntado, filtrado de reseñas huérfanas y resolución determinística de colisiones de votos por fecha más reciente).
 - **Rama:** `feat/cleaning-agent`
 - **Funcionalidad única:** Lógica de integridad referencial: deduplicación canónica de películas con reasignación de IDs, eliminación de reseñas huérfanas y resolución de votos colisionados por `(user_id, movie_id)`.
 - **Archivos a modificar/crear:**
