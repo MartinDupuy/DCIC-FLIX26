@@ -13,6 +13,7 @@ from flix_common.contracts.audit import (
 )
 from flix_common.contracts.data_reader import (
     MAX_BATCH_SIZE,
+    ROUTE_REVIEWS,
     PaginationParams,
 )
 from flix_common.contracts.data_writer import (
@@ -68,9 +69,10 @@ class CleaningPipeline:
         page = 1
         page_size = MAX_BATCH_SIZE
         while True:
-            batch = self.reader.get_movies(
+            resp = self.reader.get_movies(
                 pagination=PaginationParams(page=page, page_size=page_size)
             )
+            batch = resp.get("items", []) if isinstance(resp, dict) else (resp or [])
             if not batch:
                 break
             movies.extend(batch)
@@ -80,20 +82,21 @@ class CleaningPipeline:
         return movies
 
     def _fetch_all_reviews(self) -> list[dict[str, Any]]:
-        """Recupera todas las reseñas mediante paginación transparente."""
+        """Recupera todas las reseñas mediante paginación transparente por cursor."""
         reviews: list[dict[str, Any]] = []
-        page = 1
-        page_size = MAX_BATCH_SIZE
+        cursor = None
         while True:
-            batch = self.reader.get_reviews(
-                pagination=PaginationParams(page=page, page_size=page_size)
-            )
+            query_params: dict[str, Any] = {"limit": MAX_BATCH_SIZE}
+            if cursor:
+                query_params["after"] = cursor
+            resp = self.reader._request("GET", ROUTE_REVIEWS, query_params=query_params)
+            batch = resp.get("items", []) if isinstance(resp, dict) else (resp or [])
             if not batch:
                 break
             reviews.extend(batch)
-            if len(batch) < page_size:
+            cursor = resp.get("next_cursor") if isinstance(resp, dict) else None
+            if not cursor:
                 break
-            page += 1
         return reviews
 
     async def run(self) -> dict[str, Any]:
@@ -136,10 +139,17 @@ class CleaningPipeline:
         movie_audits: list[AuditEntry] = []
 
         for m in raw_movies:
-            clean_fields, audits = clean_movie(m)
+            clean_fields, unset_fields, audits = clean_movie(m)
             movie_audits.extend(audits)
             if clean_fields is not None:
-                movie_items.append(BulkUpdateMovieItem(id=str(m["_id"]), set=clean_fields))
+                m_id = str(m.get("_id") or m.get("id"))
+                movie_items.append(
+                    BulkUpdateMovieItem(
+                        id=m_id,
+                        set=clean_fields,
+                        unset=unset_fields,
+                    )
+                )
 
         if movie_items:
             self._save_audits_in_batches(movie_audits)
@@ -155,9 +165,10 @@ class CleaningPipeline:
             clean_fields, audits, _is_trash = clean_review_deterministic(r)
             review_audits.extend(audits)
             if clean_fields is not None:
+                r_id = str(r.get("_id") or r.get("id"))
                 review_items.append(
                     BulkUpdateReviewItem(
-                        id=str(r["_id"]),
+                        id=r_id,
                         set=clean_fields,
                     )
                 )
@@ -199,7 +210,7 @@ class CleaningPipeline:
         logger.info("Fase 3: Depuración de reseñas huérfanas...")
         await self.publisher.publish_progress("3_orphan_reviews", 40.0, "Depurando huérfanas")
 
-        valid_movie_ids = {str(m["_id"]) for m in self._fetch_all_movies()}
+        valid_movie_ids = {str(m.get("_id") or m.get("id")) for m in self._fetch_all_movies()}
         current_reviews = self._fetch_all_reviews()
         _, orphan_ids, orphan_audits = find_orphan_reviews(current_reviews, valid_movie_ids)
 
@@ -224,7 +235,7 @@ class CleaningPipeline:
         for r in surviving_reviews:
             comment_text = r.get("text") or r.get("comment")
             if is_trash_review(comment_text):
-                r_id = str(r["_id"])
+                r_id = str(r.get("_id") or r.get("id"))
                 trash_ids.append(r_id)
                 trash_audits.append(
                     AuditEntry(
@@ -274,7 +285,10 @@ class CleaningPipeline:
         ]
 
         if pending_imputation:
-            movie_titles_map = {str(m["_id"]): m.get("title") for m in self._fetch_all_movies()}
+            movie_titles_map = {
+                str(m.get("_id") or m.get("id")): m.get("title")
+                for m in self._fetch_all_movies()
+            }
             for r in pending_imputation:
                 m_id = str(r.get("movie_id"))
                 r["movie_title"] = movie_titles_map.get(m_id, "")

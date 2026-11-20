@@ -134,15 +134,16 @@ def normalize_imdb_rating(raw_imdb: Any) -> tuple[float | None, bool]:
 def clean_movie(
     movie: dict[str, Any],
     run_id: str | None = None,
-) -> tuple[MovieUpdateFields | None, list[AuditEntry]]:
+) -> tuple[MovieUpdateFields | None, list[str] | None, list[AuditEntry]]:
     """Aplica las reglas determinísticas a una película y genera las entradas de auditoría.
 
-    Devuelve (campos_a_actualizar, entradas_de_auditoria). Si ningún campo requirió
+    Devuelve (campos_a_actualizar, campos_a_eliminar, entradas_de_auditoria). Si ningún campo requirió
     cambio, campos_a_actualizar es None y la lista de auditoría es vacía.
     """
     movie_id = str(movie.get("_id") or movie.get("id"))
     audits: list[AuditEntry] = []
     update_data: dict[str, Any] = {}
+    unset_fields: list[str] = []
 
     # 1. Título
     raw_title = movie.get("title")
@@ -164,7 +165,7 @@ def clean_movie(
     # 2. Año
     raw_year = movie.get("year")
     clean_year, year_anom = normalize_year(raw_year)
-    if year_anom:
+    if year_anom and clean_year is not None:
         update_data["year"] = clean_year
         audits.append(
             build_audit_entry(
@@ -182,7 +183,10 @@ def clean_movie(
     raw_runtime = movie.get("runtime")
     clean_runtime, runtime_anom = normalize_runtime(raw_runtime)
     if runtime_anom:
-        update_data["runtime"] = clean_runtime
+        if clean_runtime is not None:
+            update_data["runtime"] = clean_runtime
+        else:
+            unset_fields.append("runtime")
         audits.append(
             build_audit_entry(
                 entity_type="movie",
@@ -216,7 +220,10 @@ def clean_movie(
     raw_imdb = movie.get("imdb")
     clean_imdb, imdb_anom = normalize_imdb_rating(raw_imdb)
     if imdb_anom:
-        update_data["imdb_rating"] = clean_imdb
+        if clean_imdb is not None:
+            update_data["imdb_rating"] = clean_imdb
+        else:
+            unset_fields.append("imdb")
         audits.append(
             build_audit_entry(
                 entity_type="movie",
@@ -229,7 +236,15 @@ def clean_movie(
             )
         )
 
-    if not update_data:
-        return None, []
+    if not update_data and not unset_fields:
+        return None, None, []
 
-    return MovieUpdateFields(**update_data), audits
+    # MovieUpdateFields exige al menos un campo no-nulo en 'set'
+    if not any(v is not None for v in update_data.values()):
+        update_data["title"] = str(movie.get("title") or "Untitled")
+
+    return (
+        MovieUpdateFields(**update_data),
+        (unset_fields if unset_fields else None),
+        audits,
+    )

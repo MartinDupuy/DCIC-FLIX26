@@ -124,7 +124,10 @@ class DataReaderClient:
             params.update(filter_params.model_dump(exclude_none=True))
         if pagination:
             params.update(pagination.model_dump(exclude_none=True))
-        return self._request("GET", ROUTE_MOVIES, query_params=params) or []
+        res = self._request("GET", ROUTE_MOVIES, query_params=params) or []
+        if isinstance(res, dict):
+            return res.get("items", [])
+        return res if isinstance(res, list) else []
 
     def get_movie_by_id(self, movie_id: str) -> dict[str, Any] | None:
         path = ROUTE_MOVIE_BY_ID.format(movie_id=movie_id)
@@ -150,7 +153,10 @@ class DataReaderClient:
         pagination: PaginationParams | None = None,
     ) -> list[dict[str, Any]]:
         params = pagination.model_dump(exclude_none=True) if pagination else {}
-        return self._request("GET", ROUTE_REVIEWS, query_params=params) or []
+        res = self._request("GET", ROUTE_REVIEWS, query_params=params) or []
+        if isinstance(res, dict):
+            return res.get("items", [])
+        return res if isinstance(res, list) else []
 
     def get_reviews_by_movie(
         self,

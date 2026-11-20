@@ -44,6 +44,11 @@ class FakeDataReader:
             return list(self.reviews[start:end])
         return list(self.reviews)
 
+    def _request(self, method: str, path: str, query_params: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+        if "reviews" in path:
+            return {"items": list(self.reviews), "next_cursor": None}
+        return {"items": list(self.movies), "next_cursor": None}
+
     def count_movies(self) -> int:
         return len(self.movies)
 

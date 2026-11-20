@@ -8,7 +8,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY libs/flix_common /libs/flix_common
 RUN pip install --no-cache-dir /libs/flix_common
 
-COPY services/cleaning-agent/main.py /app/main.py
+COPY services/cleaning-agent/ /app/
 
 ENV PORT=8000
 EXPOSE 8000

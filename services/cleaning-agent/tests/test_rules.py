@@ -165,8 +165,9 @@ def test_clean_movie_integration() -> None:
         "imdb": {"rating": "9.0", "votes": 2500000},
     }
 
-    fields, audits = clean_movie(raw_movie, run_id="run_test")
+    fields, unset_fields, audits = clean_movie(raw_movie, run_id="run_test")
     assert fields is not None
+    assert unset_fields is None
     assert fields.title == "The Dark Knight"
     assert fields.year == 2008
     assert fields.runtime == 152
@@ -189,8 +190,9 @@ def test_clean_movie_integration() -> None:
         "genres": ["Action", "Crime", "Drama"],
         "imdb": 9.0,
     }
-    clean_fields, clean_audits = clean_movie(clean_dict)
+    clean_fields, clean_unset, clean_audits = clean_movie(clean_dict)
     assert clean_fields is None
+    assert clean_unset is None
     assert len(clean_audits) == 0
 
 

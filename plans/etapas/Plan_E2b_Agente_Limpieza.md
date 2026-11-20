@@ -108,7 +108,7 @@ Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas ant
   - `services/cleaning-agent/tests/test_pipeline.py`: Tests unitarios orquestando el pipeline con fakes/mocks de `DataReaderClient`, `DataWriterClient` y RabbitMQ.
 - **Comprobación:** Tests en verde, ruff limpio.
 
-### Commit 5: `feat(cleaning): integracion en lifespan, supervision en health y validacion end-to-end`
+### Commit 5: `feat(cleaning): integracion en lifespan, supervision en health y validacion end-to-end` [x]
 - **Rama:** `feat/cleaning-agent`
 - **Funcionalidad única:** Integración en FastAPI mediante `lifespan`, endpoint `/health`, alineación de dependencias en `requirements.txt` y Dockerfile, y script de prueba de integración end-to-end en Docker.
 - **Archivos a modificar/crear:**
@@ -120,9 +120,9 @@ Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas ant
     2. Warm start: segundo arranque detecta `completed=True` y finaliza en segundos sin re-saneamiento.
   - `plans/etapas/Plan_E2b_Agente_Limpieza.md`: Registro de comprobaciones y cierre de etapa.
 - **Comprobación:**
-  - `docker compose up -d --build cleaning-agent` levanta saludable (`Up (healthy)`).
-  - Script de integración end-to-end completa exitosamente.
-  - 100% de tests del repositorio en verde y ruff limpio.
+  - `docker compose up -d --build cleaning-agent` levanta saludable (`Up (healthy)`). Verificado: contenedor saludable.
+  - Script de integración end-to-end completa exitosamente. Verificado: Cold start limpia 19130 películas, 59712 reseñas, audita 68412 anomalías; Warm start completa en < 1s.
+  - 100% de tests del repositorio en verde (170 pruebas en pytest) y ruff limpio. Verificado.
 
 ---
 
