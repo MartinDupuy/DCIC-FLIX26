@@ -1,140 +1,139 @@
 # Plan E2b: Agente de Limpieza y Curación (Cleaning Agent)
 
 **Rama:** `feat/cleaning-agent`  
-**Servicios involucrados:** `services/cleaning-agent`, `libs/flix_common`, `infra/rabbitmq`, `docker-compose.yml`, `scripts/`  
-**Objetivo:** Implementar `cleaning-agent` como microservicio asíncrono sobre `FastAPI` y `aio-pika`, aislado en la red `messaging`, que sanea integralmente el dataset de MongoDB mediante operaciones masivas sobre `data-reader` y `data-writer`, orquesta la imputación semántica por lotes vía `llm-service` (con fallback léxico local de contingencia), registra cada anomalía en la colección de auditoría y señaliza el progreso y la finalización mediante eventos de ciclo de vida en RabbitMQ, asegurando tanto el arranque en frío (cold start) como el arranque en caliente instantáneo (warm start).
+**Servicios involucrados:** `services/cleaning-agent`, `libs/flix_common`, `docker-compose.yml`, `scripts/`  
+**Objetivo:** Implementar `cleaning-agent` como microservicio asíncrono sobre `FastAPI` y `aio-pika`, aislado en la red `messaging`, que sanea integralmente el dataset mediante operaciones masivas sobre `data-reader` y `data-writer`, orquesta la imputación semántica por lotes vía `llm-service` (con fallback léxico local de contingencia), registra cada anomalía en la colección de auditoría y señaliza el progreso y la finalización mediante eventos en RabbitMQ, asegurando cold start y warm start instantáneo.
 
-**Dependencias:** Etapa E0 (Contratos y topología), Etapa E1 (Capa de datos y clientes tipados), Etapa E2a (Canal de inferencia `llm-service`).
-
----
-
-## 1. Alcance y Requisitos del Enunciado
-
-- **§4.A.2 y §4.A.4 Ciclo de Vida y Notificación:**
-  - El agente detecta datos sin curar en el primer arranque, inicia la fase de saneamiento y emite eventos de progreso en RabbitMQ (`lifecycle.cleaning.progress`).
-  - Al concluir satisfactoriamente, persiste `completed: true` en la colección `curation_state` y emite el evento final `lifecycle.cleaning.done` en `system.events`.
-- **§4.B Warm Start Obligatorio:**
-  - En un segundo arranque (`docker compose down` y `docker compose up` sin `-v`), el agente lee de inmediato `curation_state`.
-  - Al detectar `completed: true`, omite todo el procesamiento pesado, no re-ejecuta la limpieza ni altera datos, y emite inmediatamente `lifecycle.cleaning.done` en segundos.
-- **§5.1 Reglas Determinísticas de Saneamiento e Integridad:**
-  - **Películas (`movies`):**
-    - Normalización de años corruptos (ej. `"1994"`, `"2015è"`, valores enteros y cadenas).
-    - Homogeneización de duraciones (ej. `"120 min"`, textos con unidades, valores negativos convertidos a positivos o saneados).
-    - Homogeneización de géneros a `list[str]` (separación de cadenas unificadas por coma, limpieza de espacios y capitalización).
-    - Normalización de ratings de IMDb (conversión a flotante `0.0..10.0` y extracción de votos).
-    - Limpieza de espacios espurios en títulos (`strip()`, espacios dobles).
-    - Deduplicación de películas redundantes (agrupación por título normalizado y año; preservación de canónica y reasignación de reseñas asociadas).
-  - **Reseñas (`reviews`):**
-    - Detección y purga/clasificación de comentarios basura (`"..."`, `""`, `"none"`, `"test"`, `"null"`).
-    - Normalización de fechas heterogéneas a formato estándar `ISODate`.
-    - Detección y depuración de reseñas huérfanas (cuyo `movie_id` no existe en la colección de películas saneadas).
-    - Resolución de colisiones de votos duplicados: si un usuario votó varias veces por la misma película, se resuelve por la última fecha o voto canónico según la política de integridad.
-- **§5.2 Imputación Semántica (LLM) con Fallback Léxico de Contingencia:**
-  - Las reseñas con `rating: null` se extraen por lotes de 20 (máx. 50) y se envían a `llm.requests` hacia `llm-service`.
-  - Se espera la respuesta correlacionada en `llm.responses`.
-  - **Fallback de contingencia (§Decisión 3):** Si `llm-service` reporta error de proveedor, cuota excedida (`RATE_LIMITED`), falta de API key o timeout, `cleaning-agent` ejecuta un clasificador léxico de sentimiento local (positivo/negativo/neutral) para asignar calificación 1 a 5, auditando el cambio con `method: "fallback"`. De esta manera, **el pipeline nunca se bloquea ni se cae, garantizando que el arranque en frío concluya siempre al 100%**.
-- **§5.3 Auditoría Exhaustiva:**
-  - Cada modificación genera un registro detallado en la colección `audit` mediante `data_writer.save_audit_batch(...)` con: `entity_type`, `entity_id`, `anomaly_type`, `field`, `before_value`, `after_value`, `detail` y `timestamp`.
-  - Métricas agregadas (totales corregidos por tipo de anomalía) consolidadas en el estado final.
-- **§3 Aislamiento de Red (Mínimo Privilegio):**
-  - `cleaning-agent` opera **exclusivamente en la red `messaging`**. No tiene acceso a `data` (no toca Mongo directamente) ni a `egress` (no tiene salida a internet). Todo acceso es mediado por `data-reader`, `data-writer` y RabbitMQ.
+**Dependencias:** Etapa E0 (Contratos y topología), Etapa E1 (Capa de datos y clientes HTTP tipados), Etapa E2a (Canal de inferencia `llm-service`).
 
 ---
 
-## 2. Topología de Mensajería e Interacciones
+## 1. Decisiones Técnicas y Arquitectónicas Consolidadas
 
-1. **Conexión a RabbitMQ:**
-   - Usuario: `cleaning_agent`
-   - Secreto: `/run/secrets/cleaning_agent_password`
-   - Permisos otorgados en E0:
-     - `write: "^(system\.events|llm)$"`
-     - `read: "^(llm\.responses)$"`
-2. **Canal de Imputación LLM:**
-   - Publica en exchange `llm` (direct) con routing key `llm.requests`.
-   - Consume de la cola `llm.responses` con correlation id (`correlation_id`).
-3. **Eventos del Ciclo de Vida:**
-   - Exchange: `system.events` (topic).
-   - Evento de progreso: routing key `lifecycle.cleaning.progress`.
-   - Evento de finalización: routing key `lifecycle.cleaning.done` (consumido por `recommender_service` y catálogo).
+### E2b-D01: Mutaciones masivas in-place con orden seguro de auditoría
+- En el fix de contratos de E0 y la implementación de E1, se descartaron las colecciones físicas de staging (`movies_staging`, `reviews_staging`) y el endpoint `promote` para evitar duplicar el almacenamiento del dataset en MongoDB y mantener la API de datos acotada.
+- En su lugar, E1 estableció **mutaciones masivas in-place** sobre `movies` y `reviews` (`bulk_update_movies`, `bulk_update_reviews`, `repoint_reviews`, `delete_entities`).
+- Para garantizar la consistencia sin exponer datos intermedios rotos:
+  1. `data-reader` implementa proyecciones tolerantes a datos crudos (`MovieSummary` tolera enteros, strings y nulos durante la curación).
+  2. El gating de interacciones de `data-writer` retiene nuevos votos hasta que `curation_state.completed == True`.
+  3. **Orden estricto de escritura (E1-D03):** El agente registra primero el lote en `audit_log` (con estado `before`) y recién después aplica la mutación física en las colecciones.
+
+### E2b-D02: Contratos, rutas REST y constantes compartidas
+- **Constantes de Mensajería:** Se utilizan estrictamente las constantes exportadas por `flix_common.messaging`:
+  - `EXCHANGE_SYSTEM_EVENTS` (`"system.events"`), `EXCHANGE_LLM` (`"llm"`)
+  - `RK_CLEANING_PROGRESS` (`"lifecycle.cleaning.progress"`), `RK_CLEANING_DONE` (`"lifecycle.cleaning.done"`), `RK_DATA_READY` (`"lifecycle.data.ready"`)
+  - `QUEUE_LLM_REQUESTS` (`"llm.requests"`), `QUEUE_LLM_RESPONSES` (`"llm.responses"`)
+- **Comunicación con la Capa de Datos:** 100% mediada por `DataReaderClient` y `DataWriterClient` mediante HTTP REST en la red interna `messaging` (`http://data-reader:8000` y `http://data-writer:8000`), autenticada con `cleaning_agent_token` desde `/run/secrets`.
+- **Auditoría:** Los modelos `AuditEntry`, `AnomalyType` y `EntityType` se consumen directamente desde `flix_common.contracts.audit`.
+- **Alcance de Endpoints del Agente:** El agente no expone `/status` (el estado público del sistema lo centraliza `catalog-service` en E3b a partir de los eventos de ciclo de vida). Solo expone `/health` para supervisión y Docker healthcheck.
+
+### E2b-D03: Ratificación de Decisión 3 (Fallback Léxico de Imputación)
+- Si `llm-service` reporta error de proveedor (`PROVIDER_ERROR`), cuota (`RATE_LIMITED`), falta de API key (`MISSING_API_KEY`) o timeout de red, `cleaning-agent` ejecuta automáticamente su **clasificador léxico local de contingencia**.
+- El clasificador asigna rating entero 1..5 con justificación explicativa y audita la corrección con `method: "fallback"`.
+- **Garantía:** El 100% de las reseñas válidas quedan con rating asignado y el pipeline en cold start concluye sin bloquearse.
+
+### E2b-D04: Especificación del Clasificador Léxico con Negaciones
+- **Léxicos:** Vocabularios balanceados en español e inglés con polaridad positiva (+1) y negativa (-1).
+- **Manejo de Negaciones:** Ventana de 3 palabras previas buscando partículas de negación (`no`, `nunca`, `jamás`, `sin`, `tampoco`, `not`, `never`), que invierten el signo de la polaridad detectada.
+- **Mapeo a Calificación 1..5:**
+  - Puntuación neta $\ge +2$ &rarr; Rating `5`
+  - Puntuación neta $+1$ &rarr; Rating `4`
+  - Puntuación neta $0$ (neutral / contradictorio) &rarr; Rating `3`
+  - Puntuación neta $-1$ &rarr; Rating `2`
+  - Puntuación neta $\le -2$ &rarr; Rating `1`
+
+### E2b-D05: Orden Óptimo de Fases y Ahorro de Inferencia
+Para minimizar llamadas al LLM y asegurar que las fechas estén normalizadas antes de resolver colisiones, el pipeline sigue un orden secuencial estricto:
+1. **Fase 1 (Normalización de Películas y Reseñas):** Años, duraciones, géneros, títulos, ratings IMDb y fechas a `ISODate`.
+2. **Fase 2 (Deduplicación de Películas):** Agrupación por `(título_normalizado, año)`, elección de canónica y generación del mapa `canonical_id_map`. Reapuntado masivo de reseñas con `repoint_reviews`.
+3. **Fase 3 (Depuración de Reseñas Huérfanas):** Detección de reseñas con `movie_id` inexistente en el catálogo saneado y eliminación física.
+4. **Fase 4 (Depuración de Reseñas Basura):** Purga de comentarios vacíos, `"none"`, `"..."`, `"test"`.
+5. **Fase 5 (Resolución de Colisiones de Votos):** Agrupación por `(user_id, movie_id)`, preservación del voto con fecha más reciente y purga de duplicados.
+6. **Fase 6 (Imputación Semántica):** Solo se envían al LLM aquellas reseñas sobrevivientes que mantengan `rating: null`. Con fallback léxico automático para fallos.
+7. **Fase 7 (Cierre y Notificación):** Persistencia de métricas finales en `curation_state` (`completed: true`) y emisión del evento `RK_CLEANING_DONE`.
+
+### E2b-D06: Idempotencia, Puntos de Reanudación y Warm Start
+- **Warm Start (§4.B):** Al iniciar, el agente consulta `data_reader.get_curation_state()`. Si `completed == True`, emite inmediatamente `RK_CLEANING_DONE` y pasa a estado inactivo (respondiendo 200 en `/health`). No re-ejecuta la limpieza.
+- **Reanudación tras caída:**
+  - El índice único en `audit_log` sobre `(entity_type, entity_id, anomaly_type)` garantiza que las escrituras de auditoría sean idempotentes (upsert).
+  - Las reseñas ya imputadas poseen `rating` no nulo (1..5), por lo que ante un reinicio no se re-envían al LLM.
+  - La deduplicación y purgas verifican existencia previa antes de actuar.
 
 ---
 
-## 3. Desglose de Commits Atómicos y Criterios de Aceptación
+## 2. Desglose de Commits Atómicos (Ciclo Estricto)
 
-### Commit 1: `feat(cleaning): reglas puras de normalizacion y clasificador lexico de contingencia`
+### Commit 1: `feat(cleaning): reglas puras de normalizacion de peliculas y reseñas con contratos comunes`
 - **Rama:** `feat/cleaning-agent`
-- **Funcionalidad única:** Funciones puras e independientes de saneamiento para películas y reseñas, constructor de registros de auditoría y clasificador léxico local para fallback.
+- **Funcionalidad única:** Funciones puras de saneamiento para películas y reseñas utilizando directamente `AuditEntry` y `AnomalyType` de `flix_common`.
 - **Archivos a modificar/crear:**
-  - `services/cleaning-agent/rules/movies.py`: Normalizadores de año (`1994`, `2015è`), duración (`120 min`, negativos), géneros (`list[str]`), rating de IMDb y título.
-  - `services/cleaning-agent/rules/reviews.py`: Normalizadores de fechas a `datetime`, detector de comentarios basura (`...`, `test`, `none`), validadores de formato.
-  - `services/cleaning-agent/rules/lexical_fallback.py`: Clasificador léxico local con diccionario balanceado de términos en español e inglés para imputar rating 1..5 cuando el LLM no esté disponible o falle.
-  - `services/cleaning-agent/rules/audit_builder.py`: Generador de objetos `AuditEntry` tipados a partir de discrepancias antes/después.
-  - `services/cleaning-agent/tests/test_rules.py`: Suite de tests unitarios verificando todas las combinaciones de datos corruptos, límites y fallback léxico.
+  - `services/cleaning-agent/rules/movies.py`: Normalizadores de año (`"1994"`, `"2015è"`), duración (`"120 min"`, negativos), géneros a `list[str]`, ratings de IMDb (`float` y `votes`) y limpieza de títulos.
+  - `services/cleaning-agent/rules/reviews.py`: Normalizador de fechas a `datetime` ISO y detector de comentarios basura (`"..."`, `"none"`, `"test"`, `"null"`).
+  - `services/cleaning-agent/rules/audit_builder.py`: Generador de `AuditEntry` tipados a partir del diagnóstico comparativo antes/después.
+  - `services/cleaning-agent/tests/test_rules.py`: Suite de tests unitarios verificando casos normales, bordes y datos corruptos.
 - **Comprobación:** Tests unitarios de reglas en verde al 100%, ruff limpio.
 
 ### Commit 2: `feat(cleaning): deduplicacion de peliculas, depuracion de huerfanas y colisiones de votos`
 - **Rama:** `feat/cleaning-agent`
-- **Funcionalidad única:** Lógica de integridad referencial: deduplicación de películas con fusión/migración de referencias, eliminación de reseñas huérfanas y resolución de votos colisionados por `(user_id, movie_id)`.
+- **Funcionalidad única:** Lógica de integridad referencial: deduplicación canónica de películas con reasignación de IDs, eliminación de reseñas huérfanas y resolución de votos colisionados por `(user_id, movie_id)`.
 - **Archivos a modificar/crear:**
-  - `services/cleaning-agent/rules/deduplication.py`: Agrupación y detección de películas idénticas (título normalizado + año), selección de canónica y generación de mapeo de IDs (`canonical_id_map`).
-  - `services/cleaning-agent/rules/integrity.py`: Filtrado de reseñas huérfanas contra el conjunto de películas válidas, y resolución de múltiples votos de un usuario por película (preservando el último voto emitido).
-  - `services/cleaning-agent/tests/test_deduplication_integrity.py`: Tests unitarios con grafos y conjuntos de datos simulados verificando deduplicación, consistencia referencial y auditoría de colisiones.
+  - `services/cleaning-agent/rules/deduplication.py`: Agrupación por título normalizado + año, selección de canónica y generación del mapa `canonical_id_map`.
+  - `services/cleaning-agent/rules/integrity.py`: Filtrado de reseñas huérfanas (`movie_id` ajeno al catálogo) y deduplicación de reseñas por `(user_id, movie_id)` según fecha más reciente.
+  - `services/cleaning-agent/tests/test_deduplication_integrity.py`: Tests unitarios verificando conservación referencial, reasignaciones y eliminación de colisiones.
 - **Comprobación:** Tests en verde, ruff limpio.
 
-### Commit 3: `feat(cleaning): orquestador asincronico de imputacion con llm y fallback automatico`
+### Commit 3: `feat(cleaning): clasificador lexico con negaciones y orquestador asincronico llm con fallback`
 - **Rama:** `feat/cleaning-agent`
-- **Funcionalidad única:** Cliente asíncrono con `aio-pika` que envía lotes a `llm-service`, espera respuesta correlacionada y aplica el fallback léxico local de forma transparente si el LLM falla o agota el timeout.
+- **Funcionalidad única:** Clasificador léxico de sentimiento local con inversión por negación y cliente orquestador con `aio-pika` que envía lotes al LLM con fallback automático hacia el clasificador léxico.
 - **Archivos a modificar/crear:**
-  - `services/cleaning-agent/llm_orchestrator.py`: Clase `LlmImputationOrchestrator` que gestiona publicación en `llm.requests`, consumo correlacionado de `llm.responses` con timeout de 30s, y fallback automático con `rules.lexical_fallback` ante cualquier contingencia.
-  - `services/cleaning-agent/tests/test_llm_orchestrator.py`: Tests unitarios con fakes de `aio-pika` simulando respuestas exitosas de LLM, errores de cuota (429), ausencia de key y timeouts, comprobando que el 100% de las reseñas obtiene una calificación justificada.
+  - `services/cleaning-agent/rules/lexical_fallback.py`: Clasificador léxico local con diccionarios balanceados, ventana de negación (3 palabras) y mapeo determinista 1..5.
+  - `services/cleaning-agent/llm_orchestrator.py`: Clase `LlmImputationOrchestrator` con `aio-pika` que publica en `QUEUE_LLM_REQUESTS`, espera en `QUEUE_LLM_RESPONSES` con timeout y aplica fallback léxico transparente ante contingencias.
+  - `services/cleaning-agent/tests/test_llm_orchestrator.py`: Tests unitarios cubriendo:
+    - Negaciones léxicas ("no es buena" &rarr; negativo, "no está mal" &rarr; positivo).
+    - Flujo exitoso de LLM.
+    - Fallback ante 429 / falta de API key / timeout.
+    - Casos límite: 0 reseñas pendientes, lote vacío, respuesta con rating fuera de 1..5.
 - **Comprobación:** Tests unitarios en verde, ruff limpio.
 
-### Commit 4: `feat(cleaning): pipeline por fases, warm start y emision de eventos de ciclo de vida`
+### Commit 4: `feat(cleaning): pipeline por fases en orden optimo, reanudacion, auditoria y warm start`
 - **Rama:** `feat/cleaning-agent`
-- **Funcionalidad única:** Máquina de estados del pipeline de curación: lectura paginada desde `data-reader`, ejecución por fases con persistencia masiva en `data-writer`, auditoría en lotes, detección de warm start y publicación de eventos en `system.events`.
+- **Funcionalidad única:** Máquina de estados del pipeline de curación: ejecución secuencial de fases en orden óptimo, mutaciones masivas en `data-writer`, persistencia de auditoría por lotes, emisión de eventos de progreso en RabbitMQ y warm start.
 - **Archivos a modificar/crear:**
-  - `services/cleaning-agent/pipeline.py`: Orquestador principal de curación:
-    - Fase 0: Verificación de warm start (`get_curation_state()`). Si `completed`, emite `lifecycle.cleaning.done` y termina.
-    - Fase 1: Carga y normalización de películas + deduplicación.
-    - Fase 2: Carga de reseñas, depuración de huérfanas y resolución de votos duplicados.
-    - Fase 3: Imputación de ratings `null` (LLM + fallback).
-    - Fase 4: Persistencia masiva de películas y reseñas en `data-writer`.
-    - Fase 5: Persistencia masiva de registros de auditoría.
-    - Fase 6: Actualización de `curation_state` (`completed=True`, métricas finales) y emisión del evento `lifecycle.cleaning.done`.
-  - `services/cleaning-agent/events.py`: Publicador asíncrono de eventos de progreso y cierre sobre `system.events`.
-  - `services/cleaning-agent/tests/test_pipeline.py`: Tests unitarios orquestando el pipeline con mocks de `DataReaderClient` y `DataWriterClient`.
+  - `services/cleaning-agent/events.py`: Publicador asíncrono de eventos `RK_CLEANING_PROGRESS` y `RK_CLEANING_DONE` en `EXCHANGE_SYSTEM_EVENTS`.
+  - `services/cleaning-agent/pipeline.py`: Orquestador principal que ejecuta las 7 fases, maneja checkpoints de reanudación y calcula métricas macro consolidadas.
+  - `services/cleaning-agent/tests/test_pipeline.py`: Tests unitarios orquestando el pipeline con fakes/mocks de `DataReaderClient`, `DataWriterClient` y RabbitMQ.
 - **Comprobación:** Tests en verde, ruff limpio.
 
-### Commit 5: `feat(cleaning): integracion en lifespan, endpoint de salud y prueba de integracion end-to-end`
+### Commit 5: `feat(cleaning): integracion en lifespan, supervision en health y validacion end-to-end`
 - **Rama:** `feat/cleaning-agent`
-- **Funcionalidad única:** Ciclo de vida asíncrono en FastAPI (`lifespan`), endpoint `/health` reportando progreso y estado de curación, dependencias actualizadas en `requirements.txt` y Dockerfile, y script de verificación de integración end-to-end contra la base de datos real.
+- **Funcionalidad única:** Integración en FastAPI mediante `lifespan`, endpoint `/health`, alineación de dependencias en `requirements.txt` y Dockerfile, y script de prueba de integración end-to-end en Docker.
 - **Archivos a modificar/crear:**
-  - `services/cleaning-agent/main.py`: Lifespan lanzando el pipeline en segundo plano (`asyncio.create_task`), endpoints `/health` y `/status`.
-  - `services/cleaning-agent/requirements.txt`: Dependencias fijadas (`aio-pika`, `httpx`, `fastapi`, `uvicorn`).
-  - `services/cleaning-agent/Dockerfile`: Copia de todos los módulos del paquete `/app/`.
-  - `scripts/test_cleaning_pipeline.py`: Script de prueba de integración ejecutado en Docker verificando:
-    1. Arranque en frío: curación completa, reducción de anomalías a 0, métricas de auditoría persistidas y evento `lifecycle.cleaning.done` emitido.
-    2. Arranque en caliente (warm start): reinicio del contenedor detecta `completed=True` y no re-ejecuta la limpieza.
+  - `services/cleaning-agent/main.py`: Lifespan lanzando el pipeline en background, endpoint `/health` reportando conectividad con data layer, RabbitMQ y fase actual.
+  - `services/cleaning-agent/requirements.txt`: Dependencias actualizadas (`fastapi`, `uvicorn`, `aio-pika`, `httpx`).
+  - `services/cleaning-agent/Dockerfile`: Copia de todos los módulos del paquete a `/app/`.
+  - `scripts/test_cleaning_pipeline.py`: Script de prueba de integración que valida el pipeline completo en Docker:
+    1. Cold start: sanea base sucia, reduce anomalías a 0, persiste métricas macro y emite evento `lifecycle.cleaning.done`.
+    2. Warm start: segundo arranque detecta `completed=True` y finaliza en segundos sin re-saneamiento.
   - `plans/etapas/Plan_E2b_Agente_Limpieza.md`: Registro de comprobaciones y cierre de etapa.
 - **Comprobación:**
   - `docker compose up -d --build cleaning-agent` levanta saludable (`Up (healthy)`).
-  - Script de integración end-to-end ejecuta exitosamente.
+  - Script de integración end-to-end completa exitosamente.
   - 100% de tests del repositorio en verde y ruff limpio.
 
 ---
 
-## 4. Matriz de Trazabilidad y Criterios de Aprobación
+## 3. Matriz de Trazabilidad y Criterios de Aceptación
 
 | Requisito Enunciado | Implementación en E2b | Commit Responsable |
 | :--- | :--- | :--- |
-| §4.A.2 / §4.A.4 Ciclo de vida y datos listos | Emisión de eventos `lifecycle.cleaning.progress` y `lifecycle.cleaning.done` | Commits 4 y 5 |
-| §4.B Warm start | Chequeo rápido de `curation_state` al inicio sin re-ejecutar saneamiento | Commits 4 y 5 |
+| §4.A.2 / §4.A.4 Ciclo de vida y datos listos | Emisión de `RK_CLEANING_PROGRESS` y `RK_CLEANING_DONE` en `EXCHANGE_SYSTEM_EVENTS` | Commits 4 y 5 |
+| §4.B Warm start | Detección inmediata de `curation_state.completed == True` | Commits 4 y 5 |
 | §5.1 Normalización de películas | Reglas de año, duración, géneros, títulos, ratings IMDb | Commit 1 |
-| §5.1 Deduplicación de películas | Agrupación canónica y reasignación de reseñas | Commit 2 |
-| §5.1 Depuración de reseñas huérfanas | Detección de `movie_id` inexistente y purga | Commit 2 |
-| §5.1 Colisiones de votos | Deduplicación por `(user_id, movie_id)` | Commit 2 |
-| §5.1 Reseñas basura y fechas | Purga de textos nulos/vacíos y fechas ISODate | Commit 1 |
-| §5.2 Imputación semántica LLM | Envío por lotes a `llm.requests` y correlación | Commit 3 |
-| §5.2 Fallback léxico de contingencia | Imputación léxica local balanceada si LLM falla | Commits 1 y 3 |
-| §5.3 Auditoría detallada y métricas | Registro masivo en colección `audit` e informe final | Commits 1, 4 y 5 |
-| §3 Mínimo privilegio de red | Aislamiento exclusivo en la red `messaging` | Commit 5 |
+| §5.1 Deduplicación de películas | Deduplicación canónica por `(título, año)` y reasignación de reseñas | Commit 2 |
+| §5.1 Depuración de reseñas huérfanas | Detección de `movie_id` inexistente y purga masiva | Commit 2 |
+| §5.1 Colisiones de votos | Conservación del último voto por `(user_id, movie_id)` | Commit 2 |
+| §5.1 Reseñas basura y fechas | Purga de textos nulos/vacíos y normalización ISODate | Commit 1 |
+| §5.2 Imputación semántica LLM | Envío por lotes a `QUEUE_LLM_REQUESTS` y correlación | Commit 3 |
+| §5.2 Fallback léxico de contingencia | Imputación léxica local con negaciones y mapeo 1..5 | Commit 3 |
+| §5.3 Auditoría detallada y métricas | `AuditEntry` de `flix_common`, persistencia por lotes y métricas macro | Commits 1, 4 y 5 |
+| §3 Mínimo privilegio de red | Aislamiento exclusivo en la red `messaging` sin acceso directo a Mongo ni internet | Commit 5 |
