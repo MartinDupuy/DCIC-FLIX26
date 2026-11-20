@@ -253,6 +253,10 @@ services:
         condition: service_healthy
       broker-init:
         condition: service_completed_successfully
+      data-reader:
+        condition: service_healthy
+      data-writer:
+        condition: service_healthy
 
   api-gateway:
     build:
