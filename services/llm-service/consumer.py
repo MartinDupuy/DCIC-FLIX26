@@ -49,14 +49,14 @@ class LlmConsumer:
         self.connection = await aio_pika.connect_robust(self.connection_url)
         self.channel = await self.connection.channel()
         await self.channel.set_qos(prefetch_count=self.prefetch_count)
-        self.exchange = await self.channel.declare_exchange(
+        # Obtener exchange y cola existentes declarados por broker-init sin violar configure='^$'
+        self.exchange = await self.channel.get_exchange(
             EXCHANGE_LLM,
-            aio_pika.ExchangeType.DIRECT,
-            durable=True,
+            ensure=False,
         )
-        self.queue = await self.channel.declare_queue(
+        self.queue = await self.channel.get_queue(
             QUEUE_LLM_REQUESTS,
-            durable=True,
+            ensure=False,
         )
         self.is_connected = True
 
@@ -170,14 +170,14 @@ class LlmConsumer:
 
     async def run(self) -> None:
         """Bucle principal de consumo asíncrono con control de cancelación."""
-        if not self.is_connected or self.queue is None:
-            await self.connect()
-
-        assert self.queue is not None
-        self.is_running = True
-        logger.info(f"Iniciando consumo en cola {QUEUE_LLM_REQUESTS}...")
-
         try:
+            if not self.is_connected or self.queue is None:
+                await self.connect()
+
+            assert self.queue is not None
+            self.is_running = True
+            logger.info(f"Iniciando consumo en cola {QUEUE_LLM_REQUESTS}...")
+
             async with self.queue.iterator() as queue_iter:
                 async for message in queue_iter:
                     if self._stop_event.is_set():
@@ -185,6 +185,11 @@ class LlmConsumer:
                     await self.process_message(message)
         except asyncio.CancelledError:
             logger.info("Consumidor cancelado; cerrando ordenadamente...")
+            raise
+        except Exception as e:
+            logger.error(f"Error en bucle de consumo: {e}")
+            self.is_connected = False
+            self.is_running = False
             raise
         finally:
             self.is_running = False

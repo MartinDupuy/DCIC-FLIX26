@@ -1,12 +1,19 @@
-import os
-import urllib.request
-from typing import Any
-from fastapi import FastAPI, Response, status
-import pika
+"""Servicio de inferencia y asignación semántica de ratings (llm-service)."""
 
+import asyncio
+import os
+import urllib.parse
+import urllib.request
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from consumer import LlmConsumer
+from fastapi import FastAPI, Response, status
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
+from provider import GeminiProvider
 
 SERVICE_NAME = "llm-service"
 RABBITMQ_USER = "llm_service"
@@ -14,59 +21,91 @@ SECRET_NAME = "llm_service_password"
 
 logger = setup_logger(SERVICE_NAME)
 
-app = FastAPI(title="LLM-Service", version="0.1.0")
-
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
+LLM_API_KEY = os.getenv("LLM_API_KEY")
 
 
-def check_rabbitmq() -> dict[str, Any]:
-    rabbit_pass = load_secret(SECRET_NAME)
-    credentials = pika.PlainCredentials(RABBITMQ_USER, rabbit_pass)
-    parameters = pika.ConnectionParameters(
-        host=RABBITMQ_HOST,
-        port=RABBITMQ_PORT,
-        credentials=credentials,
-        connection_attempts=3,
-        retry_delay=1,
-    )
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Gestiona el ciclo de vida del microservicio y el consumidor en background."""
+    logger.info(f"Iniciando {SERVICE_NAME} con modelo: {LLM_MODEL}")
+
+    # 1. Cargar contraseña de RabbitMQ y construir URL de conexión AMQP
     try:
-        connection = pika.BlockingConnection(parameters)
-        connection.close()
-        return {
-            "status": "connected",
-            "user": RABBITMQ_USER,
-        }
-    except Exception as e:
-        logger.error(f"Error al conectar con RabbitMQ: {e}")
-        return {
-            "status": "disconnected",
-            "error": str(e),
-        }
+        rabbit_pass = load_secret(SECRET_NAME)
+    except FileNotFoundError:
+        logger.warning(
+            f"Secreto '{SECRET_NAME}' no encontrado. Se utilizará cadena vacía como fallback."
+        )
+        rabbit_pass = ""
+
+    encoded_pass = urllib.parse.quote_plus(rabbit_pass)
+    amqp_url = f"amqp://{RABBITMQ_USER}:{encoded_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
+
+    # 2. Inicializar GeminiProvider y LlmConsumer
+    api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
+    provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+    consumer = LlmConsumer(connection_url=amqp_url, provider=provider)
+
+    app.state.consumer = consumer
+    app.state.provider = provider
+
+    # 3. Lanzar tarea asíncrona del consumidor en segundo plano
+    consumer_task = asyncio.create_task(consumer.run())
+    app.state.consumer_task = consumer_task
+    logger.info("Consumidor asíncrono lanzado exitosamente en lifespan.")
+
+    try:
+        yield
+    finally:
+        logger.info("Deteniendo consumidor asíncrono...")
+        consumer.stop()
+        if not consumer_task.done():
+            consumer_task.cancel()
+            await asyncio.gather(consumer_task, return_exceptions=True)
+        await consumer.close()
+        logger.info(f"{SERVICE_NAME} apagado ordenadamente.")
+
+
+app = FastAPI(title="LLM-Service", version="0.1.0", lifespan=lifespan)
 
 
 def check_egress() -> dict[str, Any]:
-    """Verifica que la red egress permite salir a internet sin consumir la API del LLM."""
+    """Verifica conectividad egress sin fallar fatalmente si la red está offline."""
     test_url = "https://www.google.com"
     try:
         req = urllib.request.Request(test_url, headers={"User-Agent": "dcic-flix-healthcheck"})
-        with urllib.request.urlopen(req, timeout=3) as resp:
+        with urllib.request.urlopen(req, timeout=2) as resp:
             if resp.status in (200, 301, 302):
                 return {"status": "connected", "target": test_url}
         return {"status": "connected", "target": test_url}
-    except Exception as e:
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
         logger.warning(f"Verificación de egress falló: {e}")
         return {"status": "disconnected", "error": str(e)}
 
 
 @app.get("/health", response_model=HealthCheckResponse)
 def health(response: Response) -> HealthCheckResponse:
-    rabbit_status = check_rabbitmq()
-    egress_status = check_egress()
-    api_key_set = bool(os.getenv("LLM_API_KEY", "").strip())
+    consumer: LlmConsumer | None = getattr(app.state, "consumer", None)
+    consumer_task: asyncio.Task[Any] | None = getattr(app.state, "consumer_task", None)
 
-    is_healthy = rabbit_status.get("status") == "connected" and egress_status.get("status") == "connected"
+    is_rabbit_connected = consumer is not None and consumer.is_connected
+    is_task_running = consumer_task is not None and not consumer_task.done()
+    egress_status = check_egress()
+    api_key_set = bool(LLM_API_KEY and LLM_API_KEY.strip())
+
+    rabbit_details = {
+        "status": "connected" if is_rabbit_connected else "disconnected",
+        "user": RABBITMQ_USER,
+        "consumer_task_running": is_task_running,
+    }
+
+    # El servicio es saludable si RabbitMQ y la tarea del consumidor están activos
+    is_healthy = is_rabbit_connected and is_task_running
     current_status = HealthStatus.HEALTHY if is_healthy else HealthStatus.UNHEALTHY
+
     if not is_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
@@ -74,13 +113,14 @@ def health(response: Response) -> HealthCheckResponse:
         service=SERVICE_NAME,
         status=current_status,
         details={
-            "rabbitmq": rabbit_status,
+            "rabbitmq": rabbit_details,
             "egress": egress_status,
             "api_key_configured": api_key_set,
+            "model": LLM_MODEL,
         },
     )
 
 
 @app.get("/")
-def root():
+def root() -> dict[str, str]:
     return {"service": SERVICE_NAME, "status": "running"}

@@ -97,7 +97,8 @@ La topología ya se encuentra declarada en `definitions.json` y los permisos con
   - Tests unitarios en verde.
   - `python -m ruff check services/llm-service` limpio.
 
-### Commit 3: `feat(llm): integracion en lifespan, supervision en health y variables de entorno`
+### Commit 3: [x] `feat(llm): integracion en lifespan, supervision en health y variables de entorno`
+- **Estado:** Completado y verificado (lifespan asíncrono con `asyncio.create_task`, supervisión en `/health` 200 OK con modelo y egress, variables de entorno documentadas, y prueba de integración de punta a punta en Docker validada exitosamente).
 - **Rama:** `feat/llm-imputacion`
 - **Funcionalidad única:** Ciclo de vida asíncrono en FastAPI (`lifespan`), supervisión en `/health`, variables de entorno documentadas y script de integración en Docker.
 - **Archivos a modificar/crear:**
