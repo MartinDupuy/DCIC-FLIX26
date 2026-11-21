@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
 import { RielNavegacion, type ItemRiel } from './componentes/RielNavegacion';
 import Catalogo from './pages/Catalogo';
+import DetallePelicula from './pages/DetallePelicula';
 
 const Audit = lazy(() => import('./pages/Audit'));
 
@@ -56,6 +57,7 @@ export default function App(): React.ReactElement {
         >
           <Routes>
             <Route path="/" element={<Catalogo />} />
+            <Route path="/pelicula/:id" element={<DetallePelicula />} />
             <Route path="/audit" element={<Audit />} />
           </Routes>
         </Suspense>
