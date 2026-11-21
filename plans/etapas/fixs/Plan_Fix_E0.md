@@ -133,7 +133,7 @@
 
 - **Archivos modificados:**
   - `plans/etapas/Plan_E0_Contratos.md`: actualizado con la sección de simplificación de comunicación HTTP interno + RabbitMQ, nueva topología de 3 exchanges, 10 colas, bindings directos, matriz de permisos de mínimo privilegio y remoción de `data_reader`.
-  - `plans/etapas/fixs/Plan_Fix_Contratos_HTTP.md`: cierre de todas las tareas y trazabilidad de commits.
+  - `plans/etapas/fixs/Plan_Fix_E0.md`: cierre de todas las tareas y trazabilidad de commits.
 - **Criterios de Aceptación superados:**
   1. Coherencia documental plena entre los planes y el código de infraestructura y contratos.
   2. Todos los puntos y comprobaciones de la rama completados.
