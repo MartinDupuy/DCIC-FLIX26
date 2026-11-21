@@ -12,7 +12,12 @@ from flix_common.client import (
     DataWriterClientError,
 )
 from flix_common.contracts.audit import AnomalyType, AuditEntry, CurationState
-from flix_common.contracts.data_reader import ReviewsBatchParams
+from flix_common.contracts.data_reader import (
+    MovieSummary,
+    OffsetPage,
+    ReviewItem,
+    ReviewsBatchParams,
+)
 from flix_common.contracts.data_writer import (
     BulkUpdateMovieItem,
     BulkUpdateMoviesParams,
@@ -160,6 +165,94 @@ def test_reader_client_page_returning_methods(monkeypatch):
     audit_details = client.get_audit_details()
     assert isinstance(audit_details, dict)
     assert audit_details["items"][0]["id"] == "item_1"
+
+
+def test_reader_client_list_movies(monkeypatch):
+    captured_req = None
+
+    def fake_urlopen(req, timeout):
+        nonlocal captured_req
+        captured_req = req
+        return _make_http_response(
+            200,
+            {
+                "items": [
+                    {
+                        "id": "mov_1",
+                        "title": "Test Movie",
+                        "year": 2020,
+                        "genres": ["Drama"],
+                        "poster": "http://img.jpg",
+                    }
+                ],
+                "total": 100,
+                "page": 2,
+                "page_size": 24,
+            },
+        )
+
+    monkeypatch.setattr("flix_common.client.urlopen", fake_urlopen)
+
+    client = DataReaderClient(base_url="http://reader:8000", token="secret")
+    res = client.list_movies(genre="Drama", title_search="Test", page=2, page_size=24)
+    assert isinstance(res, OffsetPage)
+    assert res.total == 100
+    assert res.page == 2
+    assert res.page_size == 24
+    assert len(res.items) == 1
+    assert isinstance(res.items[0], MovieSummary)
+    assert res.items[0].id == "mov_1"
+    assert "genre=Drama" in captured_req.full_url
+    assert "title_search=Test" in captured_req.full_url
+    assert "page=2" in captured_req.full_url
+    assert "page_size=24" in captured_req.full_url
+
+
+def test_reader_client_list_reviews_by_movie(monkeypatch):
+    captured_req = None
+
+    def fake_urlopen(req, timeout):
+        nonlocal captured_req
+        captured_req = req
+        return _make_http_response(
+            200,
+            {
+                "items": [
+                    {
+                        "id": "rev_1",
+                        "movie_id": "mov_123",
+                        "user_id": "usr_456",
+                        "user_name": "Reviewer",
+                        "rating": 5,
+                        "date": "2024-01-01T00:00:00Z",
+                        "comment": "Great!",
+                    }
+                ],
+                "total": 1,
+                "page": 1,
+                "page_size": 10,
+            },
+        )
+
+    monkeypatch.setattr("flix_common.client.urlopen", fake_urlopen)
+
+    client = DataReaderClient(base_url="http://reader:8000", token="secret")
+    res = client.list_reviews_by_movie(
+        "mov_123",
+        page=1,
+        page_size=10,
+        sort_by="rating",
+        sort_dir="asc",
+    )
+    assert isinstance(res, OffsetPage)
+    assert res.total == 1
+    assert len(res.items) == 1
+    assert isinstance(res.items[0], ReviewItem)
+    assert res.items[0].id == "rev_1"
+    assert "/movies/mov_123/reviews" in captured_req.full_url
+    assert "sort_by=rating" in captured_req.full_url
+    assert "sort_dir=asc" in captured_req.full_url
+
 
 
 # ---------------------------------------------------------------------------
