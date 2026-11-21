@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from flix_common.contracts.state import SystemPhase
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from pydantic import BaseModel, Field
@@ -56,12 +57,6 @@ def get_http_client() -> httpx.AsyncClient:
 HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
 
 
-class PhaseEnum(str, Enum):
-    CLEANING = "cleaning"
-    INDEXING = "indexing"
-    READY = "ready"
-
-
 class ServiceHealthEnum(str, Enum):
     HEALTHY = "healthy"
     UNHEALTHY = "unhealthy"
@@ -69,19 +64,13 @@ class ServiceHealthEnum(str, Enum):
 
 
 class SystemStatusResponse(BaseModel):
-    phase: PhaseEnum = Field(description="Fase del sistema según arranque en frío")
+    phase: SystemPhase = Field(description="Fase del sistema según arranque en frío")
     progress: int = Field(ge=0, le=100, description="Progreso porcentual (0-100)")
     recommender_ready: bool
+    detail: str | None = None
     services: dict[str, ServiceHealthEnum]
     gateway: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
-
-
-PLACEHOLDER_SYSTEM_STATE = {
-    "phase": PhaseEnum.READY,
-    "progress": 100,
-    "recommender_ready": True,
-}
 
 
 async def check_domain_services(client: httpx.AsyncClient) -> dict[str, ServiceHealthEnum]:
@@ -161,14 +150,62 @@ async def get_system_status(client: HttpClientDep) -> SystemStatusResponse:
     services_status = await check_domain_services(client)
     all_healthy = all(s == ServiceHealthEnum.HEALTHY for s in services_status.values())
 
+    phase = SystemPhase.CLEANING
+    progress = 0
+    recommender_ready = False
+    detail = None
+
+    try:
+        resp = await client.get(f"{CATALOG_URL}/status", timeout=2.0)
+        if resp.status_code == 200:
+            catalog_status = resp.json()
+            phase = SystemPhase(catalog_status.get("phase", SystemPhase.CLEANING.value))
+            progress = int(catalog_status.get("progress", 0))
+            recommender_ready = bool(catalog_status.get("recommender_ready", False))
+            detail = catalog_status.get("detail")
+        else:
+            logger.warning(f"catalog-service /status devolvió código HTTP {resp.status_code}")
+    except (httpx.TimeoutException, httpx.RequestError, OSError) as e:
+        logger.warning(f"Fallo al consultar /status en catalog-service: {e}")
+
     return SystemStatusResponse(
-        phase=PLACEHOLDER_SYSTEM_STATE["phase"],
-        progress=PLACEHOLDER_SYSTEM_STATE["progress"],
-        recommender_ready=PLACEHOLDER_SYSTEM_STATE["recommender_ready"],
+        phase=phase,
+        progress=progress,
+        recommender_ready=recommender_ready,
+        detail=detail,
         services=services_status,
         gateway="healthy" if all_healthy else "degraded",
         timestamp=datetime.now(UTC),
     )
+
+
+# ---------------------------------------------------------------------------
+# Proxy de auditoría (/api/audit/summary, /api/audit/details)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/audit/summary")
+async def get_audit_summary(client: HttpClientDep) -> Response:
+    return await forward_catalog_request(client, "/audit/summary")
+
+
+@app.get("/api/audit/details")
+async def get_audit_details(
+    client: HttpClientDep,
+    anomaly_type: str | None = Query(default=None, description="Filtrar por tipo de anomalía"),
+    entity_type: str | None = Query(default=None, description="Filtrar por tipo de entidad"),
+    after: str | None = Query(default=None, description="Cursor de paginación basada en id"),
+    limit: int = Query(default=50, ge=1, le=100, description="Cantidad de registros por página"),
+) -> Response:
+    params: dict[str, Any] = {"limit": limit}
+    if anomaly_type is not None:
+        params["anomaly_type"] = anomaly_type
+    if entity_type is not None:
+        params["entity_type"] = entity_type
+    if after is not None:
+        params["after"] = after
+
+    return await forward_catalog_request(client, "/audit/details", params=params)
 
 
 # ---------------------------------------------------------------------------
