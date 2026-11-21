@@ -16,10 +16,14 @@ class AnomalyType(StrEnum):
     INVALID_YEAR = "invalid_year"
     INVALID_RUNTIME = "invalid_runtime"
     UNFORMATTED_GENRES = "unformatted_genres"
+    INVALID_TITLE = "invalid_title"
     INVALID_RATING = "invalid_rating"
     MISSING_RATING = "missing_rating"
+    IMPUTED_RATING = "imputed_rating"
     ORPHAN_REVIEW = "orphan_review"
     DUPLICATE_REVIEW = "duplicate_review"
+    TRASH_REVIEW = "trash_review"
+    INVALID_DATE = "invalid_date"
     UNRESOLVABLE_RATING = "unresolvable_rating"
 
 
@@ -49,6 +53,12 @@ class AuditEntry(BaseModel):
         default=None,
         description="Justificación semántica del LLM si intervino en la corrección",
     )
+    imputation_method: Literal["llm", "fallback"] | None = Field(
+        default=None,
+        description=(
+            "Método de imputación de calificación ('llm' o 'fallback')"
+        ),
+    )
     run_id: str | None = Field(
         default=None,
         description="Identificador informativo de corrida o reintento de curación",
@@ -57,6 +67,20 @@ class AuditEntry(BaseModel):
         default_factory=lambda: datetime.now(timezone.utc),
         description="Momento exacto en que se registró la operación de auditoría",
     )
+
+
+class AuditMetricGroup(BaseModel):
+    """Grupo agregado resultante del cruce anomaly_type x entity_type x imputation."""
+
+    anomaly_type: AnomalyType = Field(description="Tipo de anomalía saneada")
+    entity_type: EntityType = Field(
+        description="Tipo de entidad afectada ('movie' o 'review')",
+    )
+    imputation_method: Literal["llm", "fallback"] | None = Field(
+        default=None,
+        description="Método de imputación aplicado si corresponde",
+    )
+    count: int = Field(ge=0, description="Cantidad total de registros en este grupo")
 
 
 class AuditSummaryResponse(BaseModel):
@@ -81,6 +105,10 @@ class AuditSummaryResponse(BaseModel):
             "Cantidad de reseñas con calificación nula/ausente en reviews "
             "(pendientes de imputar durante curación, o no resueltas tras finalizar)"
         ),
+    )
+    breakdown: list[AuditMetricGroup] = Field(
+        default_factory=list,
+        description="Desglose cruzado de anomalías por tipo, entidad y método",
     )
 
 
