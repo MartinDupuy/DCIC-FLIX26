@@ -162,29 +162,29 @@ class DataReaderClient:
         self,
         movie_id: str,
         pagination: PaginationParams | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         path = ROUTE_REVIEWS_BY_MOVIE.format(movie_id=movie_id)
         params = pagination.model_dump(exclude_none=True) if pagination else {}
-        return self._request("GET", path, query_params=params) or []
+        return self._request("GET", path, query_params=params) or {}
 
     def get_reviews_by_user(
         self,
         user_id: str,
         pagination: PaginationParams | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         path = ROUTE_REVIEWS_BY_USER.format(user_id=user_id)
         params = pagination.model_dump(exclude_none=True) if pagination else {}
-        return self._request("GET", path, query_params=params) or []
+        return self._request("GET", path, query_params=params) or {}
 
     def get_reviews_batch(
         self,
         params: ReviewsBatchParams,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         return self._request(
             "POST",
             ROUTE_REVIEWS_BATCH,
             json_body=params.model_dump(),
-        ) or []
+        ) or {}
 
     def count_reviews(self) -> int:
         res = self._request("GET", ROUTE_COUNT_REVIEWS)
@@ -198,13 +198,13 @@ class DataReaderClient:
         self,
         q: str | None = None,
         pagination: PaginationParams | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         params: dict[str, Any] = {}
         if q:
             params["q"] = q
         if pagination:
             params.update(pagination.model_dump(exclude_none=True))
-        return self._request("GET", ROUTE_USERS, query_params=params) or []
+        return self._request("GET", ROUTE_USERS, query_params=params) or {}
 
     def get_user_by_id(self, user_id: str) -> dict[str, Any] | None:
         path = ROUTE_USER_BY_ID.format(user_id=user_id)
@@ -219,13 +219,13 @@ class DataReaderClient:
     def get_audit_details(
         self,
         params: AuditDetailsParams | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
         query_params = params.model_dump(exclude_none=True) if params else {}
         return self._request(
             "GET",
             ROUTE_AUDIT_DETAILS,
             query_params=query_params,
-        ) or []
+        ) or {}
 
     def check_health(self) -> dict[str, Any]:
         return self._request("GET", "/health") or {}

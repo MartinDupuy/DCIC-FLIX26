@@ -12,6 +12,7 @@ from flix_common.client import (
     DataWriterClientError,
 )
 from flix_common.contracts.audit import AnomalyType, AuditEntry, CurationState
+from flix_common.contracts.data_reader import ReviewsBatchParams
 from flix_common.contracts.data_writer import (
     BulkUpdateMovieItem,
     BulkUpdateMoviesParams,
@@ -118,14 +119,47 @@ def test_reader_client_get_users_with_query(monkeypatch):
     def fake_urlopen(req, timeout):
         nonlocal captured_req
         captured_req = req
-        return _make_http_response(200, [{"user_id": "usr_0001"}])
+        return _make_http_response(
+            200,
+            {
+                "items": [{"user_id": "usr_0001"}],
+                "total": 1,
+                "page": 1,
+                "page_size": 50,
+            },
+        )
 
     monkeypatch.setattr("flix_common.client.urlopen", fake_urlopen)
 
     client = DataReaderClient(base_url="http://reader:8000", token="secret")
     users = client.get_users(q="usr_00")
-    assert len(users) == 1
+    assert isinstance(users, dict)
+    assert len(users.get("items", [])) == 1
     assert "q=usr_00" in captured_req.full_url
+
+
+def test_reader_client_page_returning_methods(monkeypatch):
+    def fake_urlopen(req, timeout):
+        return _make_http_response(200, {"items": [{"id": "item_1"}], "total": 1})
+
+    monkeypatch.setattr("flix_common.client.urlopen", fake_urlopen)
+
+    client = DataReaderClient(base_url="http://reader:8000", token="secret")
+    reviews_movie = client.get_reviews_by_movie("mov_1")
+    assert isinstance(reviews_movie, dict)
+    assert reviews_movie["items"][0]["id"] == "item_1"
+
+    reviews_user = client.get_reviews_by_user("usr_1")
+    assert isinstance(reviews_user, dict)
+    assert reviews_user["items"][0]["id"] == "item_1"
+
+    reviews_batch = client.get_reviews_batch(ReviewsBatchParams(limit=10))
+    assert isinstance(reviews_batch, dict)
+    assert reviews_batch["items"][0]["id"] == "item_1"
+
+    audit_details = client.get_audit_details()
+    assert isinstance(audit_details, dict)
+    assert audit_details["items"][0]["id"] == "item_1"
 
 
 # ---------------------------------------------------------------------------
