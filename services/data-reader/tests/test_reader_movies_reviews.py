@@ -3,7 +3,7 @@ import pytest
 from bson import ObjectId
 from cursor import decode_cursor, encode_cursor
 from fastapi.testclient import TestClient
-from main import app
+from main import app, get_cached_genres, invalidate_genres_cache
 
 client = TestClient(app)
 
@@ -123,7 +123,7 @@ def test_genres_endpoint_cleans_dirty_strings(monkeypatch):
         movies = FakeCol()
 
     monkeypatch.setattr("main.get_db", lambda: FakeDb())
-    monkeypatch.setattr("main._genres_cache", None)
+    invalidate_genres_cache()
 
     headers = {"Authorization": "Bearer cat_secret"}
     resp = client.get("/genres", headers=headers)
@@ -137,6 +137,48 @@ def test_genres_endpoint_cleans_dirty_strings(monkeypatch):
     assert "Comedy" in genres
     assert "Romance" in genres
     assert genres == sorted(genres)
+
+
+def test_genres_cache_ttl_and_invalidation():
+    call_count = {"distinct": 0}
+
+    class FakeCol:
+        def distinct(self, field):
+            call_count["distinct"] += 1
+            if call_count["distinct"] == 1:
+                return ["Action", "Drama"]
+            return ["Action", "Drama", "Thriller"]
+
+    class FakeDb:
+        movies = FakeCol()
+
+    db = FakeDb()
+    invalidate_genres_cache()
+    current_time = 1000.0
+
+    # 1. Primera llamada: calcula y guarda en caché
+    g1 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g1 == ["Action", "Drama"]
+    assert call_count["distinct"] == 1
+
+    # 2. Segunda llamada dentro del TTL (40s después): usa caché
+    current_time += 40.0
+    g2 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g2 == ["Action", "Drama"]
+    assert call_count["distinct"] == 1
+
+    # 3. Tercera llamada tras expiración de TTL (total 65s > 60s): recalcula
+    current_time += 25.0
+    g3 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g3 == ["Action", "Drama", "Thriller"]
+    assert call_count["distinct"] == 2
+
+    # 4. Invalidación manual: fuerza recalcular de inmediato
+    invalidate_genres_cache()
+    g4 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g4 == ["Action", "Drama", "Thriller"]
+    assert call_count["distinct"] == 3
+
 
 
 def test_offset_pagination_sort_keys_movies(monkeypatch):
