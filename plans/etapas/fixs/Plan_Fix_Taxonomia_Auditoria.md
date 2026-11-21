@@ -76,7 +76,8 @@ Gracias al cruce provisto por `breakdown`, cada una de las 14 métricas se calcu
 
 ## 4. Estructura de Commits de la Rama `fix/taxonomia-auditoria`
 
-### Commit 1: `fix(common): ampliar taxonomia de auditoria y cruce en resumen de metricas` [ ]
+### Commit 1: `fix(common): ampliar taxonomia de auditoria y cruce en resumen de metricas` [x]
+- **Hash:** `07fa9f0`
 - **Archivos previstos:**
   - `libs/flix_common/src/flix_common/contracts/audit.py`
   - `libs/flix_common/tests/test_audit_contracts.py` (o tests existentes de contratos)
@@ -96,7 +97,8 @@ Gracias al cruce provisto por `breakdown`, cada una de las 14 métricas se calcu
   - `pytest libs/flix_common/tests` en verde.
   - `ruff check libs/flix_common` sin errores.
 
-### Commit 2: `fix(cleaning): clasificar anomalias con taxonomia precisa, evitar doble conteo y registrar metodo` [ ]
+### Commit 2: `fix(cleaning): clasificar anomalias con taxonomia precisa, evitar doble conteo y registrar metodo` [x]
+- **Hash:** `8ac8111`
 - **Archivos previstos:**
   - `services/cleaning-agent/rules/movies.py`
   - `services/cleaning-agent/rules/reviews.py`
@@ -116,7 +118,8 @@ Gracias al cruce provisto por `breakdown`, cada una de las 14 métricas se calcu
   - `pytest services/cleaning-agent/tests` en verde.
   - Verificar que ninguna reseña basura genere dos entradas en auditoría.
 
-### Commit 3: `fix(data-reader): agregacion cruzada de auditoria por anomalia, entidad y metodo` [ ]
+### Commit 3: `fix(data-reader): agregacion cruzada de auditoria por anomalia, entidad y metodo` [x]
+- **Hash:** `4af70d0`
 - **Archivos previstos:**
   - `services/data-reader/main.py`
   - `services/data-reader/tests/test_reader_users_audit.py`
