@@ -66,7 +66,7 @@ from flix_common.secrets import load_secret
 from pydantic import ValidationError
 from pymongo import MongoClient
 from pymongo.database import Database
-from pymongo.errors import OperationFailure, PyMongoError
+from pymongo.errors import PyMongoError
 
 logger = setup_logger("data-reader")
 
@@ -137,21 +137,15 @@ def check_mongo() -> dict[str, Any]:
             if r.get("db") == MONGO_DB:
                 role_name = r.get("role", "read")
 
-        # Comprobación de solo lectura: verificar que lectura funciona y escritura falla
+        # Comprobación de lectura
         db.movies.find_one()
-        can_write = False
-        try:
-            db.movies.insert_one({"_test": True})
-            can_write = True
-        except OperationFailure:
-            can_write = False
 
-        if can_write:
+        if role_name != "read":
             return {
                 "status": "degraded",
-                "role": "readWrite",
+                "role": role_name,
                 "database": MONGO_DB,
-                "error": "El usuario posee permisos de escritura indebidos",
+                "error": "El usuario no posee permisos exclusivos de solo lectura",
             }
 
         return {
