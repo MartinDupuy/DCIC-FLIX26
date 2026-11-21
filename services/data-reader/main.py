@@ -30,6 +30,8 @@ from cursor import (
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from flix_common.contracts.audit import (
     DEFAULT_CURATION_STATE,
+    AnomalyType,
+    AuditMetricGroup,
     AuditSummaryResponse,
     CurationState,
 )
@@ -256,29 +258,54 @@ def get_cached_audit_summary(
     if _audit_summary_cache is None or (now - _audit_summary_cache_time) > AUDIT_CACHE_TTL:
         with _audit_lock:
             if _audit_summary_cache is None or (now - _audit_summary_cache_time) > AUDIT_CACHE_TTL:
-                logger.info("Recalculando audit_summary mediante agregación...")
+                logger.info("Recalculando audit_summary mediante agregación cruzada...")
                 # Conteo vivo sobre reviews para reseñas con rating ausente o nulo
                 unimputed_count = db.reviews.count_documents({"rating": None})
 
-                # Agrupación por tipo de anomalía
-                by_type: dict[str, int] = {}
-                pipeline_type = [
-                    {"$group": {"_id": "$anomaly_type", "count": {"$sum": 1}}}
+                # Agregación cruzada única: anomaly_type x entity_type x imputation_method
+                pipeline_breakdown = [
+                    {
+                        "$group": {
+                            "_id": {
+                                "anomaly_type": "$anomaly_type",
+                                "entity_type": "$entity_type",
+                                "imputation_method": "$imputation_method",
+                            },
+                            "count": {"$sum": 1},
+                        }
+                    }
                 ]
-                for d in db.audit_log.aggregate(pipeline_type, maxTimeMS=5000):
-                    raw_type = d.get("_id")
-                    if raw_type is not None:
-                        by_type[str(raw_type)] = d["count"]
 
-                # Agrupación por entidad
+                breakdown: list[AuditMetricGroup] = []
+                by_type: dict[str, int] = {}
                 by_entity: dict[str, int] = {}
-                pipeline_entity = [
-                    {"$group": {"_id": "$entity_type", "count": {"$sum": 1}}}
-                ]
-                for d in db.audit_log.aggregate(pipeline_entity, maxTimeMS=5000):
-                    raw_entity = d.get("_id")
-                    if raw_entity is not None:
-                        by_entity[str(raw_entity)] = d["count"]
+
+                for d in db.audit_log.aggregate(pipeline_breakdown, maxTimeMS=5000):
+                    group_id = d.get("_id") or {}
+                    raw_type = group_id.get("anomaly_type")
+                    raw_entity = group_id.get("entity_type")
+                    raw_method = group_id.get("imputation_method")
+                    count = int(d.get("count", 0))
+
+                    if raw_type is not None and raw_entity is not None:
+                        try:
+                            valid_type = AnomalyType(raw_type)
+                        except ValueError:
+                            valid_type = raw_type  # type: ignore[assignment]
+
+                        breakdown.append(
+                            AuditMetricGroup(
+                                anomaly_type=valid_type,
+                                entity_type=raw_entity,
+                                imputation_method=raw_method,
+                                count=count,
+                            )
+                        )
+
+                        str_type = str(raw_type)
+                        str_entity = str(raw_entity)
+                        by_type[str_type] = by_type.get(str_type, 0) + count
+                        by_entity[str_entity] = by_entity.get(str_entity, 0) + count
 
                 total = sum(by_type.values())
                 _audit_summary_cache = AuditSummaryResponse(
@@ -286,6 +313,7 @@ def get_cached_audit_summary(
                     by_type=by_type,
                     by_entity=by_entity,
                     unresolvable_reviews_count=unimputed_count,
+                    breakdown=breakdown,
                 )
                 _audit_summary_cache_time = now
     return _audit_summary_cache

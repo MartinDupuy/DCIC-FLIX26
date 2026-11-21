@@ -253,14 +253,31 @@ def test_curation_state_mongo_error_returns_503(monkeypatch):
 def test_audit_summary_aggregation_and_caching(monkeypatch):
     call_count = {"aggregate": 0, "count_documents": 0}
 
-    mock_types = [
-        {"_id": "dirty_year", "count": 150},
-        {"_id": "dirty_genres", "count": 80},
-        {"_id": "unknown_future_anomaly", "count": 5},  # Tolera tipo desconocido
-    ]
-    mock_entities = [
-        {"_id": "movie", "count": 230},
-        {"_id": "review", "count": 5},
+    mock_breakdown = [
+        {
+            "_id": {
+                "anomaly_type": "invalid_year",
+                "entity_type": "movie",
+                "imputation_method": None,
+            },
+            "count": 150,
+        },
+        {
+            "_id": {
+                "anomaly_type": "unformatted_genres",
+                "entity_type": "movie",
+                "imputation_method": None,
+            },
+            "count": 80,
+        },
+        {
+            "_id": {
+                "anomaly_type": "imputed_rating",
+                "entity_type": "review",
+                "imputation_method": "llm",
+            },
+            "count": 5,
+        },
     ]
 
     class FakeReviewsCol:
@@ -272,12 +289,13 @@ def test_audit_summary_aggregation_and_caching(monkeypatch):
     class FakeAuditCol:
         def aggregate(self, pipeline, maxTimeMS=None):
             call_count["aggregate"] += 1
-            group_field = pipeline[0]["$group"]["_id"]
-            if group_field == "$anomaly_type":
-                return [d.copy() for d in mock_types]
-            elif group_field == "$entity_type":
-                return [d.copy() for d in mock_entities]
-            return []
+            group_spec = pipeline[0]["$group"]["_id"]
+            assert group_spec == {
+                "anomaly_type": "$anomaly_type",
+                "entity_type": "$entity_type",
+                "imputation_method": "$imputation_method",
+            }
+            return [d.copy() for d in mock_breakdown]
 
     class FakeDb:
         reviews = FakeReviewsCol()
@@ -286,26 +304,33 @@ def test_audit_summary_aggregation_and_caching(monkeypatch):
     db = FakeDb()
     current_time = 2000.0
 
-    # 1. Primera llamada: ejecuta 2 agregaciones y 1 count_documents
+    # 1. Primera llamada: ejecuta 1 agregación cruzada y 1 count_documents
     summary1 = get_cached_audit_summary(db, time_fn=lambda: current_time)
     assert summary1.total_anomalies == 235
     assert summary1.unresolvable_reviews_count == 42
-    assert summary1.by_type["dirty_year"] == 150
-    assert summary1.by_type["unknown_future_anomaly"] == 5
+    assert summary1.by_type["invalid_year"] == 150
+    assert summary1.by_type["unformatted_genres"] == 80
+    assert summary1.by_type["imputed_rating"] == 5
+    assert summary1.by_entity["movie"] == 230
+    assert summary1.by_entity["review"] == 5
+    assert len(summary1.breakdown) == 3
+    assert summary1.breakdown[2].anomaly_type == "imputed_rating"
+    assert summary1.breakdown[2].imputation_method == "llm"
+    assert summary1.breakdown[2].count == 5
     assert call_count["count_documents"] == 1
-    assert call_count["aggregate"] == 2
+    assert call_count["aggregate"] == 1
 
     # 2. Segunda llamada dentro del TTL (3s después): usa caché
     current_time += 3.0
     summary2 = get_cached_audit_summary(db, time_fn=lambda: current_time)
     assert summary2.total_anomalies == 235
-    assert call_count["aggregate"] == 2
+    assert call_count["aggregate"] == 1
 
     # 3. Tercera llamada tras 6s (> 5s TTL): vuelve a calcular
     current_time += 3.5
     summary3 = get_cached_audit_summary(db, time_fn=lambda: current_time)
     assert summary3.total_anomalies == 235
-    assert call_count["aggregate"] == 4
+    assert call_count["aggregate"] == 2
 
 
 def test_audit_details_cursor_pagination(monkeypatch):

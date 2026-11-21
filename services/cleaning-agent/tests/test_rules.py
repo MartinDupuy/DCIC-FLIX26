@@ -176,6 +176,7 @@ def test_clean_movie_integration() -> None:
 
     # Verificar que se generaron las auditorías correspondientes
     anomaly_types = [a.anomaly_type for a in audits]
+    assert AnomalyType.INVALID_TITLE in anomaly_types
     assert AnomalyType.INVALID_YEAR in anomaly_types
     assert AnomalyType.INVALID_RUNTIME in anomaly_types
     assert AnomalyType.UNFORMATTED_GENRES in anomaly_types
@@ -277,13 +278,12 @@ def test_normalize_review_rating() -> None:
 
 
 def test_clean_review_deterministic() -> None:
-    # 1. Reseña basura detectada
+    # 1. Reseña basura detectada (no emite auditoría en fase 1 para evitar duplicación con fase 4)
     trash_doc = {"_id": "rev_trash", "text": "...", "date": "2020-01-01", "rating": 3}
     fields, audits, is_trash = clean_review_deterministic(trash_doc)
     assert is_trash is True
     assert fields is None
-    assert len(audits) == 1
-    assert audits[0].anomaly_type == AnomalyType.UNRESOLVABLE_RATING
+    assert len(audits) == 0
 
     # 2. Reseña válida con fecha sin normalizar y rating float
     valid_doc = {
@@ -298,6 +298,8 @@ def test_clean_review_deterministic() -> None:
     assert fields.rating == 4
     assert fields.date == datetime(2022, 3, 14, 8, 0, tzinfo=UTC)
     assert len(audits) == 2
+    assert audits[0].anomaly_type == AnomalyType.INVALID_DATE
+    assert audits[1].anomaly_type == AnomalyType.INVALID_RATING
 
 
 def test_audit_builder() -> None:
