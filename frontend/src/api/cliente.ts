@@ -160,7 +160,7 @@ const MOCK_GENEROS = [
   'War',
 ];
 
-async function fetchJson<T>(url: string): Promise<T> {
+export async function fetchJson<T>(url: string): Promise<T> {
   const resp = await fetch(url);
   const contentType = resp.headers.get('content-type') || '';
 

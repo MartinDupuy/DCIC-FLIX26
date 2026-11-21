@@ -41,6 +41,7 @@ export interface EstadoSistema {
   phase: "cleaning" | "indexing" | "ready";
   progress: number;
   recommender_ready: boolean;
+  detail?: string | null;
   services: Record<string, "healthy" | "unhealthy" | "unreachable">;
   gateway: string;
   timestamp: string;
