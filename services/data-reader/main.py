@@ -388,7 +388,7 @@ def get_movies(
         total = db.movies.count_documents(query)
         cursor = (
             db.movies.find(query, MOVIE_SUMMARY_PROJECTION)
-            .sort("year", -1)
+            .sort([("year", -1), ("_id", 1)])
             .skip(skip)
             .limit(ps)
         )
@@ -647,7 +647,12 @@ def get_reviews_by_movie(
 
     total = db.reviews.count_documents(query)
     skip = (page - 1) * page_size
-    cursor = db.reviews.find(query).sort(sort_field, sort_direction).skip(skip).limit(page_size)
+    cursor = (
+        db.reviews.find(query)
+        .sort([(sort_field, sort_direction), ("_id", 1)])
+        .skip(skip)
+        .limit(page_size)
+    )
 
     items: list[ReviewItem] = []
     for d in cursor:
@@ -669,7 +674,12 @@ def get_reviews_by_user(
     query = {"user_id": user_id}
     total = db.reviews.count_documents(query)
     skip = (page - 1) * page_size
-    cursor = db.reviews.find(query).sort("date", -1).skip(skip).limit(page_size)
+    cursor = (
+        db.reviews.find(query)
+        .sort([("date", -1), ("_id", 1)])
+        .skip(skip)
+        .limit(page_size)
+    )
 
     items: list[ReviewItem] = []
     for d in cursor:
