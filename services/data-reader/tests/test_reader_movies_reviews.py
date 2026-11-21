@@ -3,7 +3,7 @@ import pytest
 from bson import ObjectId
 from cursor import decode_cursor, encode_cursor
 from fastapi.testclient import TestClient
-from main import app
+from main import app, get_cached_genres, invalidate_genres_cache
 
 client = TestClient(app)
 
@@ -123,7 +123,7 @@ def test_genres_endpoint_cleans_dirty_strings(monkeypatch):
         movies = FakeCol()
 
     monkeypatch.setattr("main.get_db", lambda: FakeDb())
-    monkeypatch.setattr("main._genres_cache", None)
+    invalidate_genres_cache()
 
     headers = {"Authorization": "Bearer cat_secret"}
     resp = client.get("/genres", headers=headers)
@@ -137,3 +137,196 @@ def test_genres_endpoint_cleans_dirty_strings(monkeypatch):
     assert "Comedy" in genres
     assert "Romance" in genres
     assert genres == sorted(genres)
+
+
+def test_genres_cache_ttl_and_invalidation():
+    call_count = {"distinct": 0}
+
+    class FakeCol:
+        def distinct(self, field):
+            call_count["distinct"] += 1
+            if call_count["distinct"] == 1:
+                return ["Action", "Drama"]
+            return ["Action", "Drama", "Thriller"]
+
+    class FakeDb:
+        movies = FakeCol()
+
+    db = FakeDb()
+    invalidate_genres_cache()
+    current_time = 1000.0
+
+    # 1. Primera llamada: calcula y guarda en caché
+    g1 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g1 == ["Action", "Drama"]
+    assert call_count["distinct"] == 1
+
+    # 2. Segunda llamada dentro del TTL (40s después): usa caché
+    current_time += 40.0
+    g2 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g2 == ["Action", "Drama"]
+    assert call_count["distinct"] == 1
+
+    # 3. Tercera llamada tras expiración de TTL (total 65s > 60s): recalcula
+    current_time += 25.0
+    g3 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g3 == ["Action", "Drama", "Thriller"]
+    assert call_count["distinct"] == 2
+
+    # 4. Invalidación manual: fuerza recalcular de inmediato
+    invalidate_genres_cache()
+    g4 = get_cached_genres(db, time_fn=lambda: current_time)
+    assert g4 == ["Action", "Drama", "Thriller"]
+    assert call_count["distinct"] == 3
+
+
+
+def test_offset_pagination_sort_keys_movies(monkeypatch):
+    captured_sort = None
+
+    class FakeCursor:
+        def sort(self, sort_keys):
+            nonlocal captured_sort
+            captured_sort = sort_keys
+            return self
+
+        def skip(self, n):
+            return self
+
+        def limit(self, n):
+            return []
+
+    class FakeCol:
+        def count_documents(self, query):
+            return 0
+
+        def find(self, query, projection=None):
+            return FakeCursor()
+
+    class FakeDb:
+        movies = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    headers = {"Authorization": "Bearer cat_secret"}
+    resp = client.get("/movies?page=1&page_size=20", headers=headers)
+    assert resp.status_code == 200
+    assert captured_sort == [("year", -1), ("_id", 1)]
+
+
+def test_offset_pagination_sort_keys_reviews_by_movie(monkeypatch):
+    captured_sort = None
+
+    class FakeCursor:
+        def sort(self, sort_keys):
+            nonlocal captured_sort
+            captured_sort = sort_keys
+            return self
+
+        def skip(self, n):
+            return self
+
+        def limit(self, n):
+            return []
+
+    class FakeCol:
+        def count_documents(self, query):
+            return 0
+
+        def find(self, query):
+            return FakeCursor()
+
+    class FakeDb:
+        reviews = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    headers = {"Authorization": "Bearer cat_secret"}
+    resp = client.get("/movies/mov_123/reviews?page=1&page_size=10&sort_by=rating&sort_dir=asc", headers=headers)
+    assert resp.status_code == 200
+    assert captured_sort == [("rating", 1), ("_id", 1)]
+
+
+def test_offset_pagination_sort_keys_reviews_by_user(monkeypatch):
+    captured_sort = None
+
+    class FakeCursor:
+        def sort(self, sort_keys):
+            nonlocal captured_sort
+            captured_sort = sort_keys
+            return self
+
+        def skip(self, n):
+            return self
+
+        def limit(self, n):
+            return []
+
+    class FakeCol:
+        def count_documents(self, query):
+            return 0
+
+        def find(self, query):
+            return FakeCursor()
+
+    class FakeDb:
+        reviews = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    headers = {"Authorization": "Bearer usr_secret"}
+    resp = client.get("/users/usr_456/reviews?page=1&page_size=10", headers=headers)
+    assert resp.status_code == 200
+    assert captured_sort == [("date", -1), ("_id", 1)]
+
+
+def test_offset_pagination_no_duplicates_across_pages(monkeypatch):
+    docs = [
+        {"_id": "m1", "title": "Movie 1", "year": 2020},
+        {"_id": "m2", "title": "Movie 2", "year": 2020},
+        {"_id": "m3", "title": "Movie 3", "year": 2020},
+        {"_id": "m4", "title": "Movie 4", "year": 2020},
+    ]
+
+    class SimulatedCursor:
+        def __init__(self, data):
+            self.data = list(data)
+
+        def sort(self, sort_keys):
+            # sort_keys is [("year", -1), ("_id", 1)]
+            self.data.sort(key=lambda d: (-d.get("year", 0), d.get("_id")))
+            return self
+
+        def skip(self, n):
+            self.data = self.data[n:]
+            return self
+
+        def limit(self, n):
+            self.data = self.data[:n]
+            return self.data
+
+    class FakeCol:
+        def count_documents(self, query):
+            return len(docs)
+
+        def find(self, query, projection=None):
+            return SimulatedCursor([d.copy() for d in docs])
+
+    class FakeDb:
+        movies = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    headers = {"Authorization": "Bearer cat_secret"}
+
+    resp1 = client.get("/movies?page=1&page_size=2", headers=headers)
+    assert resp1.status_code == 200
+    page1_ids = [m["id"] for m in resp1.json()["items"]]
+
+    resp2 = client.get("/movies?page=2&page_size=2", headers=headers)
+    assert resp2.status_code == 200
+    page2_ids = [m["id"] for m in resp2.json()["items"]]
+
+    # No hay duplicados entre páginas y todos los elementos se cubren
+    assert len(page1_ids) == 2
+    assert len(page2_ids) == 2
+    assert set(page1_ids).isdisjoint(set(page2_ids))
+    assert set(page1_ids + page2_ids) == {"m1", "m2", "m3", "m4"}
+
+

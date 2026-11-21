@@ -66,7 +66,7 @@ from flix_common.secrets import load_secret
 from pydantic import ValidationError
 from pymongo import MongoClient
 from pymongo.database import Database
-from pymongo.errors import OperationFailure, PyMongoError
+from pymongo.errors import PyMongoError
 
 logger = setup_logger("data-reader")
 
@@ -89,8 +89,11 @@ MOVIE_SUMMARY_PROJECTION = {
     "imdb.rating": 1,
 }
 
-# Cache en memoria para géneros
+# Cache en memoria para géneros (TTL de 60s con doble chequeo y reloj inyectable)
 _genres_cache: list[str] | None = None
+_genres_cache_time: float = 0.0
+_genres_lock = threading.Lock()
+GENRES_CACHE_TTL = 60.0  # segundos
 
 # Cache en memoria para usuarios (TTL de 60s con doble chequeo y reloj inyectable)
 _users_cache: list[UserSummary] | None = None
@@ -134,21 +137,15 @@ def check_mongo() -> dict[str, Any]:
             if r.get("db") == MONGO_DB:
                 role_name = r.get("role", "read")
 
-        # Comprobación de solo lectura: verificar que lectura funciona y escritura falla
+        # Comprobación de lectura
         db.movies.find_one()
-        can_write = False
-        try:
-            db.movies.insert_one({"_test": True})
-            can_write = True
-        except OperationFailure:
-            can_write = False
 
-        if can_write:
+        if role_name != "read":
             return {
                 "status": "degraded",
-                "role": "readWrite",
+                "role": role_name,
                 "database": MONGO_DB,
-                "error": "El usuario posee permisos de escritura indebidos",
+                "error": "El usuario no posee permisos exclusivos de solo lectura",
             }
 
         return {
@@ -209,6 +206,44 @@ def invalidate_users_cache() -> None:
     with _users_lock:
         _users_cache = None
         _users_cache_time = 0.0
+
+
+def get_cached_genres(
+    db: Database,
+    time_fn: Callable[[], float] = time.time,
+) -> list[str]:
+    """Obtiene géneros únicos ordenados alfabéticamente con caché en memoria (TTL 60s) y doble chequeo."""
+    global _genres_cache, _genres_cache_time
+    now = time_fn()
+    if _genres_cache is None or (now - _genres_cache_time) > GENRES_CACHE_TTL:
+        with _genres_lock:
+            if _genres_cache is None or (now - _genres_cache_time) > GENRES_CACHE_TTL:
+                raw_genres = db.movies.distinct("genres")
+                unique_genres: set[str] = set()
+
+                for item in raw_genres:
+                    if isinstance(item, str):
+                        parts = re.split(r"[,/|]", item)
+                        for p in parts:
+                            cleaned = p.strip()
+                            if cleaned:
+                                unique_genres.add(cleaned)
+                    elif isinstance(item, list):
+                        for g in item:
+                            if isinstance(g, str) and g.strip():
+                                unique_genres.add(g.strip())
+
+                _genres_cache = sorted(unique_genres)
+                _genres_cache_time = now
+    return _genres_cache
+
+
+def invalidate_genres_cache() -> None:
+    """Invalida la caché de géneros cuando cambia el catálogo."""
+    global _genres_cache, _genres_cache_time
+    with _genres_lock:
+        _genres_cache = None
+        _genres_cache_time = 0.0
 
 
 def get_cached_audit_summary(
@@ -388,7 +423,7 @@ def get_movies(
         total = db.movies.count_documents(query)
         cursor = (
             db.movies.find(query, MOVIE_SUMMARY_PROJECTION)
-            .sort("year", -1)
+            .sort([("year", -1), ("_id", 1)])
             .skip(skip)
             .limit(ps)
         )
@@ -497,30 +532,7 @@ def get_genres(
     caller: str = Depends(require_caller(*SCOPE_GENRES)),
 ) -> list[str]:
     """Lista de géneros únicos ordenados alfabéticamente con caché en memoria."""
-    global _genres_cache
-    if _genres_cache is not None:
-        return _genres_cache
-
-    db = get_db()
-    raw_genres = db.movies.distinct("genres")
-    unique_genres: set[str] = set()
-
-    for item in raw_genres:
-        if isinstance(item, str):
-            # Tolera géneros sucios delimitados por coma o barra
-            parts = re.split(r"[,/|]", item)
-            for p in parts:
-                cleaned = p.strip()
-                if cleaned:
-                    unique_genres.add(cleaned)
-        elif isinstance(item, list):
-            for g in item:
-                if isinstance(g, str) and g.strip():
-                    unique_genres.add(g.strip())
-
-    sorted_genres = sorted(unique_genres)
-    _genres_cache = sorted_genres
-    return sorted_genres
+    return get_cached_genres(get_db())
 
 
 # ---------------------------------------------------------------------------
@@ -647,7 +659,12 @@ def get_reviews_by_movie(
 
     total = db.reviews.count_documents(query)
     skip = (page - 1) * page_size
-    cursor = db.reviews.find(query).sort(sort_field, sort_direction).skip(skip).limit(page_size)
+    cursor = (
+        db.reviews.find(query)
+        .sort([(sort_field, sort_direction), ("_id", 1)])
+        .skip(skip)
+        .limit(page_size)
+    )
 
     items: list[ReviewItem] = []
     for d in cursor:
@@ -669,7 +686,12 @@ def get_reviews_by_user(
     query = {"user_id": user_id}
     total = db.reviews.count_documents(query)
     skip = (page - 1) * page_size
-    cursor = db.reviews.find(query).sort("date", -1).skip(skip).limit(page_size)
+    cursor = (
+        db.reviews.find(query)
+        .sort([("date", -1), ("_id", 1)])
+        .skip(skip)
+        .limit(page_size)
+    )
 
     items: list[ReviewItem] = []
     for d in cursor:

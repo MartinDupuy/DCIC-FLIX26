@@ -132,3 +132,77 @@ def test_rbac_matrix_complete_coverage():
     }
     for ep in expected_endpoints:
         assert ep in ENDPOINT_SCOPES, f"Ruta {ep} no encontrada en ENDPOINT_SCOPES"
+
+
+def test_check_mongo_healthy_read_role(monkeypatch):
+    from main import check_mongo
+
+    insert_called = False
+
+    class FakeCol:
+        def find_one(self):
+            return {"_id": "test"}
+
+        def insert_one(self, doc):
+            nonlocal insert_called
+            insert_called = True
+
+    class FakeDb:
+        movies = FakeCol()
+
+        def command(self, cmd):
+            if cmd == "ping":
+                return {"ok": 1}
+            if cmd == "connectionStatus":
+                return {
+                    "authInfo": {
+                        "authenticatedUserRoles": [
+                            {"role": "read", "db": "peliculas-proyectos"}
+                        ]
+                    }
+                }
+            return {}
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    res = check_mongo()
+    assert res["status"] == "connected"
+    assert res["role"] == "read"
+    assert insert_called is False
+
+
+def test_check_mongo_degraded_readwrite_role(monkeypatch):
+    from main import check_mongo
+
+    insert_called = False
+
+    class FakeCol:
+        def find_one(self):
+            return {"_id": "test"}
+
+        def insert_one(self, doc):
+            nonlocal insert_called
+            insert_called = True
+
+    class FakeDb:
+        movies = FakeCol()
+
+        def command(self, cmd):
+            if cmd == "ping":
+                return {"ok": 1}
+            if cmd == "connectionStatus":
+                return {
+                    "authInfo": {
+                        "authenticatedUserRoles": [
+                            {"role": "readWrite", "db": "peliculas-proyectos"}
+                        ]
+                    }
+                }
+            return {}
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    res = check_mongo()
+    assert res["status"] == "degraded"
+    assert res["role"] == "readWrite"
+    assert "error" in res
+    assert insert_called is False
+
