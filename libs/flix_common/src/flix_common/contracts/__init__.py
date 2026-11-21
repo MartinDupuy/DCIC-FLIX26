@@ -94,6 +94,11 @@ from flix_common.contracts.llm import (
     LlmImputationResponse,
     ReviewForImputation,
 )
+from flix_common.contracts.state import (
+    PROGRESS_MILESTONES,
+    SystemPhase,
+    SystemState,
+)
 
 __all__ = [
     # audit
@@ -186,4 +191,8 @@ __all__ = [
     "LlmImputationResponse",
     "LlmBatchError",
     "LlmBatchErrorResponse",
+    # state
+    "PROGRESS_MILESTONES",
+    "SystemPhase",
+    "SystemState",
 ]
