@@ -1,35 +1,69 @@
 import React, { Suspense, lazy } from 'react';
-import { Routes, Route, Link } from 'react-router-dom';
-import Dashboard from './pages/Dashboard';
+import { Link, Route, Routes } from 'react-router-dom';
+import { RielNavegacion, type ItemRiel } from './componentes/RielNavegacion';
+import Catalogo from './pages/Catalogo';
 
 const Audit = lazy(() => import('./pages/Audit'));
 
+const ITEMS_RIEL: ItemRiel[] = [
+  {
+    a: '/',
+    etiqueta: 'Inicio',
+    icono: (
+      <svg
+        viewBox="0 0 24 24"
+        className="size-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        aria-hidden="true"
+      >
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        <polyline points="9 22 9 12 15 12 15 22" />
+      </svg>
+    ),
+  },
+];
+
 export default function App(): React.ReactElement {
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans">
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-50">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+    <div className="min-h-screen bg-bg text-fg flex flex-col font-sans md:pl-16 pb-14 md:pb-0">
+      {/* Riel de navegación fijo (vertical en desktop, inferior en móvil) */}
+      <RielNavegacion items={ITEMS_RIEL} />
+
+      {/* Cabecera superior con logo */}
+      <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur">
+        <div className="flex h-16 items-center justify-between px-gutter">
           <Link
             to="/"
-            className="flex items-center gap-2 text-xl font-bold tracking-tight text-white hover:text-indigo-400 transition-colors"
+            className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-fg transition-opacity hover:opacity-80"
           >
-            <span className="text-2xl">🎬</span>
-            <span>DCIC-Flix</span>
+            <span className="flex h-6 w-1 bg-accent" aria-hidden="true" />
+            <span className="text-accent font-black tracking-wider text-xl">DCIC</span>
+            <span className="text-fg font-light tracking-wide text-xl">FLIX</span>
           </Link>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">
-        <Suspense fallback={<div className="p-8 text-center text-slate-400">Cargando sección...</div>}>
+      {/* Contenido principal */}
+      <main className="flex-1">
+        <Suspense
+          fallback={
+            <div className="p-12 text-center text-fg-muted">
+              Cargando sección...
+            </div>
+          }
+        >
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={<Catalogo />} />
             <Route path="/audit" element={<Audit />} />
           </Routes>
         </Suspense>
       </main>
 
-      <footer className="border-t border-slate-800 py-6 text-center text-xs text-slate-500">
-        DCIC-Flix26 • Plataforma de Streaming y Recomendación • Skeleton C9
+      {/* Pie de página sobrio */}
+      <footer className="border-t border-line py-8 text-center text-xs text-fg-subtle">
+        DCIC-Flix26 • Plataforma de Exploración y Recomendación Cinematográfica
       </footer>
     </div>
   );
