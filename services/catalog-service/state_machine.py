@@ -41,6 +41,16 @@ class CatalogStateMachine:
         with self._lock:
             return self._state.model_copy()
 
+    def reset_for_demo(self) -> None:
+        """Reinicia la máquina de estados a cleaning 0% con fines de demostración en vivo."""
+        with self._lock:
+            self._state.phase = SystemPhase.CLEANING
+            self._state.progress = 0
+            self._state.curation_completed = False
+            self._state.recommender_ready = False
+            self._state.detail = "Iniciando saneamiento de datos..."
+            self._state.updated_at = datetime.now(UTC)
+
     def reconcile_from_curation(
         self, curation_completed: bool, phase_hint: str = "completed"
     ) -> None:

@@ -354,6 +354,35 @@ def get_audit_details(
         handle_reader_error(e)
 
 
+@app.post("/dev/simulate-cold-start")
+async def simulate_cold_start(
+    step_delay_seconds: float = Query(default=2.5, ge=0.5, le=10.0),
+) -> dict[str, Any]:
+    """Simula en vivo la transición del arranque en frío (0% a 100%) con pausas controladas."""
+    import asyncio
+
+    from flix_common.contracts.state import PROGRESS_MILESTONES
+
+    async def _runner():
+        state_machine.reset_for_demo()
+        await asyncio.sleep(step_delay_seconds)
+        for milestone, pct in PROGRESS_MILESTONES.items():
+            state_machine.on_cleaning_progress(
+                milestone, pct, f"Procesando hito: {milestone} ({pct}%)"
+            )
+            await asyncio.sleep(step_delay_seconds)
+        state_machine.on_cleaning_done()
+        await asyncio.sleep(step_delay_seconds)
+        state_machine.on_recommender_ready()
+
+    asyncio.create_task(_runner())
+    return {
+        "status": "started",
+        "step_delay_seconds": step_delay_seconds,
+        "message": "Simulación iniciada. Observa el banner en http://localhost:8080/",
+    }
+
+
 @app.get("/")
 def root() -> dict[str, str]:
     return {"service": SERVICE_NAME, "status": "running"}
