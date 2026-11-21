@@ -271,3 +271,17 @@ def test_error_handling_connection_502():
         assert "Error al consultar data-reader" in response.json()["detail"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_get_system_status():
+    response = client.get("/status")
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert "phase" in data
+    assert "progress" in data
+    assert "curation_completed" in data
+    assert "recommender_ready" in data
+    assert "detail" in data
+    assert "updated_at" in data
+    assert data["phase"] in ("cleaning", "indexing", "ready")
+    assert 0 <= data["progress"] <= 100
