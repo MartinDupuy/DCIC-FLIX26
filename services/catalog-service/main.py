@@ -1,54 +1,119 @@
+import json
 import os
-from typing import Any
-from fastapi import FastAPI, Response, status
-import pika
+from typing import Annotated, Any, Literal
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from flix_common.client import DataReaderClient, DataReaderClientError
+from flix_common.contracts.data_reader import (
+    MovieDetail,
+    MovieSummary,
+    OffsetPage,
+    RawDate,
+    RawRating,
+)
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
+from pydantic import BaseModel, ConfigDict, Field
 
 SERVICE_NAME = "catalog-service"
-RABBITMQ_USER = "catalog_service"
-SECRET_NAME = "catalog_service_password"
+SECRET_NAME = "catalog_token"
+DATA_READER_URL = os.getenv("DATA_READER_URL", "http://data-reader:8000")
+READER_TIMEOUT = 3.0
 
 logger = setup_logger(SERVICE_NAME)
 
 app = FastAPI(title="Catalog-Service", version="0.1.0")
 
-RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
-RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
+
+class CatalogReviewItem(BaseModel):
+    """Representación pública de una reseña en el catálogo sin datos sensibles (user_email)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(description="Identificador único de la reseña")
+    movie_id: str = Field(description="Identificador de la película asociada")
+    user_id: str = Field(description="Identificador del usuario autor")
+    user_name: str | None = None
+    rating: RawRating = None
+    comment: str | None = None
+    date: RawDate = None
 
 
-def check_rabbitmq() -> dict[str, Any]:
-    rabbit_pass = load_secret(SECRET_NAME)
-    credentials = pika.PlainCredentials(RABBITMQ_USER, rabbit_pass)
-    parameters = pika.ConnectionParameters(
-        host=RABBITMQ_HOST,
-        port=RABBITMQ_PORT,
-        credentials=credentials,
-        connection_attempts=3,
-        retry_delay=1,
-    )
+def get_reader_token() -> str | None:
+    """Carga el token de autenticación para consultar data-reader."""
     try:
-        connection = pika.BlockingConnection(parameters)
-        connection.close()
+        return load_secret(SECRET_NAME)
+    except (OSError, ValueError, KeyError) as e:
+        logger.warning(f"No se pudo cargar el secreto {SECRET_NAME}: {e}")
+        return None
+
+
+def get_reader_client() -> DataReaderClient:
+    """Provee una instancia configurada de DataReaderClient para inyección de dependencias."""
+    token = get_reader_token()
+    return DataReaderClient(
+        base_url=DATA_READER_URL,
+        token=token,
+        timeout=READER_TIMEOUT,
+    )
+
+
+ReaderClientDep = Annotated[DataReaderClient, Depends(get_reader_client)]
+
+
+def handle_reader_error(e: DataReaderClientError) -> None:
+    """Mapea errores de data-reader a códigos HTTP semánticos."""
+    logger.error(f"Error de comunicación con data-reader: {e}")
+    if e.status_code == 404:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Recurso no encontrado en data-reader",
+        )
+
+    err_str = str(e).lower()
+    if "timed out" in err_str or "timeout" in err_str or e.status_code == 504:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Tiempo de espera agotado al consultar data-reader",
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"Error al consultar data-reader: {e}",
+    )
+
+
+def check_reader() -> dict[str, Any]:
+    """Verifica conectividad básica con data-reader sin bloquear en caso de corte."""
+    url = f"{DATA_READER_URL.rstrip('/')}/health"
+    try:
+        req = Request(url=url, headers={"Accept": "application/json"}, method="GET")
+        with urlopen(req, timeout=1.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return {
+                "status": "reachable",
+                "reader_status": data.get("status"),
+                "url": DATA_READER_URL,
+            }
+    except (URLError, TimeoutError, OSError, ValueError) as e:
+        logger.warning(f"No se pudo contactar a data-reader ({url}): {e}")
         return {
-            "status": "connected",
-            "user": RABBITMQ_USER,
-        }
-    except Exception as e:
-        logger.error(f"Error al conectar con RabbitMQ: {e}")
-        return {
-            "status": "disconnected",
+            "status": "unreachable",
+            "url": DATA_READER_URL,
             "error": str(e),
         }
 
 
 @app.get("/health", response_model=HealthCheckResponse)
 def health(response: Response) -> HealthCheckResponse:
-    rabbit_status = check_rabbitmq()
+    token = get_reader_token()
+    token_configured = bool(token)
+    reader_status = check_reader()
 
-    is_healthy = rabbit_status.get("status") == "connected"
+    is_healthy = token_configured
     current_status = HealthStatus.HEALTHY if is_healthy else HealthStatus.UNHEALTHY
     if not is_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -57,11 +122,131 @@ def health(response: Response) -> HealthCheckResponse:
         service=SERVICE_NAME,
         status=current_status,
         details={
-            "rabbitmq": rabbit_status,
+            "token_configured": token_configured,
+            "data_reader": reader_status,
         },
     )
 
 
+@app.get("/movies", response_model=OffsetPage[MovieSummary])
+def list_movies(
+    client: ReaderClientDep,
+    genre: str | None = Query(default=None, description="Filtrar por género"),
+    title_search: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Búsqueda por texto en título",
+    ),
+    page: int = Query(default=1, ge=1, description="Número de página"),
+    page_size: int = Query(
+        default=24,
+        ge=1,
+        le=48,
+        description="Cantidad de películas por página (máx. 48)",
+    ),
+) -> OffsetPage[MovieSummary]:
+    try:
+        return client.list_movies(
+            genre=genre,
+            title_search=title_search,
+            page=page,
+            page_size=page_size,
+        )
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+
+@app.get("/movies/{movie_id}", response_model=MovieDetail)
+def get_movie_detail(
+    movie_id: str,
+    client: ReaderClientDep,
+) -> MovieDetail:
+    try:
+        data = client.get_movie_by_id(movie_id)
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Película {movie_id} no encontrada",
+        )
+    return MovieDetail.model_validate(data)
+
+
+@app.get("/movies/{movie_id}/reviews", response_model=OffsetPage[CatalogReviewItem])
+def get_movie_reviews(
+    movie_id: str,
+    client: ReaderClientDep,
+    page: int = Query(default=1, ge=1, description="Número de página"),
+    page_size: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="Cantidad de reseñas por página (máx. 50)",
+    ),
+    sort_by: Literal["date", "rating"] = Query(
+        default="date",
+        description="Campo de ordenamiento",
+    ),
+    sort_dir: Literal["asc", "desc"] = Query(
+        default="desc",
+        description="Dirección de ordenamiento",
+    ),
+) -> OffsetPage[CatalogReviewItem]:
+    try:
+        movie = client.get_movie_by_id(movie_id)
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+    if not movie:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Película {movie_id} no encontrada",
+        )
+
+    try:
+        page_data = client.list_reviews_by_movie(
+            movie_id=movie_id,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        )
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+    items = [
+        CatalogReviewItem(
+            id=r.id,
+            movie_id=r.movie_id,
+            user_id=r.user_id,
+            user_name=r.user_name,
+            rating=r.rating,
+            comment=r.comment,
+            date=r.date,
+        )
+        for r in page_data.items
+    ]
+
+    return OffsetPage[CatalogReviewItem](
+        items=items,
+        total=page_data.total,
+        page=page_data.page,
+        page_size=page_data.page_size,
+    )
+
+
+@app.get("/genres", response_model=list[str])
+def get_genres(
+    client: ReaderClientDep,
+) -> list[str]:
+    try:
+        return client.get_genres()
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+
 @app.get("/")
-def root():
+def root() -> dict[str, str]:
     return {"service": SERVICE_NAME, "status": "running"}

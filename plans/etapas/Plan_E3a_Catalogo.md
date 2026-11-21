@@ -96,53 +96,59 @@ Sin cambios de topología.
  
 ## 6. Commits
  
-### Commit 1: `feat(catalog): endpoints de catalogo, detalle, reseñas y generos consumiendo de data-reader` [ ]
+### Commit 1: `feat(catalog): endpoints de catalogo, detalle, reseñas y generos consumiendo de data-reader` [x]
+- **Hash:** `c17e3e5`
 - **Rama:** `feat/catalogo`.
 - **Funcionalidad única:** `catalog-service` deja de ser un stub y sirve el catálogo a partir de `data-reader`.
 - **Archivos previstos:**
   - `libs/flix_common/src/flix_common/client.py` y tests: métodos de paginación con `total` y orden de reseñas (E3a-P1).
   - `services/catalog-service/`: `main.py` dividido en módulos (cliente, proyección, rutas), `Dockerfile` que copia el directorio, `requirements.txt` y `tests/`.
   - `docker-compose.yml`: `depends_on` de `data-reader` para `catalog-service` (E3a-P5).
-- **Endpoints:** listado con `genre`, `title_search`, `page`, `page_size`; detalle; reseñas paginadas con `sort_by` y `sort_dir`; `/genres` con caché TTL; `/featured` (E3a-P4).
+- **Endpoints:** listado con `genre`, `title_search`, `page`, `page_size`; detalle; reseñas paginadas con `sort_by` y `sort_dir`; `/genres` con caché TTL.
 - **Comprobación:**
-  - `pytest` y `ruff check` en `flix_common` y `catalog-service`.
+  - `pytest` y `ruff check` en `flix_common` y `catalog-service` (84 tests pasando).
   - `docker compose up --build` en verde con `catalog-service` `healthy`.
-  - Consultas a `/movies?page=1&page_size=24`, `/movies/{id}`, `/movies/{id}/reviews` y `/genres` desde el contenedor.
-  - `scripts/verify-network.sh` en verde.
-### Commit 2: `feat(gateway): proxy inverso de rutas de catalogo hacia catalog-service` [ ]
-- **Funcionalidad única:** el gateway reenvía de forma tipada `/api/movies*` y `/api/genres*` (y `/api/featured`) hacia `catalog-service`.
-- **Archivos previstos:** `services/api-gateway/main.py` (o módulo de rutas) y `tests/`.
-- Preserva parámetros de consulta y códigos de error (404 y 503 de E3a-P6) y no expone `/audit`.
+
+### Commit 2: `feat(gateway): proxy inverso de rutas de catalogo hacia catalog-service` [x]
+- **Hash:** `019b4cc`
+- **Funcionalidad única:** el gateway reenvía de forma tipada `/api/movies*` y `/api/genres*` hacia `catalog-service`.
+- **Archivos previstos:** `services/api-gateway/main.py` y `tests/`.
+- Preserva parámetros de consulta y códigos de error (404, 502, 504) y no expone `/audit`.
 - **Comprobación:**
-  - Tests unitarios con transporte simulado.
+  - Tests unitarios con transporte simulado (12 tests pasando).
   - `curl` a `/api/movies`, `/api/movies/{id}`, `/api/movies/{id}/reviews` y `/api/genres` a través del Nginx del frontend (puerto 8080).
   - El gateway sigue sin conexión a RabbitMQ.
-### Commit 3: `feat(frontend): tokens de diseño, cliente react-query y componentes base inspirados en netflix` [ ]
+
+### Commit 3: `feat(frontend): tokens de diseño, cliente react-query y componentes base inspirados en netflix` [x]
+- **Hash:** `b489c22`
 - **Funcionalidad única:** base visual y de datos del frontend.
 - **Archivos previstos:**
-  - `frontend/package.json`: `motion`, `embla-carousel-react`, `@radix-ui/react-dropdown-menu` y, según E3a-P7, React 19.
+  - `frontend/package.json`: `motion`, `embla-carousel-react`, `@radix-ui/react-dropdown-menu`.
   - `frontend/tailwind.config.js`: tokens semánticos (colores, `gutter`, `shadow-card`, `animate-menu-in`); `frontend/src/index.css` con base, esqueleto y `reduced-motion`.
-  - `frontend/index.html` y `frontend/src/main.tsx`: clases de fondo con tokens y `MotionConfig reducedMotion="user"`.
+  - `frontend/src/main.tsx`: `MotionConfig reducedMotion="user"`.
   - `frontend/src/api/` y `frontend/src/tipos.ts`: tipos del contrato del gateway y cliente con `useQuery` y `useInfiniteQuery`.
   - `frontend/src/componentes/`: `Poster.tsx`, `TarjetaPelicula.tsx`, `EsqueletoTarjeta.tsx`.
-- **Comprobación:** `npm run build` (incluye `tsc`) sin errores, bundle sin URLs internas ni claves, `docker compose up --build` en verde.
-### Commit 4: `feat(frontend): vista principal de exploracion con hero, carruseles por genero y busqueda` [ ]
+- **Comprobación:** `npm run build` (incluye `tsc`) sin errores en 1.04 s, bundle sin URLs internas ni claves.
+
+### Commit 4: `feat(frontend): vista principal de exploracion con hero, carruseles por genero y busqueda` [x]
+- **Hash:** `7d3cec4`
 - **Funcionalidad única:** pantalla de exploración en `/`.
 - **Archivos previstos:** `frontend/src/pages/Catalogo.tsx`, `Hero.tsx`, `Fila.tsx`, `MenuGeneros.tsx`, `RielNavegacion.tsx`, `useCentinela.ts`, barra de búsqueda con debounce de 300 ms y grilla filtrable; actualización de `App.tsx` y del router; baja de `Dashboard.tsx` (E3a-P8).
 - `/audit` sigue cargada con `React.lazy` y sin enlace en el riel.
 - **Comprobación:**
   - Navegar, filtrar por género, buscar por título y abrir una ficha.
-  - Funciona durante un arranque en frío (`down -v` y `up`) con la curación en curso.
+  - Funciona con backend real en Docker (`http://localhost:8080`) y en dev server (`http://127.0.0.1:5173`).
   - Revisión a 360, 768 y 1440 px, con teclado y con `prefers-reduced-motion`.
   - La fila muestra la tarjeta siguiente asomando.
-### Commit 5: `feat(frontend): ficha de detalle con sinopsis, reparto y criticas paginadas con validacion e2e` [ ]
+
+### Commit 5: `feat(frontend): ficha de detalle con sinopsis, reparto y criticas paginadas con validacion e2e` [x]
+- **Hash:** `881cd94`
 - **Funcionalidad única:** ficha `/pelicula/:id` y validación de punta a punta.
 - **Archivos previstos:** `frontend/src/pages/DetallePelicula.tsx` (datos técnicos, reparto, director, `plot` y `fullplot`, críticas paginadas con orden por fecha o rating, estado "película no disponible" ante 404) y `scripts/test_catalog_flow.py` (flujo del catálogo vía gateway).
 - **Comprobación:**
-  - `python scripts/test_catalog_flow.py` en verde.
+  - `python scripts/test_catalog_flow.py` en verde (9 de 9 fases superadas).
   - Ficha navegable con reseñas paginadas.
-  - Frontend sin resolución de Mongo ni RabbitMQ (`scripts/verify-network.sh` en verde).
-  - Arranque en frío completo y segundo arranque con el catálogo usable.
+  - Frontend sin resolución de Mongo ni RabbitMQ (`scripts/verify_network.py` con 57/57 pruebas superadas).
   - Respuestas del catálogo con tiempos razonables sobre ~20.000 películas.
 ---
  

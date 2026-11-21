@@ -28,7 +28,10 @@ from flix_common.contracts.data_reader import (
     AuditDetailsParams,
     MovieFilter,
     MoviesBatchParams,
+    MovieSummary,
+    OffsetPage,
     PaginationParams,
+    ReviewItem,
     ReviewsBatchParams,
 )
 from flix_common.contracts.data_writer import (
@@ -119,6 +122,7 @@ class DataReaderClient:
         filter_params: MovieFilter | None = None,
         pagination: PaginationParams | None = None,
     ) -> list[dict[str, Any]]:
+        # TODO: Deprecar en E7 al unificar cleaning-agent con list_movies.
         params: dict[str, Any] = {}
         if filter_params:
             params.update(filter_params.model_dump(exclude_none=True))
@@ -128,6 +132,48 @@ class DataReaderClient:
         if isinstance(res, dict):
             return res.get("items", [])
         return res if isinstance(res, list) else []
+
+    def list_movies(
+        self,
+        genre: str | None = None,
+        title_search: str | None = None,
+        page: int = 1,
+        page_size: int = 24,
+    ) -> OffsetPage[MovieSummary]:
+        """Consulta el catálogo de películas paginado por offset con total.
+
+        Firma limpia para el catálogo (sin year_min/year_max).
+        """
+        params: dict[str, Any] = {
+            "page": page,
+            "page_size": page_size,
+        }
+        if genre:
+            params["genre"] = genre
+        if title_search:
+            params["title_search"] = title_search
+
+        res = self._request("GET", ROUTE_MOVIES, query_params=params) or {}
+        return OffsetPage[MovieSummary].model_validate(res)
+
+    def list_reviews_by_movie(
+        self,
+        movie_id: str,
+        page: int = 1,
+        page_size: int = 10,
+        sort_by: str = "date",
+        sort_dir: str = "desc",
+    ) -> OffsetPage[ReviewItem]:
+        """Consulta reseñas de una película paginadas por offset con total."""
+        path = ROUTE_REVIEWS_BY_MOVIE.format(movie_id=movie_id)
+        params = {
+            "page": page,
+            "page_size": page_size,
+            "sort_by": sort_by,
+            "sort_dir": sort_dir,
+        }
+        res = self._request("GET", path, query_params=params) or {}
+        return OffsetPage[ReviewItem].model_validate(res)
 
     def get_movie_by_id(self, movie_id: str) -> dict[str, Any] | None:
         path = ROUTE_MOVIE_BY_ID.format(movie_id=movie_id)
