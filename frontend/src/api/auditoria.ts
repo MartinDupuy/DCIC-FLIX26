@@ -1,9 +1,18 @@
 import { fetchJson } from './cliente';
 
+export interface AuditMetricGroup {
+  anomaly_type: string;
+  entity_type: string;
+  imputation_method?: string | null;
+  count: number;
+}
+
 export interface AuditSummaryResponse {
   total_anomalies: number;
-  anomalies_by_type: Record<string, number>;
-  breakdown: Record<string, Record<string, Record<string, number>>>;
+  by_type?: Record<string, number>;
+  anomalies_by_type?: Record<string, number>;
+  by_entity?: Record<string, number>;
+  breakdown: AuditMetricGroup[] | Record<string, unknown>;
 }
 
 export interface AuditRecordPublic {

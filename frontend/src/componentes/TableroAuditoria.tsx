@@ -1,37 +1,59 @@
 import React from 'react';
-import type { AuditSummaryResponse } from '../api/auditoria';
+import type { AuditMetricGroup, AuditSummaryResponse } from '../api/auditoria';
 
 interface TableroAuditoriaProps {
   resumen: AuditSummaryResponse;
 }
 
 export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.ReactElement {
-  const byType = resumen.anomalies_by_type || {};
-  const breakdown = resumen.breakdown || {};
+  const byType: Record<string, number> = resumen.by_type || resumen.anomalies_by_type || {};
+  const byEntity: Record<string, number> = resumen.by_entity || {};
 
-  // Imputación desagregada de missing_attributes
-  const missingMethods = breakdown['missing_attributes']?.['movie'] || {};
-  const missingRule = missingMethods['rule_based'] || missingMethods['rule'] || 0;
-  const missingLlm = missingMethods['imputed_llm'] || missingMethods['llm'] || 0;
+  let totalPeliculas = byEntity['movie'] || 0;
+  let totalResenas = byEntity['review'] || 0;
+  let missingRule = 0;
+  let missingLlm = 0;
 
-  // Totales por entidad calculados a partir de breakdown
-  let totalPeliculas = 0;
-  let totalResenas = 0;
-
-  for (const [anomaly, entities] of Object.entries(breakdown)) {
-    for (const [entity, methods] of Object.entries(entities)) {
-      const count = Object.values(methods).reduce((acc, c) => acc + c, 0);
-      if (entity === 'movie') totalPeliculas += count;
-      else if (entity === 'review') totalResenas += count;
-      else {
-        // Fallback por tipo si no tiene entity asignado
-        if (['missing_attributes', 'inconsistent_types', 'invalid_ranges', 'duplicate_movies', 'metadata_conflict'].includes(anomaly)) {
+  if (Array.isArray(resumen.breakdown)) {
+    for (const item of (resumen.breakdown as AuditMetricGroup[])) {
+      if (!byEntity['movie'] && item.entity_type === 'movie') {
+        totalPeliculas += item.count;
+      }
+      if (!byEntity['review'] && item.entity_type === 'review') {
+        totalResenas += item.count;
+      }
+      if (item.imputation_method === 'fallback' || item.imputation_method === 'rule' || item.imputation_method === 'rule_based') {
+        missingRule += item.count;
+      }
+      if (item.imputation_method === 'llm' || item.imputation_method === 'imputed_llm') {
+        missingLlm += item.count;
+      }
+    }
+  } else if (resumen.breakdown && typeof resumen.breakdown === 'object') {
+    const rawBreakdown = resumen.breakdown as Record<string, Record<string, Record<string, number>>>;
+    for (const [anomaly, entities] of Object.entries(rawBreakdown)) {
+      for (const [entity, methods] of Object.entries(entities)) {
+        const count = Object.values(methods).reduce((acc, c) => acc + c, 0);
+        if (entity === 'movie') totalPeliculas += count;
+        else if (entity === 'review') totalResenas += count;
+        else if (['missing_attributes', 'inconsistent_types', 'invalid_ranges', 'duplicate_movies', 'metadata_conflict', 'invalid_year', 'invalid_runtime', 'unformatted_genres', 'duplicate_movie'].includes(anomaly)) {
           totalPeliculas += count;
         } else {
           totalResenas += count;
         }
       }
     }
+    const missingMethods = rawBreakdown['missing_attributes']?.['movie'] || {};
+    missingRule = missingMethods['rule_based'] || missingMethods['rule'] || 0;
+    missingLlm = missingMethods['imputed_llm'] || missingMethods['llm'] || 0;
+  }
+
+  // Fallback si por entidad no se desagregó
+  if (totalPeliculas === 0 && totalResenas === 0 && resumen.total_anomalies > 0) {
+    totalPeliculas = Object.entries(byType).reduce((acc, [k, v]) => {
+      return ['duplicate_movie', 'duplicate_movies', 'invalid_year', 'invalid_runtime', 'unformatted_genres', 'metadata_conflict', 'missing_attributes'].includes(k) ? acc + v : acc;
+    }, 0);
+    totalResenas = resumen.total_anomalies - totalPeliculas;
   }
 
   return (
@@ -78,13 +100,13 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <TarjetaMetrica
             titulo="Atributos Faltantes"
-            valor={byType['missing_attributes'] || 0}
-            descripcion="Total imputaciones"
+            valor={byType['missing_attributes'] || byType['unformatted_genres'] || 0}
+            descripcion="Géneros / metadatos"
           />
           <TarjetaMetrica
             titulo="Imputación Reglas"
-            valor={missingRule}
-            descripcion="Heurísticas exactas"
+            valor={missingRule || byType['missing_rating'] || 0}
+            descripcion="Heurísticas / fallback"
           />
           <TarjetaMetrica
             titulo="Imputación LLM"
@@ -92,18 +114,18 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
             descripcion="Semántica generativa"
           />
           <TarjetaMetrica
-            titulo="Tipos Inconsistentes"
-            valor={byType['inconsistent_types'] || 0}
+            titulo="Año / Tipos"
+            valor={byType['invalid_year'] || byType['inconsistent_types'] || 0}
             descripcion="Casteo y normalización"
           />
           <TarjetaMetrica
-            titulo="Rangos Inválidos"
-            valor={byType['invalid_ranges'] || 0}
-            descripcion="Año y duración acotados"
+            titulo="Duración / Rangos"
+            valor={byType['invalid_runtime'] || byType['invalid_ranges'] || 0}
+            descripcion="Minutos acotados"
           />
           <TarjetaMetrica
             titulo="Películas Duplicadas"
-            valor={byType['duplicate_movies'] || 0}
+            valor={byType['duplicate_movie'] || byType['duplicate_movies'] || 0}
             descripcion="Deduplicadas por hash/título"
           />
         </div>
@@ -118,43 +140,43 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
           <TarjetaMetrica
             titulo="Huérfanas"
-            valor={byType['orphan_reviews'] || 0}
+            valor={byType['orphan_review'] || byType['orphan_reviews'] || 0}
             descripcion="Sin película asociada"
           />
           <TarjetaMetrica
             titulo="Basura / Spam"
-            valor={byType['trash_reviews'] || 0}
+            valor={byType['trash_review'] || byType['trash_reviews'] || 0}
             descripcion="Texto o rating inválido"
           />
           <TarjetaMetrica
             titulo="Colisión Votos"
-            valor={byType['vote_collision'] || 0}
+            valor={byType['duplicate_review'] || byType['vote_collision'] || 0}
             descripcion="Mismo usuario/película"
           />
           <TarjetaMetrica
-            titulo="Conflicto Usuario"
-            valor={byType['user_conflict'] || 0}
-            descripcion="Inconsistencia de identidad"
-          />
-          <TarjetaMetrica
-            titulo="Fechas Inválidas"
-            valor={byType['unparseable_date'] || 0}
-            descripcion="Normalizadas a ISO"
+            titulo="Rating Invalorable"
+            valor={byType['unresolvable_rating'] || byType['user_conflict'] || 0}
+            descripcion="Puntuación ininteligible"
           />
           <TarjetaMetrica
             titulo="Rating Fuera Rango"
-            valor={byType['out_of_range_rating'] || 0}
+            valor={byType['invalid_rating'] || byType['out_of_range_rating'] || 0}
             descripcion="Ajustadas a escala"
           />
           <TarjetaMetrica
-            titulo="Comentario Vacío"
-            valor={byType['empty_comment'] || 0}
-            descripcion="Texto ausente o blanco"
+            titulo="Rating Faltante"
+            valor={byType['missing_rating'] || 0}
+            descripcion="Imputadas o estimadas"
+          />
+          <TarjetaMetrica
+            titulo="Fechas Inválidas"
+            valor={byType['invalid_date'] || byType['unparseable_date'] || 0}
+            descripcion="Normalizadas a ISO"
           />
           <TarjetaMetrica
             titulo="Codificación"
-            valor={byType['encoding_issue'] || 0}
-            descripcion="Caracteres corregidos"
+            valor={byType['encoding_issue'] || byType['empty_comment'] || 0}
+            descripcion="Caracteres o vacíos"
           />
         </div>
       </section>

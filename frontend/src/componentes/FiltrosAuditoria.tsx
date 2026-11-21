@@ -2,20 +2,22 @@ import React from 'react';
 
 export const TIPOS_ANOMALIA: { valor: string; etiqueta: string; grupo: 'Películas' | 'Reseñas' }[] = [
   // Películas
-  { valor: 'missing_attributes', etiqueta: 'Atributos faltantes (imputación)', grupo: 'Películas' },
+  { valor: 'invalid_year', etiqueta: 'Año inválido / no parseable', grupo: 'Películas' },
+  { valor: 'invalid_runtime', etiqueta: 'Duración inválida', grupo: 'Películas' },
+  { valor: 'unformatted_genres', etiqueta: 'Géneros no formateados', grupo: 'Películas' },
+  { valor: 'duplicate_movie', etiqueta: 'Películas duplicadas', grupo: 'Películas' },
+  { valor: 'missing_attributes', etiqueta: 'Atributos faltantes', grupo: 'Películas' },
   { valor: 'inconsistent_types', etiqueta: 'Tipos inconsistentes', grupo: 'Películas' },
-  { valor: 'invalid_ranges', etiqueta: 'Rangos inválidos (año/duración)', grupo: 'Películas' },
-  { valor: 'duplicate_movies', etiqueta: 'Películas duplicadas', grupo: 'Películas' },
   { valor: 'metadata_conflict', etiqueta: 'Conflicto de metadatos', grupo: 'Películas' },
   // Reseñas
-  { valor: 'orphan_reviews', etiqueta: 'Reseñas huérfanas', grupo: 'Reseñas' },
-  { valor: 'trash_reviews', etiqueta: 'Reseñas basura / spam', grupo: 'Reseñas' },
+  { valor: 'orphan_review', etiqueta: 'Reseñas huérfanas', grupo: 'Reseñas' },
+  { valor: 'trash_review', etiqueta: 'Reseñas basura / spam', grupo: 'Reseñas' },
+  { valor: 'duplicate_review', etiqueta: 'Reseñas duplicadas (mismo usuario/película)', grupo: 'Reseñas' },
+  { valor: 'missing_rating', etiqueta: 'Calificación faltante', grupo: 'Reseñas' },
+  { valor: 'invalid_rating', etiqueta: 'Calificación inválida', grupo: 'Reseñas' },
+  { valor: 'unresolvable_rating', etiqueta: 'Calificación no resoluble', grupo: 'Reseñas' },
+  { valor: 'invalid_date', etiqueta: 'Fecha inválida', grupo: 'Reseñas' },
   { valor: 'vote_collision', etiqueta: 'Colisión de votos', grupo: 'Reseñas' },
-  { valor: 'user_conflict', etiqueta: 'Conflicto de usuario', grupo: 'Reseñas' },
-  { valor: 'unparseable_date', etiqueta: 'Fecha no parseable', grupo: 'Reseñas' },
-  { valor: 'out_of_range_rating', etiqueta: 'Calificación fuera de rango', grupo: 'Reseñas' },
-  { valor: 'empty_comment', etiqueta: 'Comentario vacío', grupo: 'Reseñas' },
-  { valor: 'encoding_issue', etiqueta: 'Problemas de codificación', grupo: 'Reseñas' },
 ];
 
 interface FiltrosAuditoriaProps {
@@ -53,7 +55,7 @@ export function FiltrosAuditoria({
       </div>
 
       {/* Filtro por tipo de anomalía */}
-      <div className="flex flex-col gap-1 min-w-[220px]">
+      <div className="flex flex-col gap-1 min-w-[240px]">
         <label htmlFor="filtro-anomalia" className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
           Tipo de Anomalía
         </label>

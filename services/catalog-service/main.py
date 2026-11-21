@@ -43,10 +43,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     client = get_reader_client()
     try:
         curation = client.get_curation_state()
-        if curation.completed:
-            state_machine.reconcile_from_curation(True, curation.phase)
-            logger.info("Estado reconciliado desde data-reader: curación previa completada")
-    except (DataReaderClientError, OSError, ValueError, KeyError) as e:
+        if curation:
+            completed = (
+                curation.get("completed", False)
+                if isinstance(curation, dict)
+                else getattr(curation, "completed", False)
+            )
+            phase = (
+                curation.get("phase", "cleaning")
+                if isinstance(curation, dict)
+                else getattr(curation, "phase", "cleaning")
+            )
+            if completed:
+                state_machine.reconcile_from_curation(True, phase)
+                logger.info("Estado reconciliado desde data-reader: curación previa completada")
+    except (DataReaderClientError, OSError, ValueError, KeyError, AttributeError) as e:
         logger.warning(f"No se pudo consultar curation-state en arranque ({e}); iniciando en cleaning")
 
     # 2. Conectar y lanzar consumidor de RabbitMQ en background
