@@ -495,7 +495,7 @@ La directiva `write` evalúa contra el exchange de publicación. Al no conceder 
 | `recommender_service` | `^$` | `^(system\.events)$` | `^(lifecycle\.recommender)$` |
 | `user_service` | `^$` | `^(interactions)$` | `^$` |
 
-El detalle de ejecución de los commits de esta refactorización se encuentra en [Plan_Fix_Contratos_HTTP.md](fixs/Plan_Fix_Contratos_HTTP.md).
+El detalle de ejecución de los commits de esta refactorización se encuentra en [Plan_Fix_E0.md](fixs/Plan_Fix_E0.md).
 
 ---
 
