@@ -1,22 +1,30 @@
 import json
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from audit_sanitizer import sanitize_audit_entry
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from flix_common.client import DataReaderClient, DataReaderClientError
+from flix_common.contracts.audit import AuditSummaryResponse
 from flix_common.contracts.data_reader import (
+    ROUTE_AUDIT_DETAILS,
     MovieDetail,
     MovieSummary,
     OffsetPage,
     RawDate,
     RawRating,
 )
+from flix_common.contracts.state import SystemState
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
+from lifecycle_consumer import LifecycleConsumer
 from pydantic import BaseModel, ConfigDict, Field
+from state_machine import CatalogStateMachine
 
 SERVICE_NAME = "catalog-service"
 SECRET_NAME = "catalog_token"
@@ -25,7 +33,48 @@ READER_TIMEOUT = 3.0
 
 logger = setup_logger(SERVICE_NAME)
 
-app = FastAPI(title="Catalog-Service", version="0.1.0")
+state_machine = CatalogStateMachine()
+lifecycle_consumer = LifecycleConsumer(state_machine=state_machine)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # 1. Reconciliación en arranque (§4.B) consultando curation-state en data-reader
+    client = get_reader_client()
+    try:
+        curation = client.get_curation_state()
+        if curation:
+            completed = (
+                curation.get("completed", False)
+                if isinstance(curation, dict)
+                else getattr(curation, "completed", False)
+            )
+            phase = (
+                curation.get("phase", "cleaning")
+                if isinstance(curation, dict)
+                else getattr(curation, "phase", "cleaning")
+            )
+            if completed:
+                state_machine.reconcile_from_curation(True, phase)
+                logger.info("Estado reconciliado desde data-reader: curación previa completada")
+    except (DataReaderClientError, OSError, ValueError, KeyError, AttributeError) as e:
+        logger.warning(f"No se pudo consultar curation-state en arranque ({e}); iniciando en cleaning")
+
+    # 2. Conectar y lanzar consumidor de RabbitMQ en background
+    try:
+        await lifecycle_consumer.connect()
+        lifecycle_consumer.start()
+        logger.info("Consumidor de ciclo de vida iniciado correctamente")
+    except (OSError, RuntimeError) as e:
+        logger.warning(f"No se pudo conectar inmediatamente a RabbitMQ: {e}")
+
+    yield
+
+    # 3. Shutdown ordenado
+    await lifecycle_consumer.stop()
+
+
+app = FastAPI(title="Catalog-Service", version="0.1.0", lifespan=lifespan)
 
 
 class CatalogReviewItem(BaseModel):
@@ -112,11 +161,17 @@ def health(response: Response) -> HealthCheckResponse:
     token = get_reader_token()
     token_configured = bool(token)
     reader_status = check_reader()
+    current_state = state_machine.get_state()
 
     is_healthy = token_configured
     current_status = HealthStatus.HEALTHY if is_healthy else HealthStatus.UNHEALTHY
     if not is_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    rabbit_connected = bool(
+        lifecycle_consumer.connection
+        and not lifecycle_consumer.connection.is_closed
+    )
 
     return create_health_response(
         service=SERVICE_NAME,
@@ -124,8 +179,16 @@ def health(response: Response) -> HealthCheckResponse:
         details={
             "token_configured": token_configured,
             "data_reader": reader_status,
+            "system_phase": current_state.phase,
+            "rabbitmq_connected": rabbit_connected,
         },
     )
+
+
+@app.get("/status", response_model=SystemState)
+def get_system_status() -> SystemState:
+    """Retorna el estado vivo del sistema en memoria (§4.A, §7.6)."""
+    return state_machine.get_state()
 
 
 @app.get("/movies", response_model=OffsetPage[MovieSummary])
@@ -245,6 +308,79 @@ def get_genres(
         return client.get_genres()
     except DataReaderClientError as e:
         handle_reader_error(e)
+
+
+@app.get("/audit/summary", response_model=AuditSummaryResponse)
+def get_audit_summary(
+    client: ReaderClientDep,
+) -> AuditSummaryResponse:
+    """Retorna el resumen consolidado de métricas macro de auditoría (§5.3)."""
+    try:
+        data = client.get_audit_summary()
+        return AuditSummaryResponse.model_validate(data)
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+
+@app.get("/audit/details")
+def get_audit_details(
+    client: ReaderClientDep,
+    anomaly_type: str | None = Query(default=None, description="Filtrar por tipo de anomalía"),
+    entity_type: str | None = Query(default=None, description="Filtrar por entidad (movie/review)"),
+    after: str | None = Query(default=None, description="Cursor opaco para paginación"),
+    limit: int = Query(default=50, ge=1, le=100, description="Cantidad de registros"),
+) -> dict[str, Any]:
+    """Retorna registros de auditoría paginados con sanitización estricta de PII (§5.3)."""
+    try:
+        query_params: dict[str, Any] = {"limit": limit}
+        if anomaly_type:
+            query_params["anomaly_type"] = anomaly_type
+        if entity_type:
+            query_params["entity_type"] = entity_type
+        if after:
+            query_params["after"] = after
+
+        resp = client._request("GET", ROUTE_AUDIT_DETAILS, query_params=query_params)
+        raw_items = resp.get("items", []) if isinstance(resp, dict) else []
+        sanitized_items = [sanitize_audit_entry(it) for it in raw_items]
+
+        return {
+            "items": sanitized_items,
+            "next_cursor": resp.get("next_cursor") if isinstance(resp, dict) else None,
+            "has_more": resp.get("has_more", False) if isinstance(resp, dict) else False,
+            "total": resp.get("total") if isinstance(resp, dict) else None,
+        }
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+
+@app.post("/dev/simulate-cold-start")
+async def simulate_cold_start(
+    step_delay_seconds: float = Query(default=2.5, ge=0.5, le=10.0),
+) -> dict[str, Any]:
+    """Simula en vivo la transición del arranque en frío (0% a 100%) con pausas controladas."""
+    import asyncio
+
+    from flix_common.contracts.state import PROGRESS_MILESTONES
+
+    async def _runner():
+        state_machine.reset_for_demo()
+        await asyncio.sleep(step_delay_seconds)
+        for milestone, pct in PROGRESS_MILESTONES.items():
+            state_machine.on_cleaning_progress(
+                milestone, pct, f"Procesando hito: {milestone} ({pct}%)"
+            )
+            await asyncio.sleep(step_delay_seconds)
+        state_machine.on_cleaning_done()
+        await asyncio.sleep(step_delay_seconds)
+        state_machine.on_recommender_ready()
+
+    asyncio.create_task(_runner())
+    return {
+        "status": "started",
+        "step_delay_seconds": step_delay_seconds,
+        "message": "Simulación iniciada. Observa el banner en http://localhost:8080/",
+    }
 
 
 @app.get("/")

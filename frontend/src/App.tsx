@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
+import { BannerCuracion } from './componentes/BannerCuracion';
 import { RielNavegacion, type ItemRiel } from './componentes/RielNavegacion';
 import Catalogo from './pages/Catalogo';
 import DetallePelicula from './pages/DetallePelicula';
@@ -45,6 +46,9 @@ export default function App(): React.ReactElement {
           </Link>
         </div>
       </header>
+
+      {/* Banner reactivo de estado del ciclo de vida y curación */}
+      <BannerCuracion />
 
       {/* Contenido principal */}
       <main className="flex-1">

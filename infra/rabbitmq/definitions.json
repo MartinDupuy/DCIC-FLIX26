@@ -148,7 +148,31 @@
       "vhost": "/",
       "destination": "lifecycle.catalog",
       "destination_type": "queue",
-      "routing_key": "lifecycle.#",
+      "routing_key": "lifecycle.cleaning.progress",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.catalog",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.cleaning.done",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.catalog",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.data.ready",
+      "arguments": {}
+    },
+    {
+      "source": "system.events",
+      "vhost": "/",
+      "destination": "lifecycle.catalog",
+      "destination_type": "queue",
+      "routing_key": "lifecycle.recommender.ready",
       "arguments": {}
     },
     {
@@ -206,6 +230,20 @@
       "destination_type": "queue",
       "routing_key": "llm.responses",
       "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "vhost": "/",
+      "name": "lifecycle-policy",
+      "pattern": "^lifecycle\\.",
+      "apply-to": "queues",
+      "definition": {
+        "max-length": 1000,
+        "message-ttl": 86400000,
+        "overflow": "drop-head"
+      },
+      "priority": 1
     }
   ]
 }

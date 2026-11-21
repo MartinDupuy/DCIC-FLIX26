@@ -82,7 +82,8 @@
 
 ## 4. Estructura de Commits de la Rama `feat/estado-y-auditoria`
 
-### Commit 1: `feat(common): contrato unificado del estado del sistema` [ ]
+### Commit 1: `feat(common): contrato unificado del estado del sistema` [x]
+- **Hash:** `e77692b`
 - **Archivos previstos:**
   - `libs/flix_common/src/flix_common/contracts/state.py` (nuevo)
   - `libs/flix_common/src/flix_common/contracts/__init__.py`
@@ -95,7 +96,8 @@
   - `pytest libs/flix_common/tests` en verde.
   - `ruff check libs/flix_common`.
 
-### Commit 2: `feat(infra): politicas y bindings explicitos para cola lifecycle.catalog` [ ]
+### Commit 2: `feat(infra): politicas y bindings explicitos para cola lifecycle.catalog` [x]
+- **Hash:** `b946cb0`
 - **Archivos previstos:**
   - `infra/rabbitmq/definitions.json`
   - `docker-compose.yml`
@@ -111,7 +113,8 @@
   - Validación sintáctica de JSON en `definitions.json`.
   - Comprobación de que `docker compose config` es válido.
 
-### Commit 3: `feat(catalog): consumidor de ciclo de vida, maquina de estados y credenciales rabbitmq` [ ]
+### Commit 3: `feat(catalog): consumidor de ciclo de vida, maquina de estados y credenciales rabbitmq` [x]
+- **Hash:** `b3aa60e`
 - **Archivos previstos:**
   - `services/catalog-service/requirements.txt` (agrega `aio-pika>=9.4.0`)
   - `services/catalog-service/lifecycle_consumer.py` (nuevo)
@@ -130,7 +133,8 @@
   - Tests unitarios con simulación de eventos en desorden comprobando que la fase nunca retrocede.
   - `pytest services/catalog-service/tests` en verde.
 
-### Commit 4: `feat(catalog): endpoints de auditoria con metricas macro agregadas y detalle saneado` [ ]
+### Commit 4: `feat(catalog): endpoints de auditoria con metricas macro agregadas y detalle saneado` [x]
+- **Hash:** `d02a638`
 - **Archivos previstos:**
   - `services/catalog-service/audit_sanitizer.py` (nuevo)
   - `services/catalog-service/main.py`
@@ -143,10 +147,10 @@
   - `pytest services/catalog-service/tests` en verde.
   - `ruff check services/catalog-service`.
 
-### Commit 5: `feat(gateway): proxy de estado real y rutas de auditoria` [ ]
-- **Archivos previstos:**
+### Commit 5: `feat(gateway): proxy de estado real y rutas de auditoria` [x] (`550555e`)
+- **Archivos implementados:**
   - `services/api-gateway/main.py`
-  - `services/api-gateway/tests/test_status_audit_gateway.py` (nuevo)
+  - `services/api-gateway/tests/test_gateway.py`
 - **Alcance:**
   - Reemplazar `PLACEHOLDER_SYSTEM_STATE` en `/api/status` por consulta HTTP interna a `http://catalog-service:8000/status`.
   - Combinar el estado del catálogo con los chequeos de salud de los servicios periféricos.
@@ -155,12 +159,14 @@
   - `pytest services/api-gateway/tests` en verde.
   - `curl -s http://localhost:8080/api/status` devuelve el estado real.
 
-### Commit 6: `feat(frontend): sincronizacion de estado reactiva y banner de curacion` [ ]
-- **Archivos previstos:**
-  - `frontend/src/api/estado.ts` (nuevo)
-  - `frontend/src/hooks/useEstadoSistema.ts` (nuevo)
-  - `frontend/src/componentes/BannerCuracion.tsx` (nuevo)
+### Commit 6: `feat(frontend): sincronizacion de estado reactiva y banner de curacion` [x] (`5a62dcc`)
+- **Archivos implementados:**
+  - `frontend/src/api/estado.ts`
+  - `frontend/src/hooks/useEstadoSistema.ts`
+  - `frontend/src/componentes/BannerCuracion.tsx`
   - `frontend/src/App.tsx`
+  - `frontend/src/tipos.ts`
+  - `frontend/src/api/cliente.ts`
 - **Alcance:**
   - Hook `useEstadoSistema`: polling adaptativo (cada 2 s durante `cleaning`/`indexing`, cada 30 s en `ready`).
   - Componente `BannerCuracion.tsx`: banner elegante ubicado sobre el contenido en `App.tsx`, con barra de progreso, hito legible en español y transición suave de salida (`motion`) al completarse.
@@ -169,13 +175,13 @@
   - `npm run build` en `frontend/` sin errores de compilación ni TypeScript.
   - Inspección en navegador en `http://localhost:8080/`: el banner refleja el avance y desaparece al alcanzar `ready`.
 
-### Commit 7: `feat(frontend): vista oculta /audit con tablero macro y comparativa antes y despues` [ ]
-- **Archivos previstos:**
-  - `frontend/src/api/auditoria.ts` (nuevo)
-  - `frontend/src/pages/Audit.tsx` (reemplaza placeholder del esqueleto)
-  - `frontend/src/componentes/TableroAuditoria.tsx` (nuevo)
-  - `frontend/src/componentes/ComparativaAntesDespues.tsx` (nuevo)
-  - `frontend/src/componentes/FiltrosAuditoria.tsx` (nuevo)
+### Commit 7: `feat(frontend): vista oculta /audit con tablero macro y comparativa antes y despues` [x] (`7c8d351`)
+- **Archivos implementados:**
+  - `frontend/src/api/auditoria.ts`
+  - `frontend/src/pages/Audit.tsx`
+  - `frontend/src/componentes/TableroAuditoria.tsx`
+  - `frontend/src/componentes/ComparativaAntesDespues.tsx`
+  - `frontend/src/componentes/FiltrosAuditoria.tsx`
 - **Alcance:**
   - `Audit.tsx` estructurado con pestañas o secciones:
     - Tablero macro: 14 tarjetas agrupadas en dos paneles (`Películas` y `Reseñas`), calculadas directamente desde `breakdown`.
@@ -186,9 +192,9 @@
   - Las 14 métricas reflejan las cifras consolidadas de la curación.
   - `npm run build` exitoso.
 
-### Commit 8: `test(scripts): validacion de punta a punta del ciclo de vida y la auditoria` [ ]
-- **Archivos previstos:**
-  - `scripts/test_status_flow.py` (nuevo)
+### Commit 8: `test(scripts): validacion de punta a punta del ciclo de vida y la auditoria` [x] (`0b8d482`)
+- **Archivos implementados:**
+  - `scripts/test_status_flow.py`
 - **Alcance:**
   - Validación automatizada de:
     1. Consumo de `http://localhost:8080/api/status` comprobando estructura canónica de `SystemState`.
