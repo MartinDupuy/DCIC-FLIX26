@@ -1,0 +1,54 @@
+export interface PeliculaResumen {
+  id: string;
+  title: string | null;
+  year: number | string | null;
+  genres: string[] | string | null;
+  poster: string | null;
+  runtime: number | string | null;
+  rated?: string | null;
+  num_mflix_comments?: number | null;
+  imdb_rating?: number | string | null;
+}
+
+export interface PeliculaDetalle extends PeliculaResumen {
+  plot: string | null;
+  fullplot: string | null;
+  cast: string[] | null;
+  directors: string[] | null;
+  writers: string[] | null;
+  countries: string[] | null;
+}
+
+export interface Resena {
+  id: string;
+  movie_id: string;
+  user_id: string;
+  user_name: string | null;
+  rating: number | string | null;
+  comment: string | null;
+  date: string | null;
+}
+
+export interface PaginaOffset<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface EstadoSistema {
+  phase: "cleaning" | "indexing" | "ready";
+  progress: number;
+  recommender_ready: boolean;
+  services: Record<string, "healthy" | "unhealthy" | "unreachable">;
+  gateway: string;
+  timestamp: string;
+}
+
+export interface FiltrosCatalogo {
+  genre?: string | null;
+  title_search?: string | null;
+  page?: number;
+  page_size?: number;
+}
