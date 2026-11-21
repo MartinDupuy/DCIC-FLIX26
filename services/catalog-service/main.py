@@ -6,9 +6,12 @@ from typing import Annotated, Any, Literal
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from audit_sanitizer import sanitize_audit_entry
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from flix_common.client import DataReaderClient, DataReaderClientError
+from flix_common.contracts.audit import AuditSummaryResponse
 from flix_common.contracts.data_reader import (
+    ROUTE_AUDIT_DETAILS,
     MovieDetail,
     MovieSummary,
     OffsetPage,
@@ -292,6 +295,50 @@ def get_genres(
 ) -> list[str]:
     try:
         return client.get_genres()
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+
+@app.get("/audit/summary", response_model=AuditSummaryResponse)
+def get_audit_summary(
+    client: ReaderClientDep,
+) -> AuditSummaryResponse:
+    """Retorna el resumen consolidado de métricas macro de auditoría (§5.3)."""
+    try:
+        data = client.get_audit_summary()
+        return AuditSummaryResponse.model_validate(data)
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+
+@app.get("/audit/details")
+def get_audit_details(
+    client: ReaderClientDep,
+    anomaly_type: str | None = Query(default=None, description="Filtrar por tipo de anomalía"),
+    entity_type: str | None = Query(default=None, description="Filtrar por entidad (movie/review)"),
+    after: str | None = Query(default=None, description="Cursor opaco para paginación"),
+    limit: int = Query(default=50, ge=1, le=100, description="Cantidad de registros"),
+) -> dict[str, Any]:
+    """Retorna registros de auditoría paginados con sanitización estricta de PII (§5.3)."""
+    try:
+        query_params: dict[str, Any] = {"limit": limit}
+        if anomaly_type:
+            query_params["anomaly_type"] = anomaly_type
+        if entity_type:
+            query_params["entity_type"] = entity_type
+        if after:
+            query_params["after"] = after
+
+        resp = client._request("GET", ROUTE_AUDIT_DETAILS, query_params=query_params)
+        raw_items = resp.get("items", []) if isinstance(resp, dict) else []
+        sanitized_items = [sanitize_audit_entry(it) for it in raw_items]
+
+        return {
+            "items": sanitized_items,
+            "next_cursor": resp.get("next_cursor") if isinstance(resp, dict) else None,
+            "has_more": resp.get("has_more", False) if isinstance(resp, dict) else False,
+            "total": resp.get("total") if isinstance(resp, dict) else None,
+        }
     except DataReaderClientError as e:
         handle_reader_error(e)
 

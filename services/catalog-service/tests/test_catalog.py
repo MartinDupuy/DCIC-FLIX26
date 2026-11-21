@@ -285,3 +285,83 @@ def test_get_system_status():
     assert "updated_at" in data
     assert data["phase"] in ("cleaning", "indexing", "ready")
     assert 0 <= data["progress"] <= 100
+
+
+def test_get_audit_summary():
+    mock_reader = MagicMock()
+    mock_reader.get_audit_summary.return_value = {
+        "total_anomalies": 100,
+        "by_type": {"invalid_year": 60, "imputed_rating": 40},
+        "by_entity": {"movie": 60, "review": 40},
+        "unresolvable_reviews_count": 0,
+        "breakdown": [
+            {
+                "anomaly_type": "invalid_year",
+                "entity_type": "movie",
+                "imputation_method": None,
+                "count": 60,
+            },
+            {
+                "anomaly_type": "imputed_rating",
+                "entity_type": "review",
+                "imputation_method": "llm",
+                "count": 40,
+            },
+        ],
+    }
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        response = client.get("/audit/summary")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert data["total_anomalies"] == 100
+        assert len(data["breakdown"]) == 2
+        assert data["breakdown"][1]["imputation_method"] == "llm"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_audit_details_sanitizes_emails():
+    mock_reader = MagicMock()
+    mock_reader._request.return_value = {
+        "items": [
+            {
+                "entry_id": "aud_1",
+                "anomaly_type": "duplicate_review",
+                "entity_type": "review",
+                "entity_id": "rev_99",
+                "description": "Voto duplicado",
+                "before": {
+                    "rating": 3,
+                    "user_email": "victim@domain.com",
+                    "email": "backup@domain.com",
+                },
+                "after": {
+                    "canonical_id": "rev_98",
+                    "nested": {"user_email": "leaked@domain.com"},
+                },
+            }
+        ],
+        "next_cursor": "cur_next",
+        "has_more": True,
+        "total": 1,
+    }
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        response = client.get("/audit/details?anomaly_type=duplicate_review")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert len(data["items"]) == 1
+        item = data["items"][0]
+        # Verificar sanitización estricta de correos
+        assert "user_email" not in item["before"]
+        assert "email" not in item["before"]
+        assert item["before"]["rating"] == 3
+        assert "user_email" not in item["after"]["nested"]
+        assert data["next_cursor"] == "cur_next"
+        assert data["has_more"] is True
+    finally:
+        app.dependency_overrides.clear()
+
