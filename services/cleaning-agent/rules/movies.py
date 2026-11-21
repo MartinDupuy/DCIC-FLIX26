@@ -154,7 +154,7 @@ def clean_movie(
             build_audit_entry(
                 entity_type="movie",
                 entity_id=movie_id,
-                anomaly_type=AnomalyType.UNFORMATTED_GENRES,  # o corrección de formato
+                anomaly_type=AnomalyType.INVALID_TITLE,
                 description="Limpieza de espacios espurios en título de película",
                 before={"title": raw_title},
                 after={"title": clean_title},

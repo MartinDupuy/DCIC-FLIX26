@@ -239,7 +239,7 @@ class CleaningPipeline:
                 trash_ids.append(r_id)
                 trash_audits.append(
                     AuditEntry(
-                        anomaly_type=AnomalyType.MISSING_RATING,
+                        anomaly_type=AnomalyType.TRASH_REVIEW,
                         entity_type="review",
                         entity_id=r_id,
                         description="Comentario basura o sin contenido relevante, descartado.",
@@ -301,28 +301,43 @@ class CleaningPipeline:
                 impute_items: list[BulkUpdateReviewItem] = []
 
                 for rev_id, rating, just, method in imputation_results:
-                    desc = (
-                        f"Rating imputado semánticamente por LLM ({method}): {rating}"
-                        if method == "llm"
-                        else f"Rating imputado por clasificador léxico de contingencia ({method}): {rating}"
-                    )
-                    impute_audits.append(
-                        AuditEntry(
-                            anomaly_type=AnomalyType.MISSING_RATING,
-                            entity_type="review",
-                            entity_id=rev_id,
-                            description=desc,
-                            before={"rating": None},
-                            after={"rating": rating},
-                            llm_justification=just,
+                    if rating is not None:
+                        desc = (
+                            f"Rating imputado semánticamente por LLM ({method}): {rating}"
+                            if method == "llm"
+                            else f"Rating imputado por clasificador léxico de contingencia ({method}): {rating}"
                         )
-                    )
-                    impute_items.append(
-                        BulkUpdateReviewItem(
-                            id=rev_id,
-                            set=ReviewUpdateFields(rating=rating),
+                        impute_audits.append(
+                            AuditEntry(
+                                anomaly_type=AnomalyType.IMPUTED_RATING,
+                                entity_type="review",
+                                entity_id=rev_id,
+                                description=desc,
+                                before={"rating": None},
+                                after={"rating": rating},
+                                llm_justification=just,
+                                imputation_method=method,
+                            )
                         )
-                    )
+                        impute_items.append(
+                            BulkUpdateReviewItem(
+                                id=rev_id,
+                                set=ReviewUpdateFields(rating=rating),
+                            )
+                        )
+                    else:
+                        impute_audits.append(
+                            AuditEntry(
+                                anomaly_type=AnomalyType.UNRESOLVABLE_RATING,
+                                entity_type="review",
+                                entity_id=rev_id,
+                                description="Reseña con rating no resoluble tras evaluación",
+                                before={"rating": None},
+                                after={"rating": None},
+                                llm_justification=just,
+                                imputation_method=method,
+                            )
+                        )
 
                 if impute_items:
                     self._save_audits_in_batches(impute_audits)

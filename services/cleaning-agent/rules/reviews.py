@@ -140,19 +140,10 @@ def clean_review_deterministic(
     raw_text = review.get("text") or review.get("comment")
 
     # 1. Detección de reseña basura
+    # Nota: No se emite auditoría aquí en fase 1 para evitar doble conteo con la fase 4
+    # donde se realiza la purga física definitiva de la reseña con AnomalyType.TRASH_REVIEW.
     if is_trash_review(raw_text):
-        audits.append(
-            build_audit_entry(
-                entity_type="review",
-                entity_id=review_id,
-                anomaly_type=AnomalyType.UNRESOLVABLE_RATING,
-                description="Reseña con comentario vacío o espurio identificada para purga",
-                before={"text": raw_text},
-                after=None,
-                run_id=run_id,
-            )
-        )
-        return None, audits, True
+        return None, [], True
 
     # 2. Normalización de fecha
     raw_date = review.get("date")
@@ -163,7 +154,7 @@ def clean_review_deterministic(
             build_audit_entry(
                 entity_type="review",
                 entity_id=review_id,
-                anomaly_type=AnomalyType.INVALID_YEAR,  # fecha anómala
+                anomaly_type=AnomalyType.INVALID_DATE,
                 description=f"Normalización de fecha heterogénea: {raw_date!r} -> {clean_date.isoformat()}",
                 before={"date": str(raw_date)},
                 after={"date": clean_date.isoformat()},
