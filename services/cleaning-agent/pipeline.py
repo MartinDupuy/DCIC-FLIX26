@@ -1,5 +1,6 @@
 """Orquestador principal del pipeline de curación por fases en orden óptimo."""
 
+import asyncio
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -54,16 +55,16 @@ class CleaningPipeline:
         self.llm_batch_size = llm_batch_size
         self.total_audits_count = 0
 
-    def _save_audits_in_batches(self, audits: list[AuditEntry]) -> None:
-        """Persiste registros de auditoría en lotes acotados a MAX_BATCH_SIZE."""
+    async def _save_audits_in_batches(self, audits: list[AuditEntry]) -> None:
+        """Persiste registros de auditoría en lotes acotados fuera del event loop (R5)."""
         if not audits:
             return
         for i in range(0, len(audits), MAX_BATCH_SIZE):
             chunk = audits[i : i + MAX_BATCH_SIZE]
-            self.writer.save_audit_batch(chunk)
+            await asyncio.to_thread(self.writer.save_audit_batch, chunk)
             self.total_audits_count += len(chunk)
 
-    def _fetch_all_movies(self) -> list[dict[str, Any]]:
+    def _fetch_all_movies_sync(self) -> list[dict[str, Any]]:
         """Recupera todas las películas mediante paginación transparente."""
         movies: list[dict[str, Any]] = []
         page = 1
@@ -81,7 +82,10 @@ class CleaningPipeline:
             page += 1
         return movies
 
-    def _fetch_all_reviews(self) -> list[dict[str, Any]]:
+    async def _fetch_all_movies(self) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._fetch_all_movies_sync)
+
+    def _fetch_all_reviews_sync(self) -> list[dict[str, Any]]:
         """Recupera todas las reseñas mediante paginación transparente por cursor."""
         reviews: list[dict[str, Any]] = []
         cursor = None
@@ -99,16 +103,25 @@ class CleaningPipeline:
                 break
         return reviews
 
+    async def _fetch_all_reviews(self) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._fetch_all_reviews_sync)
+
     async def run(self) -> dict[str, Any]:
         """Ejecuta el ciclo de vida completo de curación."""
         logger.info("Iniciando verificación de estado de curación...")
 
         # 0. Warm Start (§4.B): si ya está completada, finaliza inmediatamente
-        existing_state = self.reader.get_curation_state()
+        existing_state = await asyncio.to_thread(self.reader.get_curation_state)
         if existing_state and existing_state.get("completed") is True:
             metrics = existing_state.get("metrics", {})
-            total_movies = metrics.get("total_movies_cleaned", self.reader.count_movies())
-            total_reviews = metrics.get("total_reviews_cleaned", self.reader.count_reviews())
+            total_movies = metrics.get(
+                "total_movies_cleaned",
+                await asyncio.to_thread(self.reader.count_movies),
+            )
+            total_reviews = metrics.get(
+                "total_reviews_cleaned",
+                await asyncio.to_thread(self.reader.count_reviews),
+            )
             logger.info("Warm start detectado: el catálogo ya se encuentra curado y consolidado.")
             await self.publisher.publish_done(
                 total_movies_cleaned=total_movies,
@@ -147,13 +160,14 @@ class CleaningPipeline:
 
         start_time_s = time.time()
         if not last_phase or last_phase == "started":
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="started",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -167,7 +181,7 @@ class CleaningPipeline:
             )
             await self.publisher.publish_progress("1_normalization", 10.0, "Normalizando metadatos")
 
-            raw_movies = self._fetch_all_movies()
+            raw_movies = await self._fetch_all_movies()
             movie_items: list[BulkUpdateMovieItem] = []
             movie_audits: list[AuditEntry] = []
 
@@ -187,10 +201,13 @@ class CleaningPipeline:
             if movie_items:
                 for i in range(0, len(movie_items), MAX_BATCH_SIZE):
                     chunk = movie_items[i : i + MAX_BATCH_SIZE]
-                    self.writer.bulk_update_movies(BulkUpdateMoviesParams(items=chunk))
-                self._save_audits_in_batches(movie_audits)
+                    await asyncio.to_thread(
+                        self.writer.bulk_update_movies,
+                        BulkUpdateMoviesParams(items=chunk),
+                    )
+                await self._save_audits_in_batches(movie_audits)
 
-            raw_reviews = self._fetch_all_reviews()
+            raw_reviews = await self._fetch_all_reviews()
             review_items: list[BulkUpdateReviewItem] = []
             review_audits: list[AuditEntry] = []
 
@@ -210,16 +227,20 @@ class CleaningPipeline:
             if review_items:
                 for i in range(0, len(review_items), MAX_BATCH_SIZE):
                     chunk = review_items[i : i + MAX_BATCH_SIZE]
-                    self.writer.bulk_update_reviews(BulkUpdateReviewsParams(items=chunk))
-                self._save_audits_in_batches(review_audits)
+                    await asyncio.to_thread(
+                        self.writer.bulk_update_reviews,
+                        BulkUpdateReviewsParams(items=chunk),
+                    )
+                await self._save_audits_in_batches(review_audits)
 
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="1_normalization",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -231,7 +252,7 @@ class CleaningPipeline:
             logger.info("Fase 2: Deduplicación canónica de películas y reapuntado referencial...")
             await self.publisher.publish_progress("2_deduplication", 25.0, "Deduplicando películas")
 
-            current_movies = self._fetch_all_movies()
+            current_movies = await self._fetch_all_movies()
             canonical_map, dup_ids, dup_audits = deduplicate_movies(current_movies)
 
             if canonical_map:
@@ -241,22 +262,27 @@ class CleaningPipeline:
                 ]
                 for i in range(0, len(mappings), MAX_BATCH_SIZE):
                     chunk_maps = mappings[i : i + MAX_BATCH_SIZE]
-                    self.writer.repoint_reviews(RepointReviewsParams(mappings=chunk_maps))
+                    await asyncio.to_thread(
+                        self.writer.repoint_reviews,
+                        RepointReviewsParams(mappings=chunk_maps),
+                    )
 
                 for i in range(0, len(dup_ids), MAX_BATCH_SIZE):
                     chunk_ids = dup_ids[i : i + MAX_BATCH_SIZE]
-                    self.writer.delete_entities(
-                        DeleteEntitiesParams(entity_type="movie", ids=chunk_ids)
+                    await asyncio.to_thread(
+                        self.writer.delete_entities,
+                        DeleteEntitiesParams(entity_type="movie", ids=chunk_ids),
                     )
-                self._save_audits_in_batches(dup_audits)
+                await self._save_audits_in_batches(dup_audits)
 
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="2_deduplication",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -268,25 +294,28 @@ class CleaningPipeline:
             logger.info("Fase 3: Depuración de reseñas huérfanas...")
             await self.publisher.publish_progress("3_orphan_reviews", 40.0, "Depurando huérfanas")
 
-            valid_movie_ids = {str(m.get("_id") or m.get("id")) for m in self._fetch_all_movies()}
-            current_reviews = self._fetch_all_reviews()
+            all_movies = await self._fetch_all_movies()
+            valid_movie_ids = {str(m.get("_id") or m.get("id")) for m in all_movies}
+            current_reviews = await self._fetch_all_reviews()
             _, orphan_ids, orphan_audits = find_orphan_reviews(current_reviews, valid_movie_ids)
 
             if orphan_ids:
                 for i in range(0, len(orphan_ids), MAX_BATCH_SIZE):
                     chunk_orphans = orphan_ids[i : i + MAX_BATCH_SIZE]
-                    self.writer.delete_entities(
-                        DeleteEntitiesParams(entity_type="review", ids=chunk_orphans)
+                    await asyncio.to_thread(
+                        self.writer.delete_entities,
+                        DeleteEntitiesParams(entity_type="review", ids=chunk_orphans),
                     )
-                self._save_audits_in_batches(orphan_audits)
+                await self._save_audits_in_batches(orphan_audits)
 
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="3_orphan_reviews",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -300,7 +329,7 @@ class CleaningPipeline:
                 "4_trash_reviews", 55.0, "Depurando comentarios basura"
             )
 
-            surviving_reviews = self._fetch_all_reviews()
+            surviving_reviews = await self._fetch_all_reviews()
             trash_ids: list[str] = []
             trash_audits: list[AuditEntry] = []
 
@@ -323,18 +352,20 @@ class CleaningPipeline:
             if trash_ids:
                 for i in range(0, len(trash_ids), MAX_BATCH_SIZE):
                     chunk_trash = trash_ids[i : i + MAX_BATCH_SIZE]
-                    self.writer.delete_entities(
-                        DeleteEntitiesParams(entity_type="review", ids=chunk_trash)
+                    await asyncio.to_thread(
+                        self.writer.delete_entities,
+                        DeleteEntitiesParams(entity_type="review", ids=chunk_trash),
                     )
-                self._save_audits_in_batches(trash_audits)
+                await self._save_audits_in_batches(trash_audits)
 
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="4_trash_reviews",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -348,24 +379,26 @@ class CleaningPipeline:
                 "5_vote_collisions", 70.0, "Resolviendo votos duplicados"
             )
 
-            valid_reviews = self._fetch_all_reviews()
+            valid_reviews = await self._fetch_all_reviews()
             _, collision_ids, collision_audits = resolve_vote_collisions(valid_reviews)
 
             if collision_ids:
                 for i in range(0, len(collision_ids), MAX_BATCH_SIZE):
                     chunk_cols = collision_ids[i : i + MAX_BATCH_SIZE]
-                    self.writer.delete_entities(
-                        DeleteEntitiesParams(entity_type="review", ids=chunk_cols)
+                    await asyncio.to_thread(
+                        self.writer.delete_entities,
+                        DeleteEntitiesParams(entity_type="review", ids=chunk_cols),
                     )
-                self._save_audits_in_batches(collision_audits)
+                await self._save_audits_in_batches(collision_audits)
 
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="5_vote_collisions",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -379,7 +412,7 @@ class CleaningPipeline:
                 "6_semantic_imputation", 85.0, "Imputando ratings faltantes"
             )
 
-            active_reviews = self._fetch_all_reviews()
+            active_reviews = await self._fetch_all_reviews()
             pending_imputation: list[dict[str, Any]] = [
                 r
                 for r in active_reviews
@@ -387,9 +420,9 @@ class CleaningPipeline:
             ]
 
             if pending_imputation:
+                all_movies = await self._fetch_all_movies()
                 movie_titles_map = {
-                    str(m.get("_id") or m.get("id")): m.get("title")
-                    for m in self._fetch_all_movies()
+                    str(m.get("_id") or m.get("id")): m.get("title") for m in all_movies
                 }
                 for r in pending_imputation:
                     m_id = str(r.get("movie_id"))
@@ -445,17 +478,21 @@ class CleaningPipeline:
                             )
 
                     if impute_items:
-                        self.writer.bulk_update_reviews(BulkUpdateReviewsParams(items=impute_items))
+                        await asyncio.to_thread(
+                            self.writer.bulk_update_reviews,
+                            BulkUpdateReviewsParams(items=impute_items),
+                        )
                     if impute_audits:
-                        self._save_audits_in_batches(impute_audits)
+                        await self._save_audits_in_batches(impute_audits)
 
-            self.writer.update_curation_state(
+            await asyncio.to_thread(
+                self.writer.update_curation_state,
                 CurationState(
                     completed=False,
                     phase="6_semantic_imputation",
                     started_at=started_at,
                     metrics={},
-                )
+                ),
             )
 
         # -------------------------------------------------------------------
@@ -464,13 +501,13 @@ class CleaningPipeline:
         logger.info("Fase 7: Consolidación final y emisión de eventos de finalización...")
         completed_at = datetime.now(UTC)
         duration_s = max(0.01, time.time() - start_time_s)
-        final_movies_count = self.reader.count_movies()
-        final_reviews_count = self.reader.count_reviews()
+        final_movies_count = await asyncio.to_thread(self.reader.count_movies)
+        final_reviews_count = await asyncio.to_thread(self.reader.count_reviews)
 
         # Obtener total de anomalías auditadas directamente de db.audit_log (FIX-R7)
         total_anomalies = self.total_audits_count
         try:
-            audit_summary = self.reader.get_audit_summary()
+            audit_summary = await asyncio.to_thread(self.reader.get_audit_summary)
             if isinstance(audit_summary, dict) and "total_anomalies" in audit_summary:
                 total_anomalies = int(audit_summary["total_anomalies"])
         except Exception as e:
@@ -490,7 +527,7 @@ class CleaningPipeline:
                 "total_anomalies_audited": total_anomalies,
             },
         )
-        self.writer.update_curation_state(final_state)
+        await asyncio.to_thread(self.writer.update_curation_state, final_state)
 
         await self.publisher.publish_done(
             total_movies_cleaned=final_movies_count,

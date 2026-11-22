@@ -158,9 +158,9 @@ Calendario tentativo:
 - **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`** [x]
   - Archivos: `pipeline.py`, `main.py` (reemplaza `except (..., Exception)` por reintentos con backoff y terminación de proceso para Docker restart), tests en `cleaning-agent`.
   - Comprobación: si el contenedor se reinicia a mitad de curación retoma desde la última fase completa sin duplicar auditorías ni mutaciones; ante errores transitorios de reader/writer reintenta con backoff.
-- **R5. `refactor(cleaning): clientes de reader y writer fuera del event loop`**
-  - Archivos: `pipeline.py` (`asyncio.to_thread` en las llamadas sincrónicas).
-  - Comprobación: `/health` del agente responde durante la fase de lectura masiva.
+- **R5. `refactor(cleaning): clientes de reader y writer fuera del event loop`** [x]
+  - Archivos: `pipeline.py` (`asyncio.to_thread` en llamadas sincrónicas de `reader` y `writer`), tests en `cleaning-agent`.
+  - Comprobación: las llamadas bloqueantes HTTP a reader y writer se ejecutan fuera del bucle de eventos, manteniendo el event loop libre para responder a `/health` y eventos de RabbitMQ.
 **Criterio de salida:** ninguna combinación de caída del LLM o reinicios deja el sistema en `cleaning`.
  
 ---

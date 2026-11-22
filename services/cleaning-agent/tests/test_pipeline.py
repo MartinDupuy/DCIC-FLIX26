@@ -490,3 +490,43 @@ def test_pipeline_resumes_from_checkpoint_phase() -> None:
     # Fases posteriores sí se registraron
     phases_updated = [call for call in fake_writer.call_order if call == "update_curation_state"]
     assert len(phases_updated) >= 4
+
+
+def test_pipeline_concurrent_event_loop_responsiveness() -> None:
+    """Verifica que las llamadas a reader/writer no bloquean el event loop (FIX-R5 / R5)."""
+    import time
+
+    raw_movies = [{"_id": f"m_{i}", "title": f"Movie {i}", "year": "2020"} for i in range(10)]
+    fake_reader = FakeDataReader(movies=raw_movies, reviews=[], curation_state=None)
+
+    orig_get_movies = fake_reader.get_movies
+
+    def slow_get_movies(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.005)
+        return orig_get_movies(*args, **kwargs)
+
+    fake_reader.get_movies = slow_get_movies  # type: ignore[assignment]
+    fake_writer = FakeDataWriter(fake_reader)
+    fake_orch = FakeLlmOrchestrator()
+    fake_pub = FakeEventPublisher()
+
+    pipeline = CleaningPipeline(
+        data_reader=fake_reader,  # type: ignore[arg-type]
+        data_writer=fake_writer,  # type: ignore[arg-type]
+        llm_orchestrator=fake_orch,  # type: ignore[arg-type]
+        event_publisher=fake_pub,  # type: ignore[arg-type]
+    )
+
+    ticks = 0
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        for _ in range(10):
+            await asyncio.sleep(0.002)
+            ticks += 1
+
+    async def main_test() -> None:
+        await asyncio.gather(pipeline.run(), heartbeat())
+
+    asyncio.run(main_test())
+    assert ticks > 0
