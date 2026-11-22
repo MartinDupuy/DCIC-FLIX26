@@ -112,9 +112,9 @@ Calendario tentativo:
 - **L3. `fix(cleaning): deduplicación sin falsos positivos`** [x] (`cd9923a`)
   - Archivos: `rules/deduplication.py`, `tests/test_deduplication_integrity.py` (casos *Black Sheep* 2006, *Offside* 2006 y *"1"* 2013).
   - Comprobación: los 23 grupos con plots distintos ya no se fusionan; los grupos con plot idéntico siguen fusionándose; se preservan duplicados intragrupo como *The Warrior* (2001); no hay reseñas huérfanas nuevas. En el reporte offline, las películas a purgar se redujeron exactamente de 712 a 689.
-- **L4. `fix(cleaning): detección ampliada de comentarios basura`**
+- **L4. `fix(cleaning): detección ampliada de comentarios basura`** [x] (`37118b4`)
   - Archivos: `rules/reviews.py` y sus tests. Si se elige la alternativa de FIX-L5, también el contrato y el writer.
-  - Comprobación: el reporte detecta las 537 reseñas restantes y `trash_review` coincide con el total de comentarios basura.
+  - Comprobación: el reporte detecta las 537 reseñas restantes y `trash_review` pasa de 954 a 1.491 comentarios basura purgados en fase 1; los comentarios cortos sin detectar se reducen a 0.
 - **L5. `fix(cleaning): fechas no parseables auditadas y normalizadas`**
   - Archivos: `rules/reviews.py`, `pipeline.py`, contrato y writer (`unset` de `date` en reseñas, que hoy no existe en `BulkUpdateReviewItem`), tests.
   - Comprobación: tras un arranque en frío no quedan fechas string en `reviews`; las 381 anteriores tienen auditoría `invalid_date`.
