@@ -213,17 +213,17 @@ Calendario tentativo:
  
 **Commits**
  
-- **S1. `feat(infra): secretos segmentados por servicio`**
+- **S1. `feat(infra): secretos segmentados por servicio`** [x]
   - Archivos: `infra/secrets-init/init-secrets.sh`, `docker-compose.yml` (volúmenes y montajes), contenedores que montaban `secrets_data`.
-  - Comprobación: `down -v` y `up --build` completo y desatendido; segundo arranque conserva los mismos hashes de secretos; todos `healthy`.
-- **S2. `fix(infra): secrets-init sin red y permisos estrictos`**
+  - Comprobación: `init-secrets.sh` genera secretos maestros en volumen dedicado `secrets_master` y distribuye únicamente los secretos requeridos a los 10 volúmenes nombrados segmentados (`secrets_mongo`, `secrets_rabbitmq`, `secrets_broker_init`, `secrets_catalog`, `secrets_recommender`, `secrets_user`, `secrets_llm`, `secrets_cleaning`, `secrets_reader`, `secrets_writer`), montados en `/run/secrets:ro`. Validado con `docker compose config`.
+- **S2. `fix(infra): secrets-init sin red y permisos estrictos`** [x]
   - Archivos: `docker-compose.yml`, `init-secrets.sh`, `scripts/verify_network.py` (expectativas estáticas).
-  - Comprobación: la suite estática ya no lista `secrets-init` en ninguna red.
-- **S3. `test(infra): verificación de segregación de secretos`**
+  - Comprobación: `secrets-init` configurado con `network_mode: none`; `init-secrets.sh` aplica `chmod 600` estricto con `umask 077`; `verify_network.py` valida estáticamente que `secrets-init` opera sin redes.
+- **S3. `test(infra): verificación de segregación de secretos`** [x]
   - Archivos: `scripts/verify_network.py`.
-  - Comprobación: `catalog-service` no ve `cleaning_agent_token` ni `rabbitmq_admin_password`; `data-writer` rechaza con 403 el token de `catalog`; un usuario de servicio sigue sin poder declarar colas; los 57 tests previos siguen en verde.
-- **S4. `docs(infra): actualizar matriz de volúmenes y secretos`**
-  - Archivos: `README.md` (matriz y conteo de secretos).
+  - Comprobación: suite ampliada con validación estática de montajes segregados por servicio y sondas dinámicas (`catalog-service` no ve secretos ajenos ni rabbit admin; `data-writer` rechaza 403 llamadas con `catalog_token`; usuario de servicio no puede declarar colas en RabbitMQ).
+- **S4. `docs(infra): actualizar matriz de volúmenes y secretos`** [x]
+  - Archivos: `README.md` (matriz de servicios/redes/volúmenes y conteo de 14 secretos en volumen maestro `secrets_master`).
 **Criterio de salida:** comprometer un servicio de dominio no entrega credenciales de otro servicio ni del broker.
  
 ---

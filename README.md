@@ -21,7 +21,7 @@ docker compose up --build -d
 ```
 
 El arranque inicial es 100% desatendido:
-1. `secrets-init` genera 11 contraseñas criptográficas seguras en el volumen `secrets_data`.
+1. `secrets-init` genera 14 secretos criptográficos seguros en el volumen maestro `secrets_master` y los distribuye a volúmenes dedicados por servicio siguiendo el principio de mínimo privilegio.
 2. `mongo` importa automáticamente las 19.842 películas y 61.488 reseñas y crea los usuarios con roles `reader_user` (solo lectura) y `writer_user` (lectura y escritura).
 3. `rabbitmq` inicializa y `broker-init` declara el exchange topic `system.events`, las 4 colas de datos y crea los usuarios para cada servicio.
 4. Todos los microservicios arrancan en el orden correcto guiados por sus condiciones de salud (`service_healthy`).
@@ -63,7 +63,7 @@ docker compose down
 ```
 
 Al volver a ejecutar `docker compose up -d`:
-- Las contraseñas en `secrets_data` persisten intactas (mismos hashes).
+- Las contraseñas en los volúmenes de secretos (`secrets_master`, `secrets_mongo`, etc.) persisten intactas (mismos hashes).
 - Los datos de MongoDB en `mongo_data` y las colas de RabbitMQ en `rabbitmq_data` no se pierden ni se reimportan.
 
 ### Reinicio limpio desde cero
@@ -116,17 +116,17 @@ La suite valida:
 | :--- | :--- | :--- | :--- | :---: |
 | **frontend** | `flix-frontend` | `edge` | Ninguno | `8080:80` (host) |
 | **api-gateway** | `flix-api-gateway` | `edge`, `backend` | Ninguno | Interno (8000) |
-| **catalog-service** | `flix-catalog-service` | `backend`, `messaging` | `secrets_data` (ro) | Interno (8000) |
-| **recommender-service**| `flix-recommender-service` | `backend`, `messaging` | `secrets_data` (ro) | Interno (8000) |
-| **user-service** | `flix-user-service` | `backend`, `messaging` | `secrets_data` (ro) | Interno (8000) |
-| **llm-service** | `flix-llm-service` | `backend`, `messaging`, `egress` | `secrets_data` (ro) | Interno (8000) |
-| **cleaning-agent** | `flix-cleaning-agent` | `messaging` | `secrets_data` (ro) | Interno (8000) |
-| **data-reader** | `flix-data-reader` | `messaging`, `data` | `secrets_data` (ro) | Interno (8000) |
-| **data-writer** | `flix-data-writer` | `messaging`, `data` | `secrets_data` (ro) | Interno (8000) |
-| **rabbitmq** | `flix-rabbitmq` | `messaging` | `rabbitmq_data`, `secrets_data` (ro) | Interno (5672) |
-| **mongo** | `flix-mongo` | `data` | `mongo_data`, `secrets_data` (ro) | Interno (27017) |
-| **secrets-init** *(efímero)* | `flix-secrets-init` | Todas (inicialización) | `secrets_data` (rw) | Ninguno |
-| **broker-init** *(efímero)* | `flix-broker-init` | `messaging` | `secrets_data` (ro) | Ninguno |
+| **catalog-service** | `flix-catalog-service` | `backend`, `messaging` | `secrets_catalog` (ro) | Interno (8000) |
+| **recommender-service**| `flix-recommender-service` | `backend`, `messaging` | `secrets_recommender` (ro) | Interno (8000) |
+| **user-service** | `flix-user-service` | `backend`, `messaging` | `secrets_user` (ro) | Interno (8000) |
+| **llm-service** | `flix-llm-service` | `backend`, `messaging`, `egress` | `secrets_llm` (ro) | Interno (8000) |
+| **cleaning-agent** | `flix-cleaning-agent` | `messaging` | `secrets_cleaning` (ro) | Interno (8000) |
+| **data-reader** | `flix-data-reader` | `messaging`, `data` | `secrets_reader` (ro) | Interno (8000) |
+| **data-writer** | `flix-data-writer` | `messaging`, `data` | `secrets_writer` (ro) | Interno (8000) |
+| **rabbitmq** | `flix-rabbitmq` | `messaging` | `rabbitmq_data`, `secrets_rabbitmq` (ro) | Interno (5672) |
+| **mongo** | `flix-mongo` | `data` | `mongo_data`, `secrets_mongo` (ro) | Interno (27017) |
+| **secrets-init** *(efímero)* | `flix-secrets-init` | Ninguna (`network_mode: none`) | `secrets_master`, 10 volúmenes de servicio (rw) | Ninguno |
+| **broker-init** *(efímero)* | `flix-broker-init` | `messaging` | `secrets_broker_init` (ro) | Ninguno |
 
 ---
 

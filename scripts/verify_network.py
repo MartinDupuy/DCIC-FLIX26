@@ -32,6 +32,20 @@ EXPECTED_NETWORKS = {
     "mongo": {"data"},
 }
 
+# Matriz estricta de volúmenes de secretos dedicados por servicio (segregación de secretos)
+EXPECTED_SECRET_VOLUMES = {
+    "mongo": ("secrets_mongo", True),
+    "rabbitmq": ("secrets_rabbitmq", True),
+    "broker-init": ("secrets_broker_init", True),
+    "catalog-service": ("secrets_catalog", True),
+    "recommender-service": ("secrets_recommender", True),
+    "user-service": ("secrets_user", True),
+    "llm-service": ("secrets_llm", True),
+    "cleaning-agent": ("secrets_cleaning", True),
+    "data-reader": ("secrets_reader", True),
+    "data-writer": ("secrets_writer", True),
+}
+
 # Código de python para sondear DNS dentro de contenedores Python
 PYTHON_DNS_PROBE = """
 import socket, sys
@@ -209,6 +223,98 @@ def probe_tcp(service: str, target: str, port: int, timeout: float = 1.5) -> str
         return f"PROBE_ERROR ({output or proc.stderr.strip()})"
 
 
+def check_secret_file_exists(service: str, secret_name: str) -> bool:
+    """Verifica si un archivo de secreto existe dentro de /run/secrets en el contenedor."""
+    proc = run_cmd(
+        [
+            "docker",
+            "compose",
+            "exec",
+            "-T",
+            service,
+            "python",
+            "-c",
+            f"import os, sys; sys.exit(0 if os.path.isfile('/run/secrets/{secret_name}') else 1)",
+        ]
+    )
+    return proc.returncode == 0
+
+
+def probe_http_post_status(from_service: str, target_url: str, token_file: str) -> int:
+    """Ejecuta una petición POST HTTP desde from_service hacia target_url con Bearer <token>."""
+    code = f"""
+import urllib.request, urllib.error, sys
+try:
+    with open('/run/secrets/{token_file}', 'r', encoding='utf-8') as f:
+        tok = f.read().strip()
+except Exception:
+    sys.exit(10)
+
+req = urllib.request.Request(
+    '{target_url}',
+    headers={{'Authorization': f'Bearer {{tok}}', 'Content-Type': 'application/json'}},
+    data=b'[]',
+    method='POST'
+)
+try:
+    with urllib.request.urlopen(req) as resp:
+        print(f'STATUS:{{resp.status}}')
+        sys.exit(0)
+except urllib.error.HTTPError as e:
+    print(f'STATUS:{{e.code}}')
+    sys.exit(0)
+except Exception as e:
+    print(f'ERROR:{{e}}')
+    sys.exit(1)
+"""
+    proc = run_cmd(["docker", "compose", "exec", "-T", from_service, "python", "-c", code])
+    for line in proc.stdout.splitlines():
+        if line.startswith("STATUS:"):
+            try:
+                return int(line.split(":")[1])
+            except ValueError:
+                pass
+    return -1
+
+
+def probe_rabbitmq_declare_queue(user: str, pass_secret_file: str, queue_name: str) -> int:
+    """Intenta declarar una cola vía la API HTTP de RabbitMQ con credenciales del servicio."""
+    code = f"""
+import urllib.request, urllib.error, base64, sys
+try:
+    with open('/run/secrets/{pass_secret_file}', 'r', encoding='utf-8') as f:
+        pwd = f.read().strip()
+except Exception:
+    sys.exit(10)
+
+auth = base64.b64encode(f'{user}:{{pwd}}'.encode('utf-8')).decode('ascii')
+req = urllib.request.Request(
+    'http://rabbitmq:15672/api/queues/%2F/{queue_name}',
+    headers={{'Authorization': f'Basic {{auth}}', 'Content-Type': 'application/json'}},
+    data=b'{{\"auto_delete\":false,\"durable\":true}}',
+    method='PUT'
+)
+try:
+    with urllib.request.urlopen(req) as resp:
+        print(f'STATUS:{{resp.status}}')
+        sys.exit(0)
+except urllib.error.HTTPError as e:
+    print(f'STATUS:{{e.code}}')
+    sys.exit(0)
+except Exception as e:
+    print(f'ERROR:{{e}}')
+    sys.exit(1)
+"""
+    proc = run_cmd(["docker", "compose", "exec", "-T", "catalog-service", "python", "-c", code])
+    for line in proc.stdout.splitlines():
+        if line.startswith("STATUS:"):
+            try:
+                return int(line.split(":")[1])
+            except ValueError:
+                pass
+    return -1
+
+
 def main() -> int:
     suite = TestSuite()
     print("=" * 70)
@@ -218,7 +324,7 @@ def main() -> int:
     # -------------------------------------------------------------
     # 1. Capa Estática: docker compose config
     # -------------------------------------------------------------
-    print("\n[1/4] Verificación Estática Declarativa (docker-compose.yml)")
+    print("\n[1/5] Verificación Estática Declarativa (docker-compose.yml)")
     config = get_compose_config()
     services_cfg = config.get("services", {})
 
@@ -252,10 +358,37 @@ def main() -> int:
                 f"Puertos expuestos detectados: {ports}",
             )
 
+    # Verificación de secrets-init sin red (network_mode: none / sin redes asignadas)
+    secrets_init_cfg = services_cfg.get("secrets-init", {})
+    init_nets = set((secrets_init_cfg.get("networks") or {}).keys())
+    net_mode = secrets_init_cfg.get("network_mode")
+    suite.assert_true(
+        len(init_nets) == 0 and net_mode == "none",
+        "Servicio 'secrets-init' opera sin red (network_mode: none)",
+        f"Redes detectadas: {init_nets}, network_mode: {net_mode}",
+    )
+
+    # Verificación estática de volúmenes de secretos dedicados por servicio
+    for svc, (expected_vol, expect_ro) in EXPECTED_SECRET_VOLUMES.items():
+        svc_conf = services_cfg.get(svc, {})
+        vols = svc_conf.get("volumes", [])
+        matched = any(
+            v.get("source") == expected_vol
+            and v.get("target") == "/run/secrets"
+            and (not expect_ro or v.get("read_only") is True)
+            for v in vols
+            if isinstance(v, dict)
+        )
+        suite.assert_true(
+            matched,
+            f"Servicio '{svc}' monta su volumen '{expected_vol}' en /run/secrets:ro",
+            f"Volúmenes configurados: {vols}",
+        )
+
     # -------------------------------------------------------------
     # 2. Descubrimiento de IPs internas de contenedores
     # -------------------------------------------------------------
-    print("\n[2/4] Obtención de IPs de contenedores para pruebas TCP directas")
+    print("\n[2/5] Obtención de IPs de contenedores para pruebas TCP directas")
     mongo_ips = get_container_ips("mongo")
     rabbit_ips = get_container_ips("rabbitmq")
 
@@ -275,7 +408,7 @@ def main() -> int:
     # -------------------------------------------------------------
     # 3. Sondas dinámicas: Frontend (red edge)
     # -------------------------------------------------------------
-    print("\n[3/4] Sondas Dinámicas: Aislamiento del Frontend (red edge)")
+    print("\n[3/5] Sondas Dinámicas: Aislamiento del Frontend (red edge)")
     # Control positivo: Frontend -> Gateway
     status = probe_tcp("frontend", "api-gateway", 8000, timeout=2.0)
     suite.assert_true(
@@ -309,7 +442,7 @@ def main() -> int:
     # -------------------------------------------------------------
     # 4. Sondas dinámicas: Backend, Egress y Persistencia
     # -------------------------------------------------------------
-    print("\n[4/4] Sondas Dinámicas: Servicios de Dominio, Egress y Datos")
+    print("\n[4/5] Sondas Dinámicas: Servicios de Dominio, Egress y Datos")
 
     # A. LLM-Service (Egress vs servicios internos)
     print("  -> Verificando salida a internet (egress vs servicios internos):")
@@ -425,6 +558,72 @@ def main() -> int:
         dns_ca_mongo == "DNS_FAILED",
         "Cleaning-Agent NO resuelve 'mongo' (no está en data)",
         dns_ca_mongo,
+    )
+
+    # -------------------------------------------------------------
+    # 5. Sondas dinámicas: Segregación y Privilegio de Secretos
+    # -------------------------------------------------------------
+    print("\n[5/5] Sondas Dinámicas: Segregación de Secretos y Mínimo Privilegio")
+
+    # A. Aislamiento de secretos en catalog-service
+    print("  -> Verificando que catalog-service no ve secretos ajenos:")
+    cat_has_cleaning_token = check_secret_file_exists("catalog-service", "cleaning_agent_token")
+    suite.assert_true(
+        not cat_has_cleaning_token,
+        "Control negativo: catalog-service NO tiene acceso a 'cleaning_agent_token'",
+        f"cleaning_agent_token presente: {cat_has_cleaning_token}",
+    )
+
+    cat_has_rabbit_admin = check_secret_file_exists("catalog-service", "rabbitmq_admin_password")
+    suite.assert_true(
+        not cat_has_rabbit_admin,
+        "Control negativo: catalog-service NO tiene acceso a 'rabbitmq_admin_password'",
+        f"rabbitmq_admin_password presente: {cat_has_rabbit_admin}",
+    )
+
+    cat_has_catalog_token = check_secret_file_exists("catalog-service", "catalog_token")
+    suite.assert_true(
+        cat_has_catalog_token,
+        "Control positivo: catalog-service sí tiene su 'catalog_token'",
+        f"catalog_token presente: {cat_has_catalog_token}",
+    )
+
+    # B. Aislamiento de secretos en data-writer
+    print("  -> Verificando que data-writer no ve secretos de lectura/catálogo:")
+    writer_has_cat_token = check_secret_file_exists("data-writer", "catalog_token")
+    suite.assert_true(
+        not writer_has_cat_token,
+        "Control negativo: data-writer NO tiene acceso a 'catalog_token'",
+        f"catalog_token presente: {writer_has_cat_token}",
+    )
+
+    writer_has_rabbit_admin = check_secret_file_exists("data-writer", "rabbitmq_admin_password")
+    suite.assert_true(
+        not writer_has_rabbit_admin,
+        "Control negativo: data-writer NO tiene acceso a 'rabbitmq_admin_password'",
+        f"rabbitmq_admin_password presente: {writer_has_rabbit_admin}",
+    )
+
+    # C. Data-Writer rechaza con 403 peticiones firmadas con token de catalog-service
+    print("  -> Verificando rechazo 403 en data-writer ante llamadas con token de catalog:")
+    status_writer_auth = probe_http_post_status(
+        "catalog-service", "http://data-writer:8000/reviews", "catalog_token"
+    )
+    suite.assert_true(
+        status_writer_auth == 403,
+        "Control RBAC: Data-Writer rechaza con HTTP 403 peticiones con catalog_token",
+        f"Código HTTP recibido: {status_writer_auth}",
+    )
+
+    # D. Usuario de servicio no puede declarar colas en RabbitMQ
+    print("  -> Verificando que catalog_service no puede declarar colas en RabbitMQ:")
+    status_declare = probe_rabbitmq_declare_queue(
+        "catalog_service", "catalog_service_password", "test_unauthorized_queue"
+    )
+    suite.assert_true(
+        status_declare in [401, 403],
+        "Control privilegio RabbitMQ: catalog_service no puede declarar colas vía API de gestión",
+        f"Código HTTP recibido: {status_declare}",
     )
 
     # -------------------------------------------------------------
