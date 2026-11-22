@@ -103,9 +103,9 @@ Calendario tentativo:
  
 **Commits**
  
-- **L1. `test(cleaning): medición reproducible contra el dataset real`**
-  - Archivos: `scripts/measure_cleaning.py` (corre las reglas sin Docker y escribe un reporte por tipo de anomalía), test de humo asociado.
-  - Comprobación: reproduce la tabla de línea base. Es la referencia de todos los commits siguientes.
+- **L1. `test(cleaning): medición reproducible contra el dataset real`** [x] (`90c1f07`)
+  - Archivos: `scripts/measure_cleaning.py` (corre las reglas sin Docker y escribe un reporte por tipo de anomalía), `services/cleaning-agent/tests/test_measure_cleaning.py`.
+  - Comprobación: reproduce al 100% la tabla de línea base de la revisión crítica en 12 segundos sin dependencias externas.
 - **L2. `fix(cleaning): normalización de IMDb sin falsos positivos`**
   - Archivos: `rules/movies.py`, `pipeline.py` (nombres de campos a eliminar), `libs/flix_common/.../data_writer.py` (lista blanca de `unset`), `services/data-writer/main.py` (mapeo a `imdb.rating`), tests de reglas, de contrato y del writer.
   - Comprobación: el reporte pasa de 19.842 a un orden de unos cientos de auditorías `invalid_rating` de películas; `votes` e `id` se conservan; ningún campo `imdb_rating` en la raíz tras un arranque en frío.
