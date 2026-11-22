@@ -3,7 +3,7 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Callable
 
 from events import LifecycleEventPublisher
 from fastapi import FastAPI, Response, status
@@ -74,50 +74,75 @@ def check_data_writer() -> dict[str, Any]:
         return {"status": "disconnected", "error": str(e)}
 
 
-async def run_curation_task() -> None:
-    """Ejecuta el pipeline de curación en segundo plano al iniciar el servicio."""
+MAX_RETRIES = int(os.getenv("CURATION_MAX_RETRIES", "5"))
+RETRY_BASE_DELAY = float(os.getenv("CURATION_RETRY_DELAY", "2.0"))
+
+
+def terminate_process(code: int = 1) -> None:
+    """Termina el proceso para que la política restart de Docker lo reinicie (FIX-R5)."""
+    os._exit(code)
+
+
+async def run_curation_task(
+    exit_fn: Callable[[int], None] = terminate_process,
+    max_retries: int = MAX_RETRIES,
+    base_delay: float = RETRY_BASE_DELAY,
+) -> None:
+    """Ejecuta el pipeline de curación con reintentos y finalización ante fallo (FIX-R5)."""
     pipeline_runtime_info["status"] = "running"
     pipeline_runtime_info["phase"] = "starting"
 
-    try:
-        token = load_secret(TOKEN_SECRET_NAME)
-        rabbit_pass = load_secret(SECRET_NAME)
-        amqp_url = f"amqp://{RABBITMQ_USER}:{rabbit_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
+    retry_count = 0
+    while retry_count < max_retries:
+        try:
+            token = load_secret(TOKEN_SECRET_NAME)
+            rabbit_pass = load_secret(SECRET_NAME)
+            amqp_url = f"amqp://{RABBITMQ_USER}:{rabbit_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
 
-        reader = DataReaderClient(base_url=DATA_READER_URL, token=token)
-        writer = DataWriterClient(base_url=DATA_WRITER_URL, token=token)
-        orchestrator = LlmImputationOrchestrator(connection_url=amqp_url)
-        publisher = LifecycleEventPublisher(connection_url=amqp_url)
+            reader = DataReaderClient(base_url=DATA_READER_URL, token=token)
+            writer = DataWriterClient(base_url=DATA_WRITER_URL, token=token)
+            orchestrator = LlmImputationOrchestrator(connection_url=amqp_url)
+            publisher = LifecycleEventPublisher(connection_url=amqp_url)
 
-        pipeline = CleaningPipeline(
-            data_reader=reader,
-            data_writer=writer,
-            llm_orchestrator=orchestrator,
-            event_publisher=publisher,
-        )
+            pipeline = CleaningPipeline(
+                data_reader=reader,
+                data_writer=writer,
+                llm_orchestrator=orchestrator,
+                event_publisher=publisher,
+            )
 
-        res = await pipeline.run()
-        pipeline_runtime_info["status"] = "completed"
-        pipeline_runtime_info["phase"] = "done"
-        pipeline_runtime_info["details"] = res
-        logger.info("Pipeline de curación finalizado con éxito desde lifespan.")
-    except asyncio.CancelledError:
-        logger.info("Tarea de curación cancelada durante el apagado.")
-        pipeline_runtime_info["status"] = "cancelled"
-        raise
-    except (
-        DataReaderClientError,
-        DataWriterClientError,
-        OSError,
-        RuntimeError,
-        ValueError,
-        AttributeError,
-        TypeError,
-        Exception,
-    ) as e:
-        logger.exception("Fallo durante la ejecución del pipeline de curación")
-        pipeline_runtime_info["status"] = "error"
-        pipeline_runtime_info["error"] = str(e)
+            res = await pipeline.run()
+            pipeline_runtime_info["status"] = "completed"
+            pipeline_runtime_info["phase"] = "done"
+            pipeline_runtime_info["details"] = res
+            logger.info("Pipeline de curación finalizado con éxito desde lifespan.")
+            return
+        except asyncio.CancelledError:
+            logger.info("Tarea de curación cancelada durante el apagado.")
+            pipeline_runtime_info["status"] = "cancelled"
+            raise
+        except (DataReaderClientError, DataWriterClientError, OSError, ConnectionRefusedError) as e:
+            retry_count += 1
+            delay = base_delay * (2 ** (retry_count - 1))
+            logger.warning(
+                f"Fallo recuperable en curación (intento {retry_count}/{max_retries}): {e}. "
+                f"Reintentando en {delay:.1f}s..."
+            )
+            pipeline_runtime_info["status"] = "retrying"
+            pipeline_runtime_info["error"] = str(e)
+            pipeline_runtime_info["retry_count"] = retry_count
+            await asyncio.sleep(delay)
+        except Exception as e:
+            logger.critical(f"Fallo no recuperable en pipeline de curación: {e}", exc_info=True)
+            pipeline_runtime_info["status"] = "error"
+            pipeline_runtime_info["error"] = str(e)
+            break
+
+    logger.critical(
+        f"Agotados los {max_retries} reintentos de curación o error fatal. "
+        "Terminando proceso para recuperación por Docker (restart: unless-stopped)."
+    )
+    exit_fn(1)
 
 
 @asynccontextmanager

@@ -155,9 +155,9 @@ Calendario tentativo:
 - **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`** [x]
   - Archivos: `pipeline.py`, tests de pipeline en `cleaning-agent`.
   - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` se consulta directamente desde `audit_log` vía `reader.get_audit_summary()`.
-- **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`**
-  - Archivos: `pipeline.py`, `main.py` (reemplaza el `except (..., Exception)` por manejo explícito y terminación del proceso), tests.
-  - Comprobación: matar `cleaning-agent` a mitad de curación y reiniciarlo retoma sin duplicar auditorías; con el reader caído temporalmente la curación se recupera sola.
+- **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`** [x]
+  - Archivos: `pipeline.py`, `main.py` (reemplaza `except (..., Exception)` por reintentos con backoff y terminación de proceso para Docker restart), tests en `cleaning-agent`.
+  - Comprobación: si el contenedor se reinicia a mitad de curación retoma desde la última fase completa sin duplicar auditorías ni mutaciones; ante errores transitorios de reader/writer reintenta con backoff.
 - **R5. `refactor(cleaning): clientes de reader y writer fuera del event loop`**
   - Archivos: `pipeline.py` (`asyncio.to_thread` en las llamadas sincrónicas).
   - Comprobación: `/health` del agente responde durante la fase de lectura masiva.

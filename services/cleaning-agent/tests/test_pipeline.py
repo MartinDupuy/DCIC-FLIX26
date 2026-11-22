@@ -128,6 +128,8 @@ class FakeDataWriter:
     def update_curation_state(self, state: CurationState | dict[str, Any]) -> dict[str, Any]:
         self.call_order.append("update_curation_state")
         self.updated_state = state.model_dump() if hasattr(state, "model_dump") else state
+        if hasattr(self.reader, "curation_state"):
+            self.reader.curation_state = self.updated_state
         return self.updated_state
 
 
@@ -453,3 +455,38 @@ def test_pipeline_unresolvable_review_audited() -> None:
     ]
     assert len(unres_audits) == 1
     assert unres_audits[0]["entity_id"] == "r_unres"
+
+
+def test_pipeline_resumes_from_checkpoint_phase() -> None:
+    """Verifica que si curation_state ya tiene fase completa, el pipeline la omite (FIX-R5)."""
+    raw_movies = [{"_id": "m1", "title": "Alien", "year": "1979"}]
+    # Supongamos que ya se completaron 1_normalization y 2_deduplication
+    state_after_dedup = {
+        "completed": False,
+        "phase": "2_deduplication",
+        "started_at": "2026-11-20T10:00:00Z",
+    }
+    fake_reader = FakeDataReader(movies=raw_movies, reviews=[], curation_state=state_after_dedup)
+    fake_writer = FakeDataWriter(fake_reader)
+    fake_orch = FakeLlmOrchestrator()
+    fake_pub = FakeEventPublisher()
+
+    pipeline = CleaningPipeline(
+        data_reader=fake_reader,  # type: ignore[arg-type]
+        data_writer=fake_writer,  # type: ignore[arg-type]
+        llm_orchestrator=fake_orch,  # type: ignore[arg-type]
+        event_publisher=fake_pub,  # type: ignore[arg-type]
+    )
+
+    res = asyncio.run(pipeline.run())
+    assert res["completed"] is True
+    assert fake_writer.updated_state is not None
+    assert fake_writer.updated_state["completed"] is True
+
+    # Las mutaciones de fase 1 (bulk_update_movies) no debieron ejecutarse
+    assert "bulk_update_movies" not in fake_writer.call_order
+    # Tampoco repoint_reviews ni deduplicación
+    assert "repoint_reviews" not in fake_writer.call_order
+    # Fases posteriores sí se registraron
+    phases_updated = [call for call in fake_writer.call_order if call == "update_curation_state"]
+    assert len(phases_updated) >= 4
