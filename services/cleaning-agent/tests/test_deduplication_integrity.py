@@ -65,6 +65,81 @@ def test_deduplicate_movies_with_duplicates() -> None:
         assert a.after == {"canonical_id": "m1"}
 
 
+def test_deduplicate_movies_distinct_plots_no_false_positives() -> None:
+    """Verifica que películas con mismo título y año pero distinto argumento no se fusionen."""
+    # Caso Black Sheep (2006): comedia neocelandesa vs documental
+    movies = [
+        {
+            "_id": "bs_comedy",
+            "title": "Black Sheep",
+            "year": 2006,
+            "plot": "An experiment in genetic engineering turns sheep into killers.",
+        },
+        {
+            "_id": "bs_doc",
+            "title": "Black Sheep",
+            "year": 2006,
+            "plot": "A documentary tracking the struggles of an African-American student.",
+        },
+    ]
+
+    canonical_map, dup_ids, audits = deduplicate_movies(movies)
+    assert canonical_map == {}
+    assert dup_ids == []
+    assert audits == []
+
+
+def test_deduplicate_movies_intra_group_duplicates_with_distinct_plots() -> None:
+    """Verifica el caso como The Warrior (2001): dos películas distintas del mismo año,
+
+    donde una de ellas tiene una copia duplicada en el dataset.
+    """
+    movies = [
+        # Película A: Guerreros de Koryo (original)
+        {
+            "_id": "koryo_1",
+            "title": "The Warrior",
+            "year": 2001,
+            "plot": "1375. Nine Koryo warriors sent as envoys to Ming China...",
+            "imdb": {"rating": 7.3, "votes": 5000},
+        },
+        # Película A: Guerreros de Koryo (duplicado)
+        {
+            "_id": "koryo_2",
+            "title": "The Warrior",
+            "year": 2001,
+            "plot": "1375. Nine Koryo warriors sent as envoys to Ming China...",
+            "imdb": {"rating": 7.3, "votes": 10},
+        },
+        # Película B: India feudal (película totalmente distinta)
+        {
+            "_id": "india_1",
+            "title": "The Warrior",
+            "year": 2001,
+            "plot": "In feudal India, a warrior who renounces bloodshed is hunted...",
+            "imdb": {"rating": 6.9, "votes": 3000},
+        },
+    ]
+
+    canonical_map, dup_ids, audits = deduplicate_movies(movies)
+    # Solo koryo_2 debe ser detectada como duplicada de koryo_1; india_1 debe sobrevivir
+    assert dup_ids == ["koryo_2"]
+    assert canonical_map == {"koryo_2": "koryo_1"}
+    assert len(audits) == 1
+    assert audits[0].entity_id == "koryo_2"
+
+
+def test_deduplicate_movies_unknown_year_not_merged() -> None:
+    """Películas con año None o inválido no deben fusionarse ciegamente."""
+    movies = [
+        {"_id": "u1", "title": "Unknown Journey", "year": None, "plot": "Plot A"},
+        {"_id": "u2", "title": "Unknown Journey", "year": None, "plot": "Plot B"},
+    ]
+    canonical_map, dup_ids, audits = deduplicate_movies(movies)
+    assert canonical_map == {}
+    assert dup_ids == []
+
+
 def test_find_orphan_reviews() -> None:
     valid_movie_ids = {"mov_1", "mov_2"}
     reviews = [
