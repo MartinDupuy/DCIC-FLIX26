@@ -57,16 +57,16 @@ Calendario tentativo:
  
 **Commits**
  
-- **H1. `chore(lint): ruff unificado y formato homogéneo`**
+- **H1. `chore(lint): ruff unificado y formato homogéneo`** [x] (`337a01a`)
   - Archivos: `ruff.toml` (raíz), `libs/flix_common/pyproject.toml` (quita su sección), reformateo sin cambios de lógica en `services/`, `scripts/` y `libs/`.
-  - Comprobación: `ruff check .` sin errores; los 232 tests siguen en verde; el diff solo contiene formato (revisar con `git diff -w --stat`).
-- **H2. `build(deps): dependencias fijadas y sin sobrantes`**
+  - Comprobación: `ruff check .` sin errores; los 232 tests pasan en verde; diff 100% de formato. Completado en `fix/higiene-base`.
+- **H2. `build(deps): dependencias fijadas y sin sobrantes`** [x] (`9c11dbd`)
   - Archivos: los 8 `requirements.txt`.
-  - Cambios: quitar `pika` y `httpx` de `catalog-service` y `httpx` de `cleaning-agent` (no se importan); fijar versiones.
-  - Comprobación: `docker compose build` termina; todos los servicios `healthy`; tests en verde con las versiones fijadas.
-- **H3. `refactor(common): helper compartido de health de RabbitMQ`**
-  - Archivos: `libs/flix_common/src/flix_common/` (helper y export), `services/{user,recommender,cleaning-agent,data-writer}/main.py`, `pyproject.toml` de `flix_common` (extra), tests del helper.
-  - Comprobación: tests en verde, todos `healthy` con su usuario de Rabbit, suite de red en verde.
+  - Cambios: quitar `pika` y `httpx` de `catalog-service` y `httpx` de `cleaning-agent` (no se importan); fijar versiones a exactas (`==`).
+  - Comprobación: `docker compose build` exitoso; los 11 servicios `healthy`; 232 tests en verde con versiones fijadas.
+- **H3. `refactor(common): helper compartido de health de RabbitMQ`** [x] (`cbcd877`)
+  - Archivos: `libs/flix_common/src/flix_common/rabbitmq.py` (helper `check_rabbitmq_health`), `libs/flix_common/pyproject.toml` (extra `amqp`), export en `__init__.py`, `services/{user,recommender,cleaning-agent,data-writer}/main.py`, tests unitarios en `libs/flix_common/tests/test_rabbitmq_health.py`.
+  - Comprobación: 237 tests unitarios en verde, todos los contenedores `healthy` verificando su usuario en `/health`, 57/57 pruebas de la suite de red en verde (`scripts/verify_network.py`).
 **Criterio de salida:** `ruff check .` limpio en todo el repo, builds reproducibles y una sola implementación del health de RabbitMQ.
  
 ---
