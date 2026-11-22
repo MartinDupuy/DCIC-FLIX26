@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from flix_common.contracts.audit import AuditBatchResult, CurationState
+from flix_common.contracts.audit import AnomalyType, AuditBatchResult, CurationState
 from flix_common.contracts.data_writer import (
     BulkUpdateMoviesParams,
     BulkUpdateReviewsParams,
@@ -350,3 +350,51 @@ def test_pipeline_audit_is_persisted_before_mutations() -> None:
     first_audit_idx = fake_writer.call_order.index("save_audit_batch")
     first_update_idx = fake_writer.call_order.index("bulk_update_movies")
     assert first_audit_idx < first_update_idx
+
+
+def test_pipeline_unresolvable_review_audited() -> None:
+    """Verifica que una reseña sin señal léxica quede auditada como UNRESOLVABLE_RATING (FIX-R4)."""
+    raw_movies = [{"_id": "m1", "title": "Film", "year": 2020}]
+    raw_reviews = [
+        {
+            "_id": "r_unres",
+            "movie_id": "m1",
+            "rating": None,
+            "text": "Texto meramente descriptivo sin carga afectiva",
+            "date": "2020-01-01T00:00:00Z",
+        }
+    ]
+
+    class UnresolvableLlmOrchestrator:
+        async def impute_batch(
+            self, reviews: list[dict[str, Any]]
+        ) -> list[tuple[str, int | None, str, str]]:
+            return [(str(reviews[0]["_id"]), None, "Sin señal léxica", "fallback")]
+
+    fake_reader = FakeDataReader(movies=raw_movies, reviews=raw_reviews, curation_state=None)
+    fake_writer = FakeDataWriter(fake_reader)
+    fake_orch = UnresolvableLlmOrchestrator()
+    fake_pub = FakeEventPublisher()
+
+    pipeline = CleaningPipeline(
+        data_reader=fake_reader,  # type: ignore[arg-type]
+        data_writer=fake_writer,  # type: ignore[arg-type]
+        llm_orchestrator=fake_orch,  # type: ignore[arg-type]
+        event_publisher=fake_pub,  # type: ignore[arg-type]
+    )
+
+    result = asyncio.run(pipeline.run())
+    assert result["completed"] is True
+
+    # 1. La reseña debe permanecer en la base de datos sin rating (None)
+    rev = next(r for r in fake_reader.reviews if r["_id"] == "r_unres")
+    assert rev.get("rating") is None
+
+    # 2. Debe haberse persistido la auditoría de UNRESOLVABLE_RATING
+    unres_audits = [
+        a
+        for a in fake_writer.saved_audits
+        if a.get("anomaly_type") == AnomalyType.UNRESOLVABLE_RATING
+    ]
+    assert len(unres_audits) == 1
+    assert unres_audits[0]["entity_id"] == "r_unres"

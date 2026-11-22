@@ -36,13 +36,22 @@ def test_lexical_classifier_moderately_positive() -> None:
 
 
 def test_lexical_classifier_neutral_or_empty() -> None:
+    # Sin palabras o sin señal afectiva reconocible -> None (FIX-R4)
     text_empty = ""
-    rating, _just = classify_sentiment_lexical(text_empty)
-    assert rating == 3
+    rating, just = classify_sentiment_lexical(text_empty)
+    assert rating is None
+    assert "sin palabras" in just
 
     text_neutral = "Película estadounidense del año 2010 sobre detectives."
-    rating2, _ = classify_sentiment_lexical(text_neutral)
-    assert rating2 == 3
+    rating2, just2 = classify_sentiment_lexical(text_neutral)
+    assert rating2 is None
+    assert "sin señal" in just2
+
+    # Señal explícita balanceada (+1 y -1) -> 3
+    text_balanced = "Una película buena pero lenta."
+    rating3, just3 = classify_sentiment_lexical(text_balanced)
+    assert rating3 == 3
+    assert "neutral o equilibrado" in just3
 
 
 def test_lexical_classifier_negative_sentiment() -> None:

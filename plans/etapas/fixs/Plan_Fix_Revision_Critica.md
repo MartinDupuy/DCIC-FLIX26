@@ -149,9 +149,9 @@ Calendario tentativo:
 - **R1. `fix(cleaning): timeout efectivo, drenaje de respuestas y corte del LLM`** [x] (`4876f05`)
   - Archivos: `llm_orchestrator.py`, `tests/test_llm_orchestrator.py` (no responde, mensajes viejos, mensajes malformados, error no reintentable, circuit breaker).
   - Comprobación: timeout real sin bloqueo de anext, drenaje inicial de respuestas residuales, descarte con ACK de mensajes ajenos/corruptos y corte automático tras 2 timeouts o `MISSING_API_KEY`. 250 tests en verde.
-- **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`**
-  - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests.
-  - Comprobación: `unresolvable_rating` deja de ser inalcanzable y aparece en el resumen cuando corresponde.
+- **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`** [x]
+  - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests en `cleaning-agent`.
+  - Comprobación: `classify_sentiment_lexical` devuelve `None` ante textos sin señal afectiva; `unresolvable_rating` deja de ser inalcanzable, se audita en `audit_log` y esas reseñas quedan sin rating para que el recomendador las ignore. 251 tests en verde.
 - **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`**
   - Archivos: `pipeline.py`, tests de pipeline.
   - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` coincide con `audit_log`.

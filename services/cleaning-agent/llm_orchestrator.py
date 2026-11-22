@@ -94,9 +94,9 @@ class LlmImputationOrchestrator:
         self,
         reviews_map: dict[str, str],
         reason_desc: str = "contingencia",
-    ) -> list[tuple[str, int, str, str]]:
+    ) -> list[tuple[str, int | None, str, str]]:
         """Aplica el clasificador léxico a un conjunto de reseñas."""
-        results: list[tuple[str, int, str, str]] = []
+        results: list[tuple[str, int | None, str, str]] = []
         for rev_id, text in reviews_map.items():
             rating, just = classify_sentiment_lexical(text)
             logger.info(
@@ -166,7 +166,7 @@ class LlmImputationOrchestrator:
         self,
         reviews: list[dict[str, Any]],
         timeout: float | None = None,
-    ) -> list[tuple[str, int, str, str]]:
+    ) -> list[tuple[str, int | None, str, str]]:
         """Envía un lote de reseñas a llm-service y devuelve calificaciones garantizadas.
 
         Devuelve:

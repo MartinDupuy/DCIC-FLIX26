@@ -350,8 +350,9 @@ class CleaningPipeline:
                             )
                         )
 
-                if impute_items:
+                if impute_audits:
                     self._save_audits_in_batches(impute_audits)
+                if impute_items:
                     self.writer.bulk_update_reviews(BulkUpdateReviewsParams(items=impute_items))
 
         # -------------------------------------------------------------------
