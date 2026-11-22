@@ -70,3 +70,24 @@ def test_health_unhealthy_when_consumer_task_dead() -> None:
     data = resp.json()
     assert data["status"] == "unhealthy"
     assert data["details"]["rabbitmq"]["consumer_task_running"] is False
+
+
+def test_health_healthy_without_api_key() -> None:
+    """Verifica que sin clave de API el servicio /health permanezca healthy (M2)."""
+    from unittest.mock import patch
+
+    client = TestClient(app, raise_server_exceptions=False)
+    mock_consumer = MagicMock()
+    mock_consumer.is_connected = True
+    mock_task = MagicMock()
+    mock_task.done.return_value = False
+
+    app.state.consumer = mock_consumer
+    app.state.consumer_task = mock_task
+
+    with patch("main.LLM_API_KEY", ""):
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "healthy"
+        assert data["details"]["api_key_configured"] is False

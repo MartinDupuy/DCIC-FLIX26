@@ -348,3 +348,48 @@ def test_provider_timeout_exhausts_retries():
     assert err.code == LLM_ERR_TIMEOUT
     assert err.retryable is True
     assert attempts == 2
+
+
+def test_provider_model_configuration():
+    """Verifica que el modelo por defecto sea gemini-2.5-flash y admita overrides (M1)."""
+    p_default = GeminiProvider(api_key="key")
+    assert p_default.model == "gemini-2.5-flash"
+
+    p_custom = GeminiProvider(api_key="key", model="gemini-2.5-flash-lite")
+    assert p_custom.model == "gemini-2.5-flash-lite"
+
+
+def test_provider_invalid_key_401_403():
+    """Verifica que HTTP 401/403 identifique INVALID_API_KEY no reintentable (M2)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"error": "API key not valid"})
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = GeminiProvider(api_key="bad_key", client=mock_client, max_retries=2)
+    reviews = [ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1")]
+
+    res, err = asyncio.run(provider.generate_ratings(reviews, "batch_1"))
+    assert res is None
+    assert err is not None
+    assert err.code == "INVALID_API_KEY"
+    assert err.retryable is False
+
+
+def test_provider_model_not_found_404():
+    """Verifica que HTTP 404 identifique MODEL_NOT_FOUND no reintentable (M2)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": "models/non-existent-model not found"})
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = GeminiProvider(
+        api_key="key", model="non-existent-model", client=mock_client, max_retries=2
+    )
+    reviews = [ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1")]
+
+    res, err = asyncio.run(provider.generate_ratings(reviews, "batch_1"))
+    assert res is None
+    assert err is not None
+    assert err.code == "MODEL_NOT_FOUND"
+    assert err.retryable is False

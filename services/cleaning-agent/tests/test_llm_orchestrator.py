@@ -383,3 +383,40 @@ def test_orchestrator_circuit_breaker_on_missing_api_key(fake_exchange: FakeExch
     assert res[0][3] == "fallback"
     assert orch.circuit_open is True
     assert "MISSING_API_KEY" in orch.circuit_open_reason
+
+
+def test_orchestrator_circuit_breaker_on_invalid_key_or_model_not_found(
+    fake_exchange: FakeExchange,
+) -> None:
+    """Verifica que INVALID_API_KEY y MODEL_NOT_FOUND abran el circuit breaker de inmediato (M2)."""
+    orch = LlmImputationOrchestrator(connection_url="amqp://test")
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+
+    response_payload = LlmImputationResponsePayload(
+        batch_id="batch_bad_model",
+        results=[],
+        failed=[
+            ImputationFailure(
+                review_id="r1",
+                reason=ImputationFailureReason.PROVIDER_ERROR,
+                detail="[MODEL_NOT_FOUND] Modelo 'non-existent' no encontrado en Gemini API",
+            )
+        ],
+    )
+    resp_msg = LlmImputationResponse(payload=response_payload)
+    fake_msg = FakeIncomingMessage(body=resp_msg.model_dump_json().encode("utf-8"))
+
+    async def patch_publish(msg: aio_pika.Message, routing_key: str, **kwargs: Any) -> None:
+        fake_msg.correlation_id = msg.correlation_id
+        fake_exchange.published.append((msg, routing_key))
+
+    fake_exchange.publish = patch_publish  # type: ignore[assignment]
+    orch.response_queue = FakeQueue([fake_msg])  # type: ignore[assignment]
+
+    reviews = [{"_id": "r1", "text": "Buena peli"}]
+    res = asyncio.run(orch.impute_batch(reviews, timeout=2.0))
+
+    assert len(res) == 1
+    assert res[0][3] == "fallback"
+    assert orch.circuit_open is True
+    assert "MODEL_NOT_FOUND" in orch.circuit_open_reason

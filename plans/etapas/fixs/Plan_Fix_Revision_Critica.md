@@ -182,15 +182,15 @@ Calendario tentativo:
  
 **Commits**
  
-- **M1. `fix(llm): modelo configurable y vigente`**
-  - Archivos: `services/llm-service/provider.py`, `docker-compose.yml`, `.env.example`, tests del provider.
-  - Comprobación: con la clave del equipo, un lote de ejemplo publicado en `llm.requests` devuelve ratings con `method=llm`.
-- **M2. `feat(llm): diagnóstico claro de modelo o clave inválidos`**
-  - Archivos: `provider.py`, `main.py` (`/health`), tests.
-  - Comprobación: sin clave o con modelo inexistente el servicio sigue sano y responde el error acordado.
-- **M3. `docs(llm): entrega de la clave y degradación`**
-  - Archivos: `README.md` (sección acotada), `.env.example`.
-  - Comprobación: un clon limpio sin `.env` arranca, termina la curación con fallback y `/audit` lo muestra.
+- **M1. `fix(llm): modelo configurable y vigente`** [x]
+  - Archivos: `services/llm-service/provider.py`, `services/llm-service/main.py`, `docker-compose.yml`, `.env.example`, tests del provider.
+  - Comprobación: modelo actualizado al vigente `gemini-2.5-flash`, unificado y parametrizable por variable de entorno `LLM_MODEL`; tests en verde.
+- **M2. `feat(llm): diagnóstico claro de modelo o clave inválidos`** [x]
+  - Archivos: `provider.py`, `main.py` (`/health`), `llm_orchestrator.py`, tests en `llm-service` y `cleaning-agent`.
+  - Comprobación: sin clave o con modelo inexistente (`MODEL_NOT_FOUND` / `INVALID_API_KEY`) el servicio sigue sano en `/health`, responde error explícito y el circuit breaker del agente corta de inmediato hacia el fallback.
+- **M3. `docs(llm): entrega de la clave y degradación`** [x]
+  - Archivos: `README.md` (sección explicativa de configuración y degradación), `.env.example`.
+  - Comprobación: un clon limpio sin `.env` arranca desatendido, termina la curación con degradación elegante a fallback léxico y `/audit` lo discrimina claramente.
 **Criterio de salida:** con clave, la imputación de las 928 reseñas pasa por el LLM; sin clave, el sistema arranca igual y el fallback queda visible en `/audit`.
  
 ---

@@ -284,13 +284,26 @@ class LlmImputationOrchestrator:
             f"{len(typed_resp.payload.failed)} fallidos."
         )
 
-        # Detectar error no reintentable (ej. sin clave de API) (FIX-R3)
-        has_missing_key = any(
-            "MISSING_API_KEY" in (f.detail or "") for f in typed_resp.payload.failed
+        # Detectar error no reintentable (ej. sin clave, clave inválida o modelo inexistente) (M2)
+        fatal_error_keywords = (
+            "MISSING_API_KEY",
+            "INVALID_API_KEY",
+            "MODEL_NOT_FOUND",
+            "CLIENT_ERROR",
         )
-        if has_missing_key:
+        fatal_failure = next(
+            (
+                f
+                for f in typed_resp.payload.failed
+                if any(k in (f.detail or "") for k in fatal_error_keywords)
+            ),
+            None,
+        )
+        if fatal_failure:
             self.circuit_open = True
-            self.circuit_open_reason = "proveedor LLM sin clave de API (MISSING_API_KEY)"
+            self.circuit_open_reason = (
+                f"error no reintentable del proveedor LLM: {fatal_failure.detail}"
+            )
             logger.warning(f"Circuit breaker activado inmediatamente: {self.circuit_open_reason}")
         elif typed_resp.payload.results:
             # Hubo respuestas exitosas: restablecer racha de fallos
