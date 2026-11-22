@@ -109,9 +109,9 @@ Calendario tentativo:
 - **L2. `fix(cleaning): normalización de IMDb sin falsos positivos`** [x] (`e9a04bc`)
   - Archivos: `rules/movies.py`, `libs/flix_common/.../data_writer.py` (`ALLOWED_MOVIE_UNSET_FIELDS`), `services/data-writer/main.py` (mapeo a `imdb.rating`), tests en `cleaning-agent`, `flix_common` y `data-writer`.
   - Comprobación: el reporte offline en `scripts/measure_cleaning.py` redujo las auditorías de `invalid_rating` en películas de 19.842 a 403 anomalías reales; `votes` e `id` se preservan; 239 tests en verde.
-- **L3. `fix(cleaning): deduplicación sin falsos positivos`**
+- **L3. `fix(cleaning): deduplicación sin falsos positivos`** [x] (`cd9923a`)
   - Archivos: `rules/deduplication.py`, `tests/test_deduplication_integrity.py` (casos *Black Sheep* 2006, *Offside* 2006 y *"1"* 2013).
-  - Comprobación: los 23 grupos con plots distintos ya no se fusionan; los grupos con plot idéntico siguen fusionándose; no hay reseñas huérfanas nuevas.
+  - Comprobación: los 23 grupos con plots distintos ya no se fusionan; los grupos con plot idéntico siguen fusionándose; se preservan duplicados intragrupo como *The Warrior* (2001); no hay reseñas huérfanas nuevas. En el reporte offline, las películas a purgar se redujeron exactamente de 712 a 689.
 - **L4. `fix(cleaning): detección ampliada de comentarios basura`**
   - Archivos: `rules/reviews.py` y sus tests. Si se elige la alternativa de FIX-L5, también el contrato y el writer.
   - Comprobación: el reporte detecta las 537 reseñas restantes y `trash_review` coincide con el total de comentarios basura.
