@@ -155,6 +155,31 @@ class GeminiProvider:
 
                     # Errores 4xx definitivos (400 Bad Request, 401/403 Invalid Key,
                     # 404 Model Not Found)
+                    if resp.status_code in (401, 403):
+                        logger.error(
+                            f"[INVALID_API_KEY] Clave de API de Gemini rechazada "
+                            f"(HTTP {resp.status_code}) en lote {batch_id}"
+                        )
+                        return None, LlmBatchError(
+                            code="INVALID_API_KEY",
+                            detail=f"Clave inválida o sin permisos (HTTP {resp.status_code})",
+                            retryable=False,
+                        )
+
+                    if resp.status_code == 404:
+                        logger.error(
+                            f"[MODEL_NOT_FOUND] Modelo '{self.model}' no disponible "
+                            f"en Gemini API (HTTP 404) en lote {batch_id}"
+                        )
+                        return None, LlmBatchError(
+                            code="MODEL_NOT_FOUND",
+                            detail=(
+                                f"Modelo '{self.model}' no encontrado o no disponible en "
+                                f"Gemini API (HTTP 404)"
+                            ),
+                            retryable=False,
+                        )
+
                     if 400 <= resp.status_code < 500:
                         logger.error(
                             f"Error de cliente HTTP {resp.status_code} desde Gemini API "
