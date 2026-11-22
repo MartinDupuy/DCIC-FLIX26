@@ -129,7 +129,7 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - El historial de un usuario coincide con sus reseñas en Mongo.
   - El servicio sigue solo en `backend` y `messaging`.
 
-### C3. `feat(user-service): validación y publicación de interacciones`
+### C3. `feat(user-service): validación y publicación de interacciones` [x]
 - **Archivos:** modelos de interacción en `user-service`, publicador con confirms, verificación de estado.
 - **Contenido:** `POST /interactions` con las validaciones de E4-P6, rechazo con `409` o `503` si el sistema no está `ready` (E4-P4), publicación persistente en `interactions` y respuesta `202` con `interaction_id`.
 - **Decisiones que implementa:** E4-P2, E4-P4, E4-P6, E4-P10.

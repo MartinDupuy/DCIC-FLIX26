@@ -1,41 +1,81 @@
+import asyncio
 import json
 import os
+import re
 import threading
 import time
-from collections.abc import Callable
+import urllib.parse
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+import aio_pika
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from flix_common.client import DataReaderClient, DataReaderClientError
 from flix_common.contracts.data_reader import OffsetPage, PaginationParams
+from flix_common.contracts.interaction import (
+    InteractionRequest,
+    UserInteraction,
+    UserInteractionPayload,
+)
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
+from flix_common.messaging import (
+    EXCHANGE_INTERACTIONS,
+    ROUTING_KEY_INTERACTIONS,
+)
 from flix_common.rabbitmq import check_rabbitmq_health
-from flix_common.secrets import load_secret
+from flix_common.secrets import load_secret, load_secret_optional
 from pydantic import BaseModel, ConfigDict
 
 SERVICE_NAME = "user-service"
-RABBITMQ_USER = "user_service"
+RABBITMQ_USER = os.getenv("RABBITMQ_USER", "user_service")
 RABBIT_SECRET_NAME = "user_service_password"
 READER_TOKEN_NAME = "user_service_token"
 
 logger = setup_logger(SERVICE_NAME)
 
-app = FastAPI(title="User-Service", version="0.1.0")
-
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
 DATA_READER_URL = os.getenv("DATA_READER_URL", "http://data-reader:8000")
+CATALOG_SERVICE_URL = os.getenv("CATALOG_SERVICE_URL", "http://catalog-service:8000")
 READER_TIMEOUT = float(os.getenv("READER_TIMEOUT", "5.0"))
 
 USERS_CACHE_TTL = 60.0
+STATUS_CACHE_TTL = 3.0
 
 # Caché en memoria para usuarios
 _users_cache: list["UserPublic"] | None = None
 _users_cache_time: float = 0.0
 _users_lock = threading.Lock()
+
+# Caché corta para estado vivo del sistema (§4.A, §7.6)
+_status_cache: dict[str, Any] | None = None
+_status_cache_time: float = 0.0
+_status_lock = threading.Lock()
+
+# Patrones de comentarios basura alineados con E2b (§7.4 y E4-P6)
+TRASH_PATTERNS = {
+    "n/a",
+    "na",
+    "-",
+    "--",
+    "---",
+    "asdf",
+    "prueba",
+    "no comment",
+    "sin comentario",
+    "no hay comentario",
+    "ok",
+    "nice",
+    "good",
+    "idk",
+    "movie",
+    "1234",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -65,8 +105,97 @@ class UserReviewPublic(BaseModel):
     date: Any = None
 
 
+class InteractionAcceptedResponse(BaseModel):
+    """Respuesta HTTP 202 Accepted tras recepción y encolado de interacción."""
+
+    status: str = "accepted"
+    interaction_id: str
+    message: str = "Interacción recibida y encolada para persistencia"
+
+
 # ---------------------------------------------------------------------------
-# Conectividad y Dependencias
+# Publicador RabbitMQ con Publisher Confirms (E4-P10)
+# ---------------------------------------------------------------------------
+def get_rabbitmq_url() -> str:
+    """Construye la URL AMQP leyendo la contraseña de secretos o entorno."""
+    password = (
+        load_secret_optional(RABBIT_SECRET_NAME) or os.getenv("RABBITMQ_PASS") or "guest"
+    )
+    enc_user = urllib.parse.quote_plus(RABBITMQ_USER)
+    enc_pass = urllib.parse.quote_plus(password)
+    return f"amqp://{enc_user}:{enc_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
+
+
+class InteractionPublisher:
+    """Publicador asíncrono sobre 'interactions' con publisher confirms y mensajes persistentes."""
+
+    def __init__(self, amqp_url: str | None = None) -> None:
+        self.amqp_url = amqp_url or get_rabbitmq_url()
+        self.connection: aio_pika.abc.AbstractRobustConnection | None = None
+        self.channel: aio_pika.abc.AbstractChannel | None = None
+        self.exchange: aio_pika.abc.AbstractExchange | None = None
+        self._lock = asyncio.Lock()
+
+    async def connect(self) -> None:
+        """Establece conexión robusta, canal con confirms y exchange."""
+        self.connection = await aio_pika.connect_robust(self.amqp_url)
+        self.channel = await self.connection.channel(publisher_confirms=True)
+        self.exchange = await self.channel.get_exchange(EXCHANGE_INTERACTIONS, ensure=False)
+
+    async def publish_interaction(self, interaction: UserInteraction) -> None:
+        """Publica el mensaje persistente y espera confirmación del broker."""
+        async with self._lock:
+            if self.exchange is None or self.channel is None or self.channel.is_closed:
+                await self.connect()
+
+            body = interaction.model_dump_json().encode("utf-8")
+            msg = aio_pika.Message(
+                body=body,
+                content_type="application/json",
+                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                message_id=interaction.message_id,
+            )
+            assert self.exchange is not None
+            await self.exchange.publish(msg, routing_key=ROUTING_KEY_INTERACTIONS)
+
+    async def close(self) -> None:
+        """Cierra ordenadamente los recursos de mensajería."""
+        if self.channel and not self.channel.is_closed:
+            await self.channel.close()
+        if self.connection and not self.connection.is_closed:
+            await self.connection.close()
+
+
+_publisher_instance: InteractionPublisher | None = None
+
+
+def get_publisher() -> InteractionPublisher:
+    """Provee la instancia del publicador para inyección de dependencias."""
+    global _publisher_instance
+    if _publisher_instance is None:
+        _publisher_instance = InteractionPublisher()
+    return _publisher_instance
+
+
+PublisherDep = Annotated[InteractionPublisher, Depends(get_publisher)]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    global _publisher_instance
+    if _publisher_instance is not None:
+        try:
+            await _publisher_instance.close()
+        except Exception as e:
+            logger.warning(f"Error al cerrar publicador RabbitMQ en shutdown: {e}")
+
+
+app = FastAPI(title="User-Service", version="0.1.0", lifespan=lifespan)
+
+
+# ---------------------------------------------------------------------------
+# Conectividad y Dependencias HTTP
 # ---------------------------------------------------------------------------
 def get_reader_token() -> str | None:
     """Carga el token de autenticación para consultar data-reader."""
@@ -148,6 +277,38 @@ def check_reader() -> dict[str, Any]:
         }
 
 
+def get_system_phase(time_fn: Callable[[], float] = time.time) -> str:
+    """Consulta /status en catalog-service con caché corta (3s); falla cerrado si no está ready."""
+    global _status_cache, _status_cache_time
+    now = time_fn()
+    if _status_cache is None or (now - _status_cache_time) > STATUS_CACHE_TTL:
+        with _status_lock:
+            if _status_cache is None or (now - _status_cache_time) > STATUS_CACHE_TTL:
+                url = f"{CATALOG_SERVICE_URL.rstrip('/')}/status"
+                req = Request(url=url, headers={"Accept": "application/json"}, method="GET")
+                try:
+                    with urlopen(req, timeout=2.0) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        _status_cache = data
+                        _status_cache_time = now
+                except (URLError, TimeoutError, OSError, ValueError) as e:
+                    logger.error(f"Fallo al consultar /status en catalog-service ({url}): {e}")
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Servicio de catálogo no disponible para verificar estado",
+                    ) from e
+
+    return _status_cache.get("phase", "unknown")
+
+
+def invalidate_status_cache() -> None:
+    """Helper para invalidar caché de estado vivo (útil para tests)."""
+    global _status_cache, _status_cache_time
+    with _status_lock:
+        _status_cache = None
+        _status_cache_time = 0.0
+
+
 # ---------------------------------------------------------------------------
 # Caché de Usuarios en Memoria
 # ---------------------------------------------------------------------------
@@ -202,6 +363,55 @@ def invalidate_users_cache() -> None:
     with _users_lock:
         _users_cache = None
         _users_cache_time = 0.0
+
+
+# ---------------------------------------------------------------------------
+# Validaciones de Interacción (§7.4 y E4-P6)
+# ---------------------------------------------------------------------------
+def validate_comment(raw_comment: str) -> str:
+    """Valida comentario obligatorio, longitud (10..1000) y descarta basura."""
+    cleaned = raw_comment.strip()
+    if len(cleaned) < 10:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El comentario debe tener al menos 10 caracteres no vacíos",
+        )
+    if len(cleaned) > 1000:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El comentario no puede exceder los 1000 caracteres",
+        )
+
+    lower = cleaned.lower()
+    if lower in TRASH_PATTERNS or bool(re.fullmatch(r"^[^\w\s]+$", cleaned)):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El comentario no contiene contenido semántico válido",
+        )
+
+    return cleaned
+
+
+def check_user_exists(user_id: str, reader: DataReaderClient) -> bool:
+    """Verifica si el usuario existe en el sistema."""
+    global _users_cache
+    if _users_cache is not None:
+        if any(u.user_id == user_id for u in _users_cache):
+            return True
+    try:
+        user_doc = reader.get_user_by_id(user_id)
+        return bool(user_doc)
+    except DataReaderClientError:
+        return False
+
+
+def check_movie_exists(movie_id: str, reader: DataReaderClient) -> bool:
+    """Verifica si la película existe en el catálogo."""
+    try:
+        movie_doc = reader.get_movie_by_id(movie_id)
+        return bool(movie_doc)
+    except DataReaderClientError:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +488,6 @@ def get_user_by_id(
     reader: ReaderClientDep,
 ) -> UserPublic:
     """Obtiene el resumen público de un usuario específico; devuelve 404 si no existe."""
-    # Verificar primero en caché si está disponible
     global _users_cache
     if _users_cache is not None:
         for u in _users_cache:
@@ -309,7 +518,6 @@ def get_user_reviews(
     page_size: int = Query(default=50, ge=1, le=500, description="Tamaño de página"),
 ) -> OffsetPage[UserReviewPublic]:
     """Obtiene el historial paginado de reseñas de un usuario (sin emails)."""
-    # Validar existencia del usuario
     user_exists = False
     global _users_cache
     if _users_cache is not None:
@@ -353,4 +561,78 @@ def get_user_reviews(
         total=res.get("total", len(items)),
         page=page,
         page_size=page_size,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Endpoint de Ingesta Asincrónica de Interacciones (§7.4, E4-P2, E4-P4, E4-P6, E4-P10)
+# ---------------------------------------------------------------------------
+@app.post(
+    "/interactions",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=InteractionAcceptedResponse,
+)
+async def create_interaction(
+    req: InteractionRequest,
+    reader: ReaderClientDep,
+    publisher: PublisherDep,
+) -> InteractionAcceptedResponse:
+    """Valida y publica de forma confiable una interacción hacia la cola 'interactions'."""
+    # 1. Verificación de fase del sistema (E4-P4): solo en 'ready'
+    phase = get_system_phase()
+    if phase != "ready":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"El sistema se encuentra en fase '{phase}'. "
+                "Las valoraciones están pausadas hasta alcanzar la fase 'ready'."
+            ),
+        )
+
+    # 2. Validación de comentario semántico obligatorio (E4-P6)
+    clean_comment = validate_comment(req.comment)
+
+    # 3. Verificación de existencia del usuario y de la película (E4-P6)
+    if not check_user_exists(req.user_id, reader):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Usuario '{req.user_id}' no encontrado en el sistema",
+        )
+
+    if not check_movie_exists(req.movie_id, reader):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Película '{req.movie_id}' no encontrada en el catálogo",
+        )
+
+    # 4. Generación o propagación de idempotency_key (E4-P2)
+    interaction_id = req.idempotency_key or str(uuid.uuid4())
+
+    message = UserInteraction(
+        message_id=interaction_id,
+        source=SERVICE_NAME,
+        event_type="interaction.created",
+        payload=UserInteractionPayload(
+            user_id=req.user_id,
+            movie_id=req.movie_id,
+            rating=req.rating,
+            comment=clean_comment,
+            idempotency_key=interaction_id,
+        ),
+    )
+
+    # 5. Publicación persistente con confirms (E4-P10)
+    try:
+        await publisher.publish_interaction(message)
+    except Exception as e:
+        logger.error(f"Error al encolar interacción {interaction_id} en RabbitMQ: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Broker de mensajería no disponible para recibir la interacción",
+        ) from e
+
+    return InteractionAcceptedResponse(
+        status="accepted",
+        interaction_id=interaction_id,
+        message="Interacción recibida y encolada para persistencia",
     )
