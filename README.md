@@ -23,7 +23,7 @@ docker compose up --build -d
 El arranque inicial es 100% desatendido:
 1. `secrets-init` genera 14 secretos criptográficos seguros en el volumen maestro `secrets_master` y los distribuye a volúmenes dedicados por servicio siguiendo el principio de mínimo privilegio.
 2. `mongo` importa automáticamente las 19.842 películas y 61.488 reseñas y crea los usuarios con roles `reader_user` (solo lectura) y `writer_user` (lectura y escritura).
-3. `rabbitmq` inicializa y `broker-init` declara el exchange topic `system.events`, las 4 colas de datos y crea los usuarios para cada servicio.
+3. `rabbitmq` inicializa y `broker-init` configura los exchanges (`system.events`, `interactions`, `llm`), las 6 colas de mensajería y ciclo de vida, y crea los usuarios para cada servicio con mínimo privilegio.
 4. Todos los microservicios arrancan en el orden correcto guiados por sus condiciones de salud (`service_healthy`).
 
 ### 2. Acceso a la aplicación
@@ -79,7 +79,7 @@ docker compose up --build -d
 
 ## 🔍 Verificación automatizada de redes y aislamiento
 
-El proyecto incluye una suite automatizada multiplataforma con 57 aserciones de seguridad:
+El proyecto incluye una suite automatizada multiplataforma de verificación de aislamiento de redes y segregación de secretos:
 
 ```bash
 # Ejecutable directamente con Python
@@ -97,7 +97,63 @@ La suite valida:
 ---
 
 ## 🏗️ Arquitectura y Topología de Redes
-<img width="944" height="662" alt="image" src="https://github.com/user-attachments/assets/fee1fa76-e860-4368-a4d3-ad8d7d3e5edf" />
+
+```mermaid
+flowchart TD
+    subgraph Host["Host (Usuario)"]
+        Browser["Navegador Web (:8080)"]
+    end
+
+    subgraph EdgeNet["Red edge"]
+        Frontend["frontend (Nginx :80)"]
+        Gateway["api-gateway (:8000)"]
+    end
+
+    subgraph BackendNet["Red backend"]
+        Catalog["catalog-service (:8000)"]
+        Recommender["recommender-service (:8000)"]
+        UserService["user-service (:8000)"]
+        LlmService["llm-service (:8000)"]
+    end
+
+    subgraph MessagingNet["Red messaging"]
+        RabbitMQ[("RabbitMQ 4.0 (:5672)")]
+        CleaningAgent["cleaning-agent"]
+        DataReaderMsg["data-reader"]
+        DataWriterMsg["data-writer"]
+    end
+
+    subgraph DataNet["Red data"]
+        Mongo[("MongoDB 7.0 (:27017)")]
+    end
+
+    subgraph EgressNet["Red egress"]
+        Internet["Internet (Gemini API)"]
+    end
+
+    Browser -->|HTTP :8080| Frontend
+    Frontend -->|Proxy /api| Gateway
+    Gateway -->|HTTP Interno| Catalog
+    Gateway -->|HTTP Interno| Recommender
+    Gateway -->|HTTP Interno| UserService
+    Gateway -->|HTTP Interno| LlmService
+
+    Catalog -.->|lifecycle.catalog| RabbitMQ
+    Recommender -.->|lifecycle.recommender| RabbitMQ
+    UserService -.->|interactions| RabbitMQ
+    CleaningAgent -.->|system.events / llm.requests| RabbitMQ
+    LlmService -.->|llm.responses| RabbitMQ
+    DataWriterMsg -.->|system.events| RabbitMQ
+
+    CleaningAgent -->|HTTP /movies, /reviews| DataReaderMsg
+    CleaningAgent -->|HTTP /reviews, /audit| DataWriterMsg
+    Catalog -->|HTTP /movies, /genres, /audit| DataReaderMsg
+
+    DataReaderMsg -->|Solo Lectura| Mongo
+    DataWriterMsg -->|Lectura / Escritura| Mongo
+
+    LlmService -->|HTTPS Egress| Internet
+```
 
 
 ### Justificación de las redes
