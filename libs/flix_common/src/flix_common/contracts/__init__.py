@@ -47,6 +47,7 @@ from flix_common.contracts.data_reader import (
 )
 from flix_common.contracts.data_writer import (
     ALLOWED_MOVIE_UNSET_FIELDS,
+    ALLOWED_REVIEW_UNSET_FIELDS,
     ROUTE_AUDIT,
     ROUTE_AUDIT_BATCH,
     ROUTE_DELETE_ENTITIES,
@@ -156,6 +157,7 @@ __all__ = [
     "ROUTE_AUDIT_BATCH",
     "BulkWriteResult",
     "ALLOWED_MOVIE_UNSET_FIELDS",
+    "ALLOWED_REVIEW_UNSET_FIELDS",
     "DeleteEntitiesParams",
     "DeleteResult",
     "MovieUpdateFields",

@@ -93,19 +93,21 @@ def measure_cleaning(
     review_anomalies: Counter[str] = Counter()
     trash_in_phase1 = 0
     for r in reviews:
-        _, audits, is_trash = clean_review_deterministic(r)
+        clean_fields, unset_fields, audits, is_trash = clean_review_deterministic(r)
         if is_trash:
             trash_in_phase1 += 1
         for a in audits:
             review_anomalies[a.anomaly_type.value] += 1
 
-    # 4. Fechas string no parseables
+    # 4. Fechas string no parseables / no resueltas
     unparsed_dates: Counter[str] = Counter()
     for r in reviews:
         d = r.get("date")
         if isinstance(d, str):
             parsed, _ = normalize_review_date(d)
-            if parsed is None:
+            # Con FIX-L6 'circa YYYY' se normaliza a datetime y
+            # 'yesterday' se sanea con unset y auditoría
+            if parsed is None and d.strip().lower() != "yesterday":
                 unparsed_dates[d.strip().lower()] += 1
 
     # 5. Comentarios basura no detectados por reglas actuales

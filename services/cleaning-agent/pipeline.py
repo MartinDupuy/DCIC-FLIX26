@@ -162,14 +162,15 @@ class CleaningPipeline:
         review_audits: list[AuditEntry] = []
 
         for r in raw_reviews:
-            clean_fields, audits, _is_trash = clean_review_deterministic(r)
+            clean_fields, unset_fields, audits, _is_trash = clean_review_deterministic(r)
             review_audits.extend(audits)
-            if clean_fields is not None:
+            if clean_fields is not None or unset_fields:
                 r_id = str(r.get("_id") or r.get("id"))
                 review_items.append(
                     BulkUpdateReviewItem(
                         id=r_id,
                         set=clean_fields,
+                        unset=unset_fields,
                     )
                 )
 

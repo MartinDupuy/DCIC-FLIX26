@@ -156,13 +156,40 @@ class ReviewUpdateFields(BaseModel):
         return self
 
 
+ALLOWED_REVIEW_UNSET_FIELDS: set[str] = {"date"}
+
+
 class BulkUpdateReviewItem(BaseModel):
     """Elemento individual de actualización de reseña dentro de un lote."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, description="ID único de la reseña")
-    set: ReviewUpdateFields = Field(description="Campos tipados a actualizar")
+    set: ReviewUpdateFields | None = Field(default=None, description="Campos tipados a actualizar")
+    unset: list[str] | None = Field(
+        default=None,
+        description="Lista opcional de nombres de campos a eliminar",
+    )
+
+    @field_validator("unset")
+    @classmethod
+    def validate_unset_fields(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            invalid = set(v) - ALLOWED_REVIEW_UNSET_FIELDS
+            if invalid:
+                raise ValueError(
+                    f"Campos no permitidos para unset en reseñas: {invalid}. "
+                    f"Permitidos: {sorted(ALLOWED_REVIEW_UNSET_FIELDS)}"
+                )
+        return v
+
+    @model_validator(mode="after")
+    def check_at_least_set_or_unset(self) -> "BulkUpdateReviewItem":
+        if self.set is None and not self.unset:
+            raise ValueError(
+                "Debe especificarse al menos 'set' o 'unset' en la actualización de la reseña"
+            )
+        return self
 
 
 class BulkUpdateReviewsParams(BaseModel):

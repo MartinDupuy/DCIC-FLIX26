@@ -211,6 +211,33 @@ def test_bulk_update_reviews_converts_movie_id(monkeypatch):
     assert set_doc["rating"] == 4
 
 
+def test_bulk_update_reviews_with_unset(monkeypatch):
+    """Valida que bulk_update_reviews soporte operaciones $unset para campos permitidos."""
+    mock_db = MagicMock()
+    mock_res = MagicMock()
+    mock_res.matched_count = 1
+    mock_res.modified_count = 1
+    mock_db.reviews.bulk_write.return_value = mock_res
+    monkeypatch.setattr("main.get_db", lambda: mock_db)
+
+    review_oid = str(ObjectId())
+    payload = {
+        "items": [
+            {
+                "id": review_oid,
+                "unset": ["date"],
+            }
+        ]
+    }
+    resp = client.post("/reviews/bulk-update", json=payload, headers=CLEANING_HEADERS)
+    assert resp.status_code == 200
+    ops = mock_db.reviews.bulk_write.call_args[0][0]
+    update_doc = ops[0]._doc
+    assert "$unset" in update_doc
+    assert update_doc["$unset"] == {"date": ""}
+    assert "$set" not in update_doc
+
+
 # ---------------------------------------------------------------------------
 # 4. Pruebas de Reapuntado (Repoint Reviews)
 # ---------------------------------------------------------------------------

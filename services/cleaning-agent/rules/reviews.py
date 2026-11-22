@@ -56,7 +56,7 @@ def is_trash_review(raw_comment: Any) -> bool:
 def normalize_review_date(raw_date: Any) -> tuple[datetime | None, bool]:
     """Convierte representaciones de fecha heterogéneas a datetime con zona horaria UTC."""
     if raw_date is None:
-        return None, True
+        return None, False
 
     # Caso 1: ya es datetime
     if isinstance(raw_date, datetime):
@@ -83,6 +83,24 @@ def normalize_review_date(raw_date: Any) -> tuple[datetime | None, bool]:
     # Caso 4: cadena ISO o formateada
     if isinstance(raw_date, str):
         clean_str = raw_date.strip()
+        if not clean_str:
+            return None, True
+
+        # Caso relativo 'yesterday' (FIX-L6): nulo con anomalía
+        if clean_str.lower() == "yesterday":
+            return None, True
+
+        # Caso 'circa YYYY' (FIX-L6): normalizar a YYYY-01-01T00:00:00Z
+        circa_match = re.match(r"^circa\s+(\d{4})$", clean_str, re.IGNORECASE)
+        if circa_match:
+            try:
+                y = int(circa_match.group(1))
+                if 1880 <= y <= 2100:
+                    return datetime(y, 1, 1, 0, 0, 0, tzinfo=UTC), True
+            except ValueError:
+                pass
+            return None, True
+
         try:
             # Intentar fromisoformat (soporta Z en Python 3.11+)
             dt = datetime.fromisoformat(clean_str)
@@ -93,6 +111,7 @@ def normalize_review_date(raw_date: Any) -> tuple[datetime | None, bool]:
             pass
 
         # Formatos comunes adicionales (YYYY-MM-DD, etc.)
+        # FIX-L7: Se prueba %d/%m/%Y antes de %m/%d/%Y para asumir dd/mm cuando ambos son <= 12
         for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"):
             try:
                 dt = datetime.strptime(clean_str, fmt).replace(tzinfo=UTC)
@@ -134,15 +153,16 @@ def normalize_review_rating(raw_rating: Any) -> tuple[int | None, bool, bool]:
 def clean_review_deterministic(
     review: dict[str, Any],
     run_id: str | None = None,
-) -> tuple[ReviewUpdateFields | None, list[AuditEntry], bool]:
+) -> tuple[ReviewUpdateFields | None, list[str] | None, list[AuditEntry], bool]:
     """Aplica saneamiento determinístico a una reseña (fechas, detección de basura y rating).
 
-    Devuelve (campos_actualizar, auditorias, es_basura).
+    Devuelve (campos_actualizar, campos_unset, auditorias, es_basura).
     Si es_basura es True, la reseña debe ser eliminada mediante delete_entities.
     """
     review_id = str(review.get("_id") or review.get("id"))
     audits: list[AuditEntry] = []
     update_data: dict[str, Any] = {}
+    unset_fields: list[str] = []
 
     raw_text = review.get("text") or review.get("comment")
 
@@ -150,26 +170,42 @@ def clean_review_deterministic(
     # Nota: No se emite auditoría aquí en fase 1 para evitar doble conteo con la fase 4
     # donde se realiza la purga física definitiva de la reseña con AnomalyType.TRASH_REVIEW.
     if is_trash_review(raw_text):
-        return None, [], True
+        return None, None, [], True
 
     # 2. Normalización de fecha
     raw_date = review.get("date")
     clean_date, date_anom = normalize_review_date(raw_date)
-    if date_anom and clean_date is not None:
-        update_data["date"] = clean_date
-        audits.append(
-            build_audit_entry(
-                entity_type="review",
-                entity_id=review_id,
-                anomaly_type=AnomalyType.INVALID_DATE,
-                description=(
-                    f"Normalización de fecha heterogénea: {raw_date!r} -> {clean_date.isoformat()}"
-                ),
-                before={"date": str(raw_date)},
-                after={"date": clean_date.isoformat()},
-                run_id=run_id,
+    if date_anom:
+        if clean_date is not None:
+            update_data["date"] = clean_date
+            audits.append(
+                build_audit_entry(
+                    entity_type="review",
+                    entity_id=review_id,
+                    anomaly_type=AnomalyType.INVALID_DATE,
+                    description=(
+                        f"Normalización de fecha heterogénea: {raw_date!r} -> "
+                        f"{clean_date.isoformat()}"
+                    ),
+                    before={"date": str(raw_date)},
+                    after={"date": clean_date.isoformat()},
+                    run_id=run_id,
+                )
             )
-        )
+        elif raw_date is not None:
+            # Caso de fecha string no parseable (ej. 'yesterday') que debe eliminarse (FIX-L6)
+            unset_fields.append("date")
+            audits.append(
+                build_audit_entry(
+                    entity_type="review",
+                    entity_id=review_id,
+                    anomaly_type=AnomalyType.INVALID_DATE,
+                    description=f"Eliminación de fecha no parseable de reseña: {raw_date!r}",
+                    before={"date": str(raw_date)},
+                    after=None,
+                    run_id=run_id,
+                )
+            )
 
     # 3. Normalización preliminar de rating si venía como float o cadena
     raw_rating = review.get("rating")
@@ -191,7 +227,14 @@ def clean_review_deterministic(
         # Queda pendiente para la fase de imputación (LLM)
         pass
 
-    if not update_data:
-        return None, audits, False
+    if not update_data and not unset_fields:
+        return None, None, [], False
 
-    return ReviewUpdateFields(**update_data), audits, False
+    set_model = ReviewUpdateFields(**update_data) if update_data else None
+
+    return (
+        set_model,
+        (unset_fields if unset_fields else None),
+        audits,
+        False,
+    )

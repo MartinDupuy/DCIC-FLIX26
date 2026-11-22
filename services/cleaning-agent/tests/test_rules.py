@@ -290,6 +290,25 @@ def test_normalize_review_date() -> None:
     assert res_dt is None
     assert anom is True
 
+    # Fecha relativa 'yesterday' (FIX-L6)
+    res_dt, anom = normalize_review_date("yesterday")
+    assert res_dt is None
+    assert anom is True
+
+    # Fecha aproximada 'circa YYYY' (FIX-L6)
+    res_dt, anom = normalize_review_date("circa 2023")
+    assert res_dt == datetime(2023, 1, 1, 0, 0, 0, tzinfo=UTC)
+    assert anom is True
+
+    # Fechas dd/mm/aaaa vs mm/dd/aaaa (FIX-L7)
+    res_dt, anom = normalize_review_date("05/08/2020")
+    assert res_dt == datetime(2020, 8, 5, 0, 0, 0, tzinfo=UTC)
+    assert anom is True
+
+    res_dt, anom = normalize_review_date("25/08/2020")
+    assert res_dt == datetime(2020, 8, 25, 0, 0, 0, tzinfo=UTC)
+    assert anom is True
+
 
 def test_normalize_review_rating() -> None:
     # Entero válido
@@ -326,9 +345,10 @@ def test_normalize_review_rating() -> None:
 def test_clean_review_deterministic() -> None:
     # 1. Reseña basura detectada (no emite auditoría en fase 1 para evitar duplicación con fase 4)
     trash_doc = {"_id": "rev_trash", "text": "...", "date": "2020-01-01", "rating": 3}
-    fields, audits, is_trash = clean_review_deterministic(trash_doc)
+    fields, unset, audits, is_trash = clean_review_deterministic(trash_doc)
     assert is_trash is True
     assert fields is None
+    assert unset is None
     assert len(audits) == 0
 
     # 2. Reseña válida con fecha sin normalizar y rating float
@@ -338,14 +358,29 @@ def test_clean_review_deterministic() -> None:
         "date": "2022-03-14T08:00:00Z",
         "rating": 4.0,
     }
-    fields, audits, is_trash = clean_review_deterministic(valid_doc)
+    fields, unset, audits, is_trash = clean_review_deterministic(valid_doc)
     assert is_trash is False
+    assert unset is None
     assert fields is not None
     assert fields.rating == 4
     assert fields.date == datetime(2022, 3, 14, 8, 0, tzinfo=UTC)
     assert len(audits) == 2
     assert audits[0].anomaly_type == AnomalyType.INVALID_DATE
     assert audits[1].anomaly_type == AnomalyType.INVALID_RATING
+
+    # 3. Reseña con fecha 'yesterday' genera unset de date y auditoría
+    yest_doc = {
+        "_id": "rev_yest",
+        "text": "Comentario perfectamente válido.",
+        "date": "yesterday",
+        "rating": 5,
+    }
+    yest_fields, yest_unset, yest_audits, yest_trash = clean_review_deterministic(yest_doc)
+    assert yest_trash is False
+    assert yest_fields is None
+    assert yest_unset == ["date"]
+    assert len(yest_audits) == 1
+    assert yest_audits[0].anomaly_type == AnomalyType.INVALID_DATE
 
 
 def test_audit_builder() -> None:

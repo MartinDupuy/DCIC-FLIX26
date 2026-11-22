@@ -98,8 +98,8 @@ def test_measure_cleaning_with_synthetic_data():
 
     # Validaciones sobre reseñas
     assert report["dataset"]["total_reviews"] == 4
-    assert report["reviews"]["unparsed_dates_count"] == 1
-    assert report["reviews"]["unparsed_dates_breakdown"]["yesterday"] == 1
+    # Con FIX-L6, 'yesterday' se resuelve mediante unset de date y auditoría
+    assert report["reviews"]["unparsed_dates_count"] == 0
     # Con FIX-L5 ampliado, 'ok' ahora es detectado en fase 1 y no queda como undetected
     assert report["reviews"]["undetected_short_trash_count"] == 0
     assert report["reviews"]["trash_phase1_detected"] == 2  # '...' y 'ok'
