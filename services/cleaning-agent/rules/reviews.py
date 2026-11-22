@@ -26,6 +26,13 @@ TRASH_PATTERNS = {
     "prueba",
     "no comment",
     "sin comentario",
+    # Comentarios cortos espurios (FIX-L5)
+    "ok",
+    "nice",
+    "good",
+    "idk",
+    "movie",
+    "1234",
 }
 
 

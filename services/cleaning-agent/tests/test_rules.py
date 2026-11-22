@@ -237,7 +237,7 @@ def test_clean_movie_integration() -> None:
 # 2. Pruebas de reglas de Reseñas (reviews.py)
 # ---------------------------------------------------------------------------
 def test_is_trash_review() -> None:
-    # Reseñas basura
+    # Reseñas basura clásicas
     assert is_trash_review(None) is True
     assert is_trash_review("") is True
     assert is_trash_review("   ") is True
@@ -248,8 +248,18 @@ def test_is_trash_review() -> None:
     assert is_trash_review("??????") is True
     assert is_trash_review("---") is True
 
+    # Comentarios cortos espurios ampliados (FIX-L5)
+    assert is_trash_review("ok") is True
+    assert is_trash_review("  OK  ") is True
+    assert is_trash_review("nice") is True
+    assert is_trash_review("good") is True
+    assert is_trash_review("idk") is True
+    assert is_trash_review("movie") is True
+    assert is_trash_review("1234") is True
+
     # Reseña válida
     assert is_trash_review("Una película excelente de principio a fin.") is False
+    assert is_trash_review("Not a good movie at all.") is False
 
 
 def test_normalize_review_date() -> None:
