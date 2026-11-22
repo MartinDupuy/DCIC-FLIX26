@@ -1,6 +1,7 @@
 """Pruebas unitarias para el clasificador léxico y el orquestador LLM (Commit 3)."""
 
 import asyncio
+import json
 from typing import Any, Self
 
 import aio_pika
@@ -85,8 +86,10 @@ class FakeIncomingMessage:
 class FakeQueueIterator:
     def __init__(self, messages: list[FakeIncomingMessage]) -> None:
         self.messages = messages
+        self._iter = iter(self.messages)
 
     async def __aenter__(self) -> Self:
+        self._iter = iter(self.messages)
         return self
 
     async def __aexit__(
@@ -102,18 +105,27 @@ class FakeQueueIterator:
         return self
 
     async def __anext__(self) -> FakeIncomingMessage:
+        if not hasattr(self, "_iter") or self._iter is None:
+            self._iter = iter(self.messages)
         try:
             return next(self._iter)
         except StopIteration:
+            # En aio_pika, una cola vacía se suspende esperando mensajes hasta timeout
+            await asyncio.sleep(100)
             raise StopAsyncIteration from None
 
 
 class FakeQueue:
     def __init__(self, messages: list[FakeIncomingMessage]) -> None:
-        self.messages = messages
+        self.messages = list(messages)
 
     def iterator(self) -> FakeQueueIterator:
-        return FakeQueueIterator(self.messages)
+        return FakeQueueIterator(list(self.messages))
+
+    async def get(self, no_ack: bool = False, fail: bool = False) -> FakeIncomingMessage | None:
+        if self.messages:
+            return self.messages.pop(0)
+        return None
 
 
 class FakeExchange:
@@ -238,3 +250,127 @@ def test_orchestrator_timeout_falls_back_all(fake_exchange: FakeExchange) -> Non
     assert results[1][0] == "r_timeout_2"
     assert results[1][1] == 1
     assert results[1][3] == "fallback"
+
+
+def test_orchestrator_drain_response_queue() -> None:
+    """Verifica que drain_response_queue vacíe los mensajes acumulados haciendo ACK."""
+    m1 = FakeIncomingMessage(b"old_1")
+    m2 = FakeIncomingMessage(b"old_2")
+    orch = LlmImputationOrchestrator(connection_url="amqp://test")
+    orch.response_queue = FakeQueue([m1, m2])  # type: ignore[assignment]
+
+    drained = asyncio.run(orch.drain_response_queue())
+    assert drained == 2
+    assert m1.acked is True
+    assert m2.acked is True
+
+
+def test_orchestrator_discards_orphan_and_malformed_messages(fake_exchange: FakeExchange) -> None:
+    """Verifica que mensajes huérfanos o corruptos sean descartados con ACK (FIX-R2)."""
+    orch = LlmImputationOrchestrator(connection_url="amqp://test")
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+
+    # 1. Mensaje corrupto
+    bad_msg = FakeIncomingMessage(b"not json at all", correlation_id="bad_corr")
+
+    # 2. Mensaje de otra corrida
+    orphan_msg = FakeIncomingMessage(
+        json.dumps({"payload": {"batch_id": "other_batch"}}).encode("utf-8"),
+        correlation_id="corr_other",
+    )
+
+    # 3. Mensaje esperado
+    valid_payload = LlmImputationResponsePayload(
+        batch_id="valid_batch",
+        results=[ImputedRating(review_id="r1", rating=5, justification="Muy buena")],
+        failed=[],
+    )
+    valid_resp = LlmImputationResponse(payload=valid_payload)
+    valid_msg = FakeIncomingMessage(valid_resp.model_dump_json().encode("utf-8"))
+
+    async def patch_publish(msg: aio_pika.Message, routing_key: str, **kwargs: Any) -> None:
+        valid_msg.correlation_id = msg.correlation_id
+        fake_exchange.published.append((msg, routing_key))
+
+    fake_exchange.publish = patch_publish  # type: ignore[assignment]
+    orch.response_queue = FakeQueue([bad_msg, orphan_msg, valid_msg])  # type: ignore[assignment]
+
+    reviews = [{"_id": "r1", "text": "Buena película", "movie_title": "Film"}]
+    results = asyncio.run(orch.impute_batch(reviews, timeout=2.0))
+
+    assert len(results) == 1
+    assert results[0] == ("r1", 5, "Muy buena", "llm")
+    # Los mensajes previos deben haber sido descartados con ACK (no con nack requeue)
+    assert bad_msg.acked is True
+    assert orphan_msg.acked is True
+    assert valid_msg.acked is True
+
+
+def test_orchestrator_circuit_breaker_on_consecutive_timeouts(
+    fake_exchange: FakeExchange,
+) -> None:
+    """Verifica que tras 2 timeouts el circuit breaker se abra y corte el envío (FIX-R3)."""
+    orch = LlmImputationOrchestrator(
+        connection_url="amqp://test",
+        default_timeout=0.01,
+        max_failures=2,
+    )
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+    orch.response_queue = FakeQueue([])  # type: ignore[assignment]
+
+    reviews = [{"_id": "r1", "text": "Excelente"}]
+
+    # Intento 1: timeout
+    res1 = asyncio.run(orch.impute_batch(reviews))
+    assert res1[0][3] == "fallback"
+    assert orch.consecutive_failures == 1
+    assert orch.circuit_open is False
+    assert len(fake_exchange.published) == 1
+
+    # Intento 2: timeout -> se abre el circuit breaker
+    res2 = asyncio.run(orch.impute_batch(reviews))
+    assert res2[0][3] == "fallback"
+    assert orch.consecutive_failures == 2
+    assert orch.circuit_open is True
+    assert len(fake_exchange.published) == 2
+
+    # Intento 3: circuito abierto, no publica en el exchange y responde fallback inmediato
+    res3 = asyncio.run(orch.impute_batch(reviews))
+    assert res3[0][3] == "fallback"
+    # No se añadió una 3ra publicación
+    assert len(fake_exchange.published) == 2
+
+
+def test_orchestrator_circuit_breaker_on_missing_api_key(fake_exchange: FakeExchange) -> None:
+    """Verifica que ante un fallo de MISSING_API_KEY el circuito se abra de inmediato (FIX-R3)."""
+    orch = LlmImputationOrchestrator(connection_url="amqp://test")
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+
+    response_payload = LlmImputationResponsePayload(
+        batch_id="batch_no_key",
+        results=[],
+        failed=[
+            ImputationFailure(
+                review_id="r1",
+                reason=ImputationFailureReason.PROVIDER_ERROR,
+                detail="[MISSING_API_KEY] Clave GEMINI_API_KEY no configurada",
+            )
+        ],
+    )
+    resp_msg = LlmImputationResponse(payload=response_payload)
+    fake_msg = FakeIncomingMessage(body=resp_msg.model_dump_json().encode("utf-8"))
+
+    async def patch_publish(msg: aio_pika.Message, routing_key: str, **kwargs: Any) -> None:
+        fake_msg.correlation_id = msg.correlation_id
+        fake_exchange.published.append((msg, routing_key))
+
+    fake_exchange.publish = patch_publish  # type: ignore[assignment]
+    orch.response_queue = FakeQueue([fake_msg])  # type: ignore[assignment]
+
+    reviews = [{"_id": "r1", "text": "Buena peli"}]
+    res = asyncio.run(orch.impute_batch(reviews, timeout=2.0))
+
+    assert len(res) == 1
+    assert res[0][3] == "fallback"
+    assert orch.circuit_open is True
+    assert "MISSING_API_KEY" in orch.circuit_open_reason

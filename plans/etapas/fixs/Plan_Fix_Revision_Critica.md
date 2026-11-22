@@ -146,9 +146,9 @@ Calendario tentativo:
  
 **Commits**
  
-- **R1. `fix(cleaning): timeout efectivo, drenaje de respuestas y corte del LLM`**
-  - Archivos: `llm_orchestrator.py`, `tests/test_llm_orchestrator.py` (no responde, mensajes viejos, mensajes malformados, error no reintentable).
-  - Comprobación: con `docker compose stop llm-service` antes de un arranque en frío, la curación termina y emite datos listos en un tiempo acotado; con `llm-service` y clave vigentes, las imputaciones salen como `llm`.
+- **R1. `fix(cleaning): timeout efectivo, drenaje de respuestas y corte del LLM`** [x] (`4876f05`)
+  - Archivos: `llm_orchestrator.py`, `tests/test_llm_orchestrator.py` (no responde, mensajes viejos, mensajes malformados, error no reintentable, circuit breaker).
+  - Comprobación: timeout real sin bloqueo de anext, drenaje inicial de respuestas residuales, descarte con ACK de mensajes ajenos/corruptos y corte automático tras 2 timeouts o `MISSING_API_KEY`. 250 tests en verde.
 - **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`**
   - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests.
   - Comprobación: `unresolvable_rating` deja de ser inalcanzable y aparece en el resumen cuando corresponde.
