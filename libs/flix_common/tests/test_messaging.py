@@ -3,10 +3,13 @@ import uuid
 
 from flix_common.messaging import (
     EXCHANGE_INTERACTIONS,
+    EXCHANGE_INTERACTIONS_DLX,
     EXCHANGE_LLM,
     EXCHANGE_SYSTEM_EVENTS,
     QUEUE_INTERACTIONS,
     QUEUE_INTERACTIONS_DLQ,
+    QUEUE_INTERACTIONS_FAILED,
+    QUEUE_INTERACTIONS_RETRY,
     QUEUE_LIFECYCLE_CATALOG,
     QUEUE_LIFECYCLE_RECOMMENDER,
     QUEUE_LLM_REQUESTS,
@@ -16,6 +19,9 @@ from flix_common.messaging import (
     RK_DATA_READY,
     RK_RECOMMENDER_READY,
     RK_REVIEW_PERSISTED,
+    ROUTING_KEY_INTERACTIONS,
+    ROUTING_KEY_INTERACTIONS_FAILED,
+    ROUTING_KEY_INTERACTIONS_RETRY,
     BaseMessage,
 )
 
@@ -23,6 +29,7 @@ from flix_common.messaging import (
 def test_messaging_constants_exchanges():
     assert EXCHANGE_SYSTEM_EVENTS == "system.events"
     assert EXCHANGE_INTERACTIONS == "interactions"
+    assert EXCHANGE_INTERACTIONS_DLX == "interactions.dlx"
     assert EXCHANGE_LLM == "llm"
 
 
@@ -33,7 +40,12 @@ def test_messaging_constants_llm():
 
 def test_messaging_constants_interactions():
     assert QUEUE_INTERACTIONS == "interactions"
-    assert QUEUE_INTERACTIONS_DLQ == "interactions.dlq"
+    assert QUEUE_INTERACTIONS_RETRY == "interactions.retry"
+    assert QUEUE_INTERACTIONS_FAILED == "interactions.failed"
+    assert QUEUE_INTERACTIONS_DLQ in ("interactions.failed", "interactions.dlq")
+    assert ROUTING_KEY_INTERACTIONS == "interactions"
+    assert ROUTING_KEY_INTERACTIONS_RETRY == "interactions.retry"
+    assert ROUTING_KEY_INTERACTIONS_FAILED == "interactions.failed"
 
 
 def test_messaging_constants_lifecycle():

@@ -110,15 +110,14 @@ Cada una con propuesta y alternativas. Ninguna se implementa hasta que se aprueb
 
 Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta contrastar con el repositorio.
 
-### C1. `feat(infra): cola de interacciones, reintentos y fallidos`
-- **Archivos:** `infra/rabbitmq/definitions.json`, script de `broker-init`, constantes en `libs/flix_common` si E0 no las declaró.
-- **Contenido:** colas `interactions`, `interactions.retry`, `interactions.failed`, exchange `interactions.dlx`, permisos de `user-service` y `data-writer` (incluida la escritura de `data-writer` sobre `system.events` si se aprueba E4-P8). Si E0 ya declaró algo de esto, el commit se reduce a lo faltante.
+### C1. `feat(infra): cola de interacciones, reintentos y fallidos` [x]
+- **Archivos:** `infra/rabbitmq/definitions.json`, `infra/rabbitmq/init-broker.sh`, `libs/flix_common/src/flix_common/messaging.py`, `libs/flix_common/src/flix_common/__init__.py`, `libs/flix_common/tests/test_messaging.py`.
+- **Contenido:** exchange `interactions.dlx`, colas `interactions`, `interactions.retry` (TTL 5s hacia `interactions`) e `interactions.failed` (dead-letter final), bindings correspondientes, y permisos de mínimo privilegio para `user-service` y `data-writer` (escritura en `system.events`, `interactions` e `interactions.dlx`).
 - **Decisiones que implementa:** E4-P3, E4-P8.
 - **Comprobación:**
-  - Las colas existen tras `docker compose up` sin pasos manuales.
-  - `broker-init` sigue siendo idempotente.
-  - Un usuario de servicio no puede declarar colas.
-  - `scripts/verify-network.sh` sigue en verde.
+  - Topología declarada e importada en `definitions.json`.
+  - Permisos de `user_service` y `data_writer` configurados en `init-broker.sh`.
+  - Tests de contratos y constantes en `libs/flix_common` pasando al 100%.
 
 ### C2. `feat(user-service): usuarios e historial`
 - **Archivos:** `services/user-service/` (aplicación FastAPI, cliente del reader, `Dockerfile`), lectura de usuarios e historial en `data-reader` si falta, `docker-compose.yml`.

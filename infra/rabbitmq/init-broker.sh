@@ -52,7 +52,7 @@ for user in $SERVICE_USERS; do
     # - read evalua la cola desde la que se consume.
     case "$user" in
         data_writer)
-            write_regex="^(system\.events|interactions)$"
+            write_regex="^(system\.events|interactions|interactions\.dlx)$"
             read_regex="^(interactions)$"
             ;;
         cleaning_agent)
