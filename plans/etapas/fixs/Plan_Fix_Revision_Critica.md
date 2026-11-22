@@ -115,9 +115,9 @@ Calendario tentativo:
 - **L4. `fix(cleaning): detección ampliada de comentarios basura`** [x] (`37118b4`)
   - Archivos: `rules/reviews.py` y sus tests. Si se elige la alternativa de FIX-L5, también el contrato y el writer.
   - Comprobación: el reporte detecta las 537 reseñas restantes y `trash_review` pasa de 954 a 1.491 comentarios basura purgados en fase 1; los comentarios cortos sin detectar se reducen a 0.
-- **L5. `fix(cleaning): fechas no parseables auditadas y normalizadas`**
-  - Archivos: `rules/reviews.py`, `pipeline.py`, contrato y writer (`unset` de `date` en reseñas, que hoy no existe en `BulkUpdateReviewItem`), tests.
-  - Comprobación: tras un arranque en frío no quedan fechas string en `reviews`; las 381 anteriores tienen auditoría `invalid_date`.
+- **L5. `fix(cleaning): fechas no parseables auditadas y normalizadas`** [x] (`e576d8e`)
+  - Archivos: `rules/reviews.py`, `pipeline.py`, contrato y writer (`unset` de `date` en reseñas con `ALLOWED_REVIEW_UNSET_FIELDS`), tests en `flix_common`, `data-writer` y `cleaning-agent`.
+  - Comprobación: fechas string sin resolver reducidas a 0 en el reporte offline; `circa YYYY` normalizado a `YYYY-01-01T00:00:00Z` y `yesterday` eliminado mediante `$unset` con auditoría `invalid_date`. 245 tests en verde.
 - **L6. `test(cleaning): consistencia entre medición offline y /audit`**
   - Archivos: `scripts/test_cleaning_pipeline.py` (extender).
   - Comprobación: `GET /api/audit/summary` tras `down -v` y `up --build` coincide con el reporte de `measure_cleaning.py`, tipo por tipo.
