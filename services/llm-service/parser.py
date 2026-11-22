@@ -142,7 +142,8 @@ def parse_imputation_response(
                 ImputedRating(
                     review_id=rid,
                     rating=rating_val,
-                    justification=justification or "Calificación inferida a partir del texto de la crítica.",
+                    justification=justification
+                    or "Calificación inferida a partir del texto de la crítica.",
                 )
             )
             continue

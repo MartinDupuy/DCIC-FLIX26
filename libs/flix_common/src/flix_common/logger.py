@@ -23,8 +23,7 @@ def setup_logger(
 
     # Evitar duplicar handlers en reconfiguraciones
     if not any(
-        isinstance(h, logging.StreamHandler) and h.stream == sys.stdout
-        for h in logger.handlers
+        isinstance(h, logging.StreamHandler) and h.stream == sys.stdout for h in logger.handlers
     ):
         handler = logging.StreamHandler(sys.stdout)
         formatter = logging.Formatter(fmt=log_format, datefmt=date_format)

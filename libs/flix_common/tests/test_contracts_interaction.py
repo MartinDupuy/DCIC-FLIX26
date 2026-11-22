@@ -2,14 +2,13 @@ import json
 import uuid
 
 import pytest
-from pydantic import ValidationError
-
 from flix_common.contracts.interaction import (
     InteractionRequest,
     UserInteraction,
     UserInteractionPayload,
 )
 from flix_common.messaging import BaseMessage
+from pydantic import ValidationError
 
 
 def test_interaction_request_optional_idempotency():

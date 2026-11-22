@@ -75,7 +75,9 @@ def test_consumer_success_flow(mock_provider: GeminiProvider) -> None:
         ],
     )
     req_msg = LlmImputationRequest(payload=req_payload)
-    incoming = FakeIncomingMessage(body=req_msg.model_dump_json().encode("utf-8"), correlation_id="custom-corr-1")
+    incoming = FakeIncomingMessage(
+        body=req_msg.model_dump_json().encode("utf-8"), correlation_id="custom-corr-1"
+    )
 
     # 2. Configurar respuesta exitosa del provider
     success_payload = LlmImputationResponsePayload(
@@ -118,7 +120,9 @@ def test_consumer_fallback_to_request_message_id_when_correlation_id_none(
         reviews=[ReviewForImputation(review_id="r2", review_text="Regular")],
     )
     req_msg = LlmImputationRequest(payload=req_payload)
-    incoming = FakeIncomingMessage(body=req_msg.model_dump_json().encode("utf-8"), correlation_id=None)
+    incoming = FakeIncomingMessage(
+        body=req_msg.model_dump_json().encode("utf-8"), correlation_id=None
+    )
 
     success_payload = LlmImputationResponsePayload(
         batch_id="batch_002",
@@ -150,7 +154,9 @@ def test_consumer_provider_error_publishes_all_failed_and_acks(
         ],
     )
     req_msg = LlmImputationRequest(payload=req_payload)
-    incoming = FakeIncomingMessage(body=req_msg.model_dump_json().encode("utf-8"), correlation_id="rate-limit-corr")
+    incoming = FakeIncomingMessage(
+        body=req_msg.model_dump_json().encode("utf-8"), correlation_id="rate-limit-corr"
+    )
 
     batch_err = LlmBatchError(code="RATE_LIMITED", detail="429 quota exceeded", retryable=True)
     mock_provider.generate_ratings.return_value = (None, batch_err)  # type: ignore[attr-defined]

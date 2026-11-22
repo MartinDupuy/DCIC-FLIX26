@@ -55,9 +55,7 @@ class AuditEntry(BaseModel):
     )
     imputation_method: Literal["llm", "fallback"] | None = Field(
         default=None,
-        description=(
-            "Método de imputación de calificación ('llm' o 'fallback')"
-        ),
+        description=("Método de imputación de calificación ('llm' o 'fallback')"),
     )
     run_id: str | None = Field(
         default=None,
@@ -125,9 +123,7 @@ class CurationState(BaseModel):
 class AuditBatchResult(BaseModel):
     """Resultado de persistencia por lote de auditoría ($setOnInsert idempotente)."""
 
-    saved_count: int = Field(
-        ge=0, description="Cantidad de nuevos registros insertados"
-    )
+    saved_count: int = Field(ge=0, description="Cantidad de nuevos registros insertados")
     already_present_count: int = Field(
         ge=0,
         description="Cantidad de registros existentes preservados sin modificación",

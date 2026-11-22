@@ -58,7 +58,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 state_machine.reconcile_from_curation(True, phase)
                 logger.info("Estado reconciliado desde data-reader: curación previa completada")
     except (DataReaderClientError, OSError, ValueError, KeyError, AttributeError) as e:
-        logger.warning(f"No se pudo consultar curation-state en arranque ({e}); iniciando en cleaning")
+        logger.warning(
+            f"No se pudo consultar curation-state en arranque ({e}); iniciando en cleaning"
+        )
 
     # 2. Conectar y lanzar consumidor de RabbitMQ en background
     try:
@@ -169,8 +171,7 @@ def health(response: Response) -> HealthCheckResponse:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     rabbit_connected = bool(
-        lifecycle_consumer.connection
-        and not lifecycle_consumer.connection.is_closed
+        lifecycle_consumer.connection and not lifecycle_consumer.connection.is_closed
     )
 
     return create_health_response(

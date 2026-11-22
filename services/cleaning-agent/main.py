@@ -116,7 +116,16 @@ async def run_curation_task() -> None:
         logger.info("Tarea de curación cancelada durante el apagado.")
         pipeline_runtime_info["status"] = "cancelled"
         raise
-    except (DataReaderClientError, DataWriterClientError, OSError, RuntimeError, ValueError, AttributeError, TypeError, Exception) as e:
+    except (
+        DataReaderClientError,
+        DataWriterClientError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        AttributeError,
+        TypeError,
+        Exception,
+    ) as e:
         logger.exception("Fallo durante la ejecución del pipeline de curación")
         pipeline_runtime_info["status"] = "error"
         pipeline_runtime_info["error"] = str(e)

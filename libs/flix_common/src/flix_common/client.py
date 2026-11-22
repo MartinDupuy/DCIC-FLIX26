@@ -226,11 +226,14 @@ class DataReaderClient:
         self,
         params: ReviewsBatchParams,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            ROUTE_REVIEWS_BATCH,
-            json_body=params.model_dump(),
-        ) or {}
+        return (
+            self._request(
+                "POST",
+                ROUTE_REVIEWS_BATCH,
+                json_body=params.model_dump(),
+            )
+            or {}
+        )
 
     def count_reviews(self) -> int:
         res = self._request("GET", ROUTE_COUNT_REVIEWS)
@@ -267,11 +270,14 @@ class DataReaderClient:
         params: AuditDetailsParams | None = None,
     ) -> dict[str, Any]:
         query_params = params.model_dump(exclude_none=True) if params else {}
-        return self._request(
-            "GET",
-            ROUTE_AUDIT_DETAILS,
-            query_params=query_params,
-        ) or {}
+        return (
+            self._request(
+                "GET",
+                ROUTE_AUDIT_DETAILS,
+                query_params=query_params,
+            )
+            or {}
+        )
 
     def check_health(self) -> dict[str, Any]:
         return self._request("GET", "/health") or {}
@@ -343,11 +349,7 @@ class DataWriterClient:
         self,
         params: BulkUpdateMoviesParams | dict[str, Any],
     ) -> BulkWriteResult:
-        payload = (
-            params.model_dump()
-            if isinstance(params, BulkUpdateMoviesParams)
-            else params
-        )
+        payload = params.model_dump() if isinstance(params, BulkUpdateMoviesParams) else params
         data = self._request("POST", ROUTE_MOVIES_BULK_UPDATE, json_body=payload)
         return BulkWriteResult.model_validate(data)
 
@@ -355,11 +357,7 @@ class DataWriterClient:
         self,
         params: BulkUpdateReviewsParams | dict[str, Any],
     ) -> BulkWriteResult:
-        payload = (
-            params.model_dump()
-            if isinstance(params, BulkUpdateReviewsParams)
-            else params
-        )
+        payload = params.model_dump() if isinstance(params, BulkUpdateReviewsParams) else params
         data = self._request("POST", ROUTE_REVIEWS_BULK_UPDATE, json_body=payload)
         return BulkWriteResult.model_validate(data)
 
@@ -367,11 +365,7 @@ class DataWriterClient:
         self,
         params: RepointReviewsParams | dict[str, Any],
     ) -> RepointResult:
-        payload = (
-            params.model_dump()
-            if isinstance(params, RepointReviewsParams)
-            else params
-        )
+        payload = params.model_dump() if isinstance(params, RepointReviewsParams) else params
         data = self._request("POST", ROUTE_REVIEWS_UPDATE_BY_FILTER, json_body=payload)
         return RepointResult.model_validate(data)
 
@@ -379,11 +373,7 @@ class DataWriterClient:
         self,
         params: DeleteEntitiesParams | dict[str, Any],
     ) -> DeleteResult:
-        payload = (
-            params.model_dump()
-            if isinstance(params, DeleteEntitiesParams)
-            else params
-        )
+        payload = params.model_dump() if isinstance(params, DeleteEntitiesParams) else params
         data = self._request("POST", ROUTE_DELETE_ENTITIES, json_body=payload)
         return DeleteResult.model_validate(data)
 
@@ -391,24 +381,14 @@ class DataWriterClient:
         self,
         state: CurationState | dict[str, Any],
     ) -> dict[str, Any]:
-        payload = (
-            state.model_dump()
-            if isinstance(state, CurationState)
-            else state
-        )
-        return (
-            self._request("POST", ROUTE_WRITER_CURATION_STATE, json_body=payload)
-            or {}
-        )
+        payload = state.model_dump() if isinstance(state, CurationState) else state
+        return self._request("POST", ROUTE_WRITER_CURATION_STATE, json_body=payload) or {}
 
     def save_audit_batch(
         self,
         entries: list[AuditEntry] | list[dict[str, Any]],
     ) -> AuditBatchResult:
-        payload = [
-            e.model_dump(mode="json") if isinstance(e, AuditEntry) else e
-            for e in entries
-        ]
+        payload = [e.model_dump(mode="json") if isinstance(e, AuditEntry) else e for e in entries]
         data = self._request("POST", ROUTE_AUDIT_BATCH, json_body=payload)
         return AuditBatchResult.model_validate(data)
 

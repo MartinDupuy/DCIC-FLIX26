@@ -40,9 +40,7 @@ class UserInteractionPayload(BaseModel):
     movie_id: str
     rating: int = Field(ge=1, le=5, description="Calificación entera de 1 a 5")
     comment: str = Field(default="", description="Comentario o crítica")
-    idempotency_key: str = Field(
-        description="Identificador UUID obligatorio para idempotencia"
-    )
+    idempotency_key: str = Field(description="Identificador UUID obligatorio para idempotencia")
 
     @field_validator("idempotency_key")
     @classmethod

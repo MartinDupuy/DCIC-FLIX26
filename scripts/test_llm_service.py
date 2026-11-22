@@ -102,7 +102,10 @@ async def run_integration_test() -> int:
         req_message = LlmImputationRequest(payload=req_payload)
 
         # 5. Publicar en llm.requests
-        print(f"[*] Publicando solicitud {batch_id} (corr_id={correlation_id}) en exchange '{EXCHANGE_LLM}'...")
+        print(
+            f"[*] Publicando solicitud {batch_id} (corr_id={correlation_id}) "
+            f"en exchange '{EXCHANGE_LLM}'..."
+        )
         out_msg = aio_pika.Message(
             body=req_message.model_dump_json().encode("utf-8"),
             content_type="application/json",
@@ -137,7 +140,9 @@ async def run_integration_test() -> int:
                     print(f"    - Batch ID: {typed_resp.payload.batch_id}")
                     print(f"    - Resultados exitosos: {len(typed_resp.payload.results)}")
                     for r in typed_resp.payload.results:
-                        print(f"      * {r.review_id}: rating={r.rating} ({r.justification[:60]}...)")
+                        print(
+                            f"      * {r.review_id}: rating={r.rating} ({r.justification[:60]}...)"
+                        )
                     print(f"    - Fallos registrados: {len(typed_resp.payload.failed)}")
                     for f in typed_resp.payload.failed:
                         print(f"      * {f.review_id}: reason={f.reason} (detalle={f.detail})")
@@ -145,7 +150,9 @@ async def run_integration_test() -> int:
                     reported_ids = {r.review_id for r in typed_resp.payload.results} | {
                         f.review_id for f in typed_resp.payload.failed
                     }
-                    assert reported_ids == {"rev_test_pos", "rev_test_neg"}, "Faltan IDs en la respuesta"
+                    assert reported_ids == {"rev_test_pos", "rev_test_neg"}, (
+                        "Faltan IDs en la respuesta"
+                    )
                     print("[OK] Cobertura completa y disjunta verificada al 100%.")
                     break
                 else:
@@ -155,7 +162,10 @@ async def run_integration_test() -> int:
                     break
 
         if not response_received:
-            print(f"[FAIL] Timeout esperando respuesta en {QUEUE_LLM_RESPONSES} tras {timeout_seconds}s.")
+            print(
+                f"[FAIL] Timeout esperando respuesta en {QUEUE_LLM_RESPONSES} "
+                f"tras {timeout_seconds}s."
+            )
             return 1
 
     print("=" * 70)

@@ -37,7 +37,9 @@ def find_orphan_reviews(
                     entity_type="review",
                     entity_id=rev_id,
                     anomaly_type=AnomalyType.ORPHAN_REVIEW,
-                    description=f"Reseña huérfana referenciando movie_id inexistente: {raw_movie_id}",
+                    description=(
+                        f"Reseña huérfana referenciando movie_id inexistente: {raw_movie_id}"
+                    ),
                     before={"movie_id": raw_movie_id},
                     after=None,
                     run_id=run_id,

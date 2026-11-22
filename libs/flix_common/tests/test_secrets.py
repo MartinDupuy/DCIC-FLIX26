@@ -1,5 +1,4 @@
 import pytest
-
 from flix_common.secrets import load_secret, load_secret_optional
 
 

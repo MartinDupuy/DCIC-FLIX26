@@ -1,6 +1,5 @@
 """Publicador asíncrono de eventos de ciclo de vida del proceso de curación."""
 
-
 import aio_pika
 from flix_common.contracts.lifecycle import (
     CleaningDoneEvent,
@@ -70,7 +69,10 @@ class LifecycleEventPublisher:
             )
         )
         await self._publish(done_event.model_dump_json(), routing_key=RK_CLEANING_DONE)
-        logger.info(f"Evento {RK_CLEANING_DONE} publicado ({total_movies_cleaned} pelis, {total_reviews_cleaned} reseñas).")
+        logger.info(
+            f"Evento {RK_CLEANING_DONE} publicado "
+            f"({total_movies_cleaned} pelis, {total_reviews_cleaned} reseñas)."
+        )
 
         ready_event = DataReadyEvent(
             payload=DataReadyPayload(

@@ -155,7 +155,9 @@ def clean_review_deterministic(
                 entity_type="review",
                 entity_id=review_id,
                 anomaly_type=AnomalyType.INVALID_DATE,
-                description=f"Normalización de fecha heterogénea: {raw_date!r} -> {clean_date.isoformat()}",
+                description=(
+                    f"Normalización de fecha heterogénea: {raw_date!r} -> {clean_date.isoformat()}"
+                ),
                 before={"date": str(raw_date)},
                 after={"date": clean_date.isoformat()},
                 run_id=run_id,

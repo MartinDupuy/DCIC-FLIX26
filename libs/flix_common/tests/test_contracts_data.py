@@ -1,6 +1,4 @@
 import pytest
-from pydantic import ValidationError
-
 from flix_common.client import DataReaderClient
 from flix_common.contracts.data_reader import (
     MAX_BATCH_SIZE,
@@ -37,6 +35,7 @@ from flix_common.contracts.data_writer import (
 from flix_common.contracts.data_writer import (
     ROUTE_CURATION_STATE as ROUTE_WRITER_CURATION_STATE,
 )
+from pydantic import ValidationError
 
 
 # ---------------------------------------------------------------------------
@@ -229,9 +228,7 @@ def test_repoint_reviews_params():
     with pytest.raises(ValidationError, match="deben ser distintos"):
         MovieRepointMapping(old_movie_id="same_id", canonical_movie_id="same_id")
 
-    valid_mapping = MovieRepointMapping(
-        old_movie_id="old_123", canonical_movie_id="canon_123"
-    )
+    valid_mapping = MovieRepointMapping(old_movie_id="old_123", canonical_movie_id="canon_123")
     params = RepointReviewsParams(mappings=[valid_mapping])
     assert len(params.mappings) == 1
     assert params.mappings[0].old_movie_id == "old_123"

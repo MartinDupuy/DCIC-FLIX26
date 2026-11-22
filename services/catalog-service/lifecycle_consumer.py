@@ -33,9 +33,7 @@ RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
 def get_rabbitmq_url() -> str:
     """Construye la URL AMQP para catalog-service leyendo la contraseña de secretos."""
     password = (
-        load_secret_optional("catalog_service_password")
-        or os.getenv("RABBITMQ_PASS")
-        or "guest"
+        load_secret_optional("catalog_service_password") or os.getenv("RABBITMQ_PASS") or "guest"
     )
     enc_user = urllib.parse.quote_plus(RABBITMQ_USER)
     enc_pass = urllib.parse.quote_plus(password)
@@ -60,7 +58,9 @@ class LifecycleConsumer:
 
     async def connect(self) -> None:
         """Establece conexión y obtiene la cola durable lifecycle.catalog."""
-        logger.info(f"Conectando a RabbitMQ para ciclo de vida en {RABBITMQ_HOST}:{RABBITMQ_PORT}...")
+        logger.info(
+            f"Conectando a RabbitMQ para ciclo de vida en {RABBITMQ_HOST}:{RABBITMQ_PORT}..."
+        )
         self.connection = await aio_pika.connect_robust(self.amqp_url)
         self.channel = await self.connection.channel()
         # Obtener cola preexistente sin redeclarar argumentos
@@ -103,7 +103,8 @@ class LifecycleConsumer:
                 self.state_machine.on_data_ready()
                 logger.info(
                     f"Datos listos reportados por {evt_ready.source}: "
-                    f"{evt_ready.payload.total_movies} películas, {evt_ready.payload.total_reviews} reseñas"
+                    f"{evt_ready.payload.total_movies} películas, "
+                    f"{evt_ready.payload.total_reviews} reseñas"
                 )
             except (ValidationError, ValueError, TypeError):
                 self.state_machine.on_data_ready()
@@ -131,7 +132,7 @@ class LifecycleConsumer:
                         self.process_event(routing_key, data)
                     except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
                         logger.warning(
-                            f"Mensaje malformado o no procesable en {QUEUE_LIFECYCLE_CATALOG} ({e}): "
+                            f"Mensaje malformado en {QUEUE_LIFECYCLE_CATALOG} ({e}): "
                             f"{message.body[:200]!r}"
                         )
                     finally:

@@ -19,9 +19,7 @@ class CleaningProgressPayload(BaseModel):
         le=100.0,
         description="Porcentaje de avance total estimado (0.0 a 100.0)",
     )
-    detail: str = Field(
-        default="", description="Detalle descriptivo de la acción en curso"
-    )
+    detail: str = Field(default="", description="Detalle descriptivo de la acción en curso")
 
 
 class CleaningProgressEvent(BaseMessage):

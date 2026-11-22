@@ -1,8 +1,8 @@
 import os
 from typing import Any
-from fastapi import FastAPI, Response, status
-import pika
 
+import pika
+from fastapi import FastAPI, Response, status
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret

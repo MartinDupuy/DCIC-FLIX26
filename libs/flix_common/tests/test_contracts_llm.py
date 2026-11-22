@@ -1,8 +1,6 @@
 import json
 
 import pytest
-from pydantic import ValidationError
-
 from flix_common.contracts.llm import (
     IMPUTATION_MAX_BATCH_SIZE,
     IMPUTATION_MAX_JUSTIFICATION_LENGTH,
@@ -20,6 +18,7 @@ from flix_common.contracts.llm import (
     ReviewForImputation,
 )
 from flix_common.messaging import BaseMessage
+from pydantic import ValidationError
 
 
 def test_llm_constants():

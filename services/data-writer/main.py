@@ -416,7 +416,7 @@ def update_curation_state(
         logger.warning("Intento rechazado de revertir curación completed=True a completed=False")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="No se puede revertir un estado de curación ya completado (protección de warm start)",
+            detail="No se puede revertir un estado ya completado (protección warm start)",
         )
 
     data = state.model_dump()

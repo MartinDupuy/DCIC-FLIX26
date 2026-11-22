@@ -180,7 +180,6 @@ def test_genres_cache_ttl_and_invalidation():
     assert call_count["distinct"] == 3
 
 
-
 def test_offset_pagination_sort_keys_movies(monkeypatch):
     captured_sort = None
 
@@ -240,7 +239,9 @@ def test_offset_pagination_sort_keys_reviews_by_movie(monkeypatch):
 
     monkeypatch.setattr("main.get_db", lambda: FakeDb())
     headers = {"Authorization": "Bearer cat_secret"}
-    resp = client.get("/movies/mov_123/reviews?page=1&page_size=10&sort_by=rating&sort_dir=asc", headers=headers)
+    resp = client.get(
+        "/movies/mov_123/reviews?page=1&page_size=10&sort_by=rating&sort_dir=asc", headers=headers
+    )
     assert resp.status_code == 200
     assert captured_sort == [("rating", 1), ("_id", 1)]
 
@@ -328,5 +329,3 @@ def test_offset_pagination_no_duplicates_across_pages(monkeypatch):
     assert len(page2_ids) == 2
     assert set(page1_ids).isdisjoint(set(page2_ids))
     assert set(page1_ids + page2_ids) == {"m1", "m2", "m3", "m4"}
-
-

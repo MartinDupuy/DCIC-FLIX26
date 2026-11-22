@@ -77,9 +77,7 @@ class MovieUpdateFields(BaseModel):
     @model_validator(mode="after")
     def check_at_least_one_field(self) -> "MovieUpdateFields":
         if not any(v is not None for v in self.model_dump().values()):
-            raise ValueError(
-                "El conjunto de campos a actualizar ('set') no puede estar vacío"
-            )
+            raise ValueError("El conjunto de campos a actualizar ('set') no puede estar vacío")
         return self
 
 
@@ -139,9 +137,7 @@ class ReviewUpdateFields(BaseModel):
     @model_validator(mode="after")
     def check_at_least_one_field(self) -> "ReviewUpdateFields":
         if not any(v is not None for v in self.model_dump().values()):
-            raise ValueError(
-                "El conjunto de campos a actualizar ('set') no puede estar vacío"
-            )
+            raise ValueError("El conjunto de campos a actualizar ('set') no puede estar vacío")
         return self
 
 
@@ -223,9 +219,7 @@ class RepointReviewsParams(BaseModel):
 
         # Rechazar old_movie_id repetidos
         if len(olds) != len(set(olds)):
-            raise ValueError(
-                "No se permiten old_movie_id duplicados en el lote de reapuntado"
-            )
+            raise ValueError("No se permiten old_movie_id duplicados en el lote de reapuntado")
 
         # Rechazar que un canonical aparezca como old (evita cadenas A -> B y B -> C)
         for old in olds:

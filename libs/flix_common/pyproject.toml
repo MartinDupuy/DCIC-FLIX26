@@ -21,19 +21,6 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.ruff]
-line-length = 88
-target-version = "py312"
-
-[tool.ruff.lint]
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-]
-ignore = []
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
