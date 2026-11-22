@@ -219,9 +219,9 @@ Calendario tentativo:
 - **S2. `fix(infra): secrets-init sin red y permisos estrictos`** [x]
   - Archivos: `docker-compose.yml`, `init-secrets.sh`, `scripts/verify_network.py` (expectativas estáticas).
   - Comprobación: `secrets-init` configurado con `network_mode: none`; `init-secrets.sh` aplica `chmod 600` estricto con `umask 077`; `verify_network.py` valida estáticamente que `secrets-init` opera sin redes.
-- **S3. `test(infra): verificación de segregación de secretos`**
+- **S3. `test(infra): verificación de segregación de secretos`** [x]
   - Archivos: `scripts/verify_network.py`.
-  - Comprobación: `catalog-service` no ve `cleaning_agent_token` ni `rabbitmq_admin_password`; `data-writer` rechaza con 403 el token de `catalog`; un usuario de servicio sigue sin poder declarar colas; los 57 tests previos siguen en verde.
+  - Comprobación: suite ampliada con validación estática de montajes segregados por servicio y sondas dinámicas (`catalog-service` no ve secretos ajenos ni rabbit admin; `data-writer` rechaza 403 llamadas con `catalog_token`; usuario de servicio no puede declarar colas en RabbitMQ).
 - **S4. `docs(infra): actualizar matriz de volúmenes y secretos`**
   - Archivos: `README.md` (matriz y conteo de secretos).
 **Criterio de salida:** comprometer un servicio de dominio no entrega credenciales de otro servicio ni del broker.
