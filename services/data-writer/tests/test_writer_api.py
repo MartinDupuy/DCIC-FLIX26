@@ -134,8 +134,8 @@ def test_bulk_update_movies_success(monkeypatch):
         "items": [
             {
                 "id": oid,
-                "set": {"title": "Fixed Title", "year": 2020},
-                "unset": ["invalid_field"],
+                "set": {"title": "Fixed Title", "year": 2020, "imdb_rating": 8.5},
+                "unset": ["runtime", "imdb.rating"],
             }
         ]
     }
@@ -153,7 +153,10 @@ def test_bulk_update_movies_success(monkeypatch):
     assert update_op._filter == {"_id": ObjectId(oid)}
     assert update_op._doc["$set"]["title"] == "Fixed Title"
     assert update_op._doc["$set"]["year"] == 2020
-    assert "invalid_field" in update_op._doc["$unset"]
+    assert update_op._doc["$set"]["imdb.rating"] == 8.5
+    assert "imdb_rating" not in update_op._doc["$set"]
+    assert "runtime" in update_op._doc["$unset"]
+    assert "imdb.rating" in update_op._doc["$unset"]
 
 
 def test_bulk_update_movies_partial_error(monkeypatch):
@@ -206,6 +209,33 @@ def test_bulk_update_reviews_converts_movie_id(monkeypatch):
     set_doc = ops[0]._doc["$set"]
     assert set_doc["movie_id"] == ObjectId(movie_oid)
     assert set_doc["rating"] == 4
+
+
+def test_bulk_update_reviews_with_unset(monkeypatch):
+    """Valida que bulk_update_reviews soporte operaciones $unset para campos permitidos."""
+    mock_db = MagicMock()
+    mock_res = MagicMock()
+    mock_res.matched_count = 1
+    mock_res.modified_count = 1
+    mock_db.reviews.bulk_write.return_value = mock_res
+    monkeypatch.setattr("main.get_db", lambda: mock_db)
+
+    review_oid = str(ObjectId())
+    payload = {
+        "items": [
+            {
+                "id": review_oid,
+                "unset": ["date"],
+            }
+        ]
+    }
+    resp = client.post("/reviews/bulk-update", json=payload, headers=CLEANING_HEADERS)
+    assert resp.status_code == 200
+    ops = mock_db.reviews.bulk_write.call_args[0][0]
+    update_doc = ops[0]._doc
+    assert "$unset" in update_doc
+    assert update_doc["$unset"] == {"date": ""}
+    assert "$set" not in update_doc
 
 
 # ---------------------------------------------------------------------------

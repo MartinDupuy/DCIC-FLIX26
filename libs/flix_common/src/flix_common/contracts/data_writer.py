@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from flix_common.contracts.audit import EntityType
 from flix_common.contracts.data_reader import MAX_BATCH_SIZE
@@ -81,6 +81,9 @@ class MovieUpdateFields(BaseModel):
         return self
 
 
+ALLOWED_MOVIE_UNSET_FIELDS: set[str] = {"runtime", "imdb.rating", "imdb"}
+
+
 class BulkUpdateMovieItem(BaseModel):
     """Elemento individual de actualización de película dentro de un lote."""
 
@@ -92,6 +95,18 @@ class BulkUpdateMovieItem(BaseModel):
         default=None,
         description="Lista opcional de nombres de campos a eliminar",
     )
+
+    @field_validator("unset")
+    @classmethod
+    def validate_unset_fields(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            invalid = set(v) - ALLOWED_MOVIE_UNSET_FIELDS
+            if invalid:
+                raise ValueError(
+                    f"Campos no permitidos para unset en películas: {invalid}. "
+                    f"Permitidos: {sorted(ALLOWED_MOVIE_UNSET_FIELDS)}"
+                )
+        return v
 
 
 class BulkUpdateMoviesParams(BaseModel):
@@ -141,13 +156,40 @@ class ReviewUpdateFields(BaseModel):
         return self
 
 
+ALLOWED_REVIEW_UNSET_FIELDS: set[str] = {"date"}
+
+
 class BulkUpdateReviewItem(BaseModel):
     """Elemento individual de actualización de reseña dentro de un lote."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, description="ID único de la reseña")
-    set: ReviewUpdateFields = Field(description="Campos tipados a actualizar")
+    set: ReviewUpdateFields | None = Field(default=None, description="Campos tipados a actualizar")
+    unset: list[str] | None = Field(
+        default=None,
+        description="Lista opcional de nombres de campos a eliminar",
+    )
+
+    @field_validator("unset")
+    @classmethod
+    def validate_unset_fields(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            invalid = set(v) - ALLOWED_REVIEW_UNSET_FIELDS
+            if invalid:
+                raise ValueError(
+                    f"Campos no permitidos para unset en reseñas: {invalid}. "
+                    f"Permitidos: {sorted(ALLOWED_REVIEW_UNSET_FIELDS)}"
+                )
+        return v
+
+    @model_validator(mode="after")
+    def check_at_least_set_or_unset(self) -> "BulkUpdateReviewItem":
+        if self.set is None and not self.unset:
+            raise ValueError(
+                "Debe especificarse al menos 'set' o 'unset' en la actualización de la reseña"
+            )
+        return self
 
 
 class BulkUpdateReviewsParams(BaseModel):

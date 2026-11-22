@@ -105,29 +105,44 @@ def normalize_genres(raw_genres: Any) -> tuple[list[str], bool]:
 
 
 def normalize_imdb_rating(raw_imdb: Any) -> tuple[float | None, bool]:
-    """Normaliza la calificación IMDb a un flotante entre 0.0 y 10.0."""
-    if raw_imdb is None or raw_imdb == "":
+    """Normaliza la calificación IMDb a un flotante entre 0.0 y 10.0.
+
+    Reglas:
+    - Si no existe (None), no hay calificación y no se audita anomalía (None, False).
+    - Si viene en dict {'rating': ..., 'votes': ...}:
+      - rating ausente o vacío -> no recuperable, anómalo (None, True).
+      - 0.0 <= val <= 10.0:
+        - si era string numérico -> anómalo por tipo (val, True).
+        - si era float o int -> válido, no anómalo (val, False).
+      - 10.0 < val <= 100.0 y val != 14.5 -> escala 0-100 dividida por 10 (val / 10.0, True).
+      - centinela negativo (< 0), val == 14.5 o > 100 -> no recuperable (None, True).
+    """
+    if raw_imdb is None:
         return None, False
 
-    target_val: Any = raw_imdb
-    is_anomalous = False
-
-    # Puede venir como dict {'rating': '8.5', 'votes': 1200}
+    target_val = raw_imdb
     if isinstance(raw_imdb, dict):
-        is_anomalous = True
         target_val = raw_imdb.get("rating")
         if target_val is None or target_val == "":
             return None, True
 
+    if target_val is None or target_val == "":
+        return None, False
+
     try:
         val = float(str(target_val).strip())
-        if 0.0 <= val <= 10.0:
-            val_rounded = round(val, 1)
-            if not isinstance(raw_imdb, float) or raw_imdb != val_rounded:
-                is_anomalous = True
-            return val_rounded, is_anomalous
-        return None, True
     except (ValueError, TypeError):
+        return None, True
+
+    if 0.0 <= val <= 10.0:
+        val_rounded = round(val, 1)
+        if isinstance(target_val, str):
+            return val_rounded, True
+        return val_rounded, False
+    elif 10.0 < val <= 100.0 and val != 14.5:
+        return round(val / 10.0, 1), True
+    else:
+        # Centinela negativo (< 0), valor 14.5 o superior a 100: no recuperable
         return None, True
 
 
@@ -223,18 +238,19 @@ def clean_movie(
     raw_imdb = movie.get("imdb")
     clean_imdb, imdb_anom = normalize_imdb_rating(raw_imdb)
     if imdb_anom:
+        raw_rating_val = raw_imdb.get("rating") if isinstance(raw_imdb, dict) else raw_imdb
         if clean_imdb is not None:
             update_data["imdb_rating"] = clean_imdb
         else:
-            unset_fields.append("imdb")
+            unset_fields.append("imdb.rating")
         audits.append(
             build_audit_entry(
                 entity_type="movie",
                 entity_id=movie_id,
                 anomaly_type=AnomalyType.INVALID_RATING,
-                description=f"Normalización de rating IMDb: {raw_imdb!r} -> {clean_imdb}",
-                before={"imdb": raw_imdb},
-                after={"imdb_rating": clean_imdb},
+                description=f"Normalización de rating IMDb: {raw_rating_val!r} -> {clean_imdb}",
+                before={"imdb.rating": raw_rating_val},
+                after={"imdb.rating": clean_imdb} if clean_imdb is not None else None,
                 run_id=run_id,
             )
         )

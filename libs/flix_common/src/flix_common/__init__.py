@@ -5,6 +5,8 @@ from flix_common.client import (
     DataWriterClientError,
 )
 from flix_common.contracts import (
+    ALLOWED_MOVIE_UNSET_FIELDS,
+    ALLOWED_REVIEW_UNSET_FIELDS,
     DEFAULT_CURATION_STATE,
     MAX_BATCH_SIZE,
     ROUTE_AUDIT,
@@ -204,6 +206,8 @@ __all__ = [
     "ROUTE_AUDIT",
     "ROUTE_AUDIT_BATCH",
     "BulkWriteResult",
+    "ALLOWED_MOVIE_UNSET_FIELDS",
+    "ALLOWED_REVIEW_UNSET_FIELDS",
     "DeleteEntitiesParams",
     "DeleteResult",
     "MovieUpdateFields",

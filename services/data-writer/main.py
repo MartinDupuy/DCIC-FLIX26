@@ -251,6 +251,8 @@ def bulk_update_movies(
 
         update_doc: dict[str, Any] = {}
         set_data = item.set.model_dump(exclude_none=True)
+        if "imdb_rating" in set_data:
+            set_data["imdb.rating"] = set_data.pop("imdb_rating")
         if set_data:
             update_doc["$set"] = set_data
         if item.unset:
@@ -294,12 +296,20 @@ def bulk_update_reviews(
             except (InvalidId, TypeError):
                 filter_id = item.id
 
-        set_data = item.set.model_dump(exclude_none=True)
-        # Asegurar tipo ObjectId en movie_id si es convertible
-        if "movie_id" in set_data and ObjectId.is_valid(set_data["movie_id"]):
-            set_data["movie_id"] = ObjectId(set_data["movie_id"])
+        update_doc: dict[str, Any] = {}
+        if item.set is not None:
+            set_data = item.set.model_dump(exclude_none=True)
+            # Asegurar tipo ObjectId en movie_id si es convertible
+            if "movie_id" in set_data and ObjectId.is_valid(set_data["movie_id"]):
+                set_data["movie_id"] = ObjectId(set_data["movie_id"])
+            if set_data:
+                update_doc["$set"] = set_data
 
-        operations.append(UpdateOne({"_id": filter_id}, {"$set": set_data}))
+        if item.unset:
+            update_doc["$unset"] = {field: "" for field in item.unset}
+
+        if update_doc:
+            operations.append(UpdateOne({"_id": filter_id}, update_doc))
 
     try:
         res = db.reviews.bulk_write(operations, ordered=False)

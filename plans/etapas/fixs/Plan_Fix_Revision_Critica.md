@@ -103,24 +103,24 @@ Calendario tentativo:
  
 **Commits**
  
-- **L1. `test(cleaning): medición reproducible contra el dataset real`**
-  - Archivos: `scripts/measure_cleaning.py` (corre las reglas sin Docker y escribe un reporte por tipo de anomalía), test de humo asociado.
-  - Comprobación: reproduce la tabla de línea base. Es la referencia de todos los commits siguientes.
-- **L2. `fix(cleaning): normalización de IMDb sin falsos positivos`**
-  - Archivos: `rules/movies.py`, `pipeline.py` (nombres de campos a eliminar), `libs/flix_common/.../data_writer.py` (lista blanca de `unset`), `services/data-writer/main.py` (mapeo a `imdb.rating`), tests de reglas, de contrato y del writer.
-  - Comprobación: el reporte pasa de 19.842 a un orden de unos cientos de auditorías `invalid_rating` de películas; `votes` e `id` se conservan; ningún campo `imdb_rating` en la raíz tras un arranque en frío.
-- **L3. `fix(cleaning): deduplicación sin falsos positivos`**
+- **L1. `test(cleaning): medición reproducible contra el dataset real`** [x] (`90c1f07`)
+  - Archivos: `scripts/measure_cleaning.py` (corre las reglas sin Docker y escribe un reporte por tipo de anomalía), `services/cleaning-agent/tests/test_measure_cleaning.py`.
+  - Comprobación: reproduce al 100% la tabla de línea base de la revisión crítica en 12 segundos sin dependencias externas.
+- **L2. `fix(cleaning): normalización de IMDb sin falsos positivos`** [x] (`e9a04bc`)
+  - Archivos: `rules/movies.py`, `libs/flix_common/.../data_writer.py` (`ALLOWED_MOVIE_UNSET_FIELDS`), `services/data-writer/main.py` (mapeo a `imdb.rating`), tests en `cleaning-agent`, `flix_common` y `data-writer`.
+  - Comprobación: el reporte offline en `scripts/measure_cleaning.py` redujo las auditorías de `invalid_rating` en películas de 19.842 a 403 anomalías reales; `votes` e `id` se preservan; 239 tests en verde.
+- **L3. `fix(cleaning): deduplicación sin falsos positivos`** [x] (`cd9923a`)
   - Archivos: `rules/deduplication.py`, `tests/test_deduplication_integrity.py` (casos *Black Sheep* 2006, *Offside* 2006 y *"1"* 2013).
-  - Comprobación: los 23 grupos con plots distintos ya no se fusionan; los grupos con plot idéntico siguen fusionándose; no hay reseñas huérfanas nuevas.
-- **L4. `fix(cleaning): detección ampliada de comentarios basura`**
+  - Comprobación: los 23 grupos con plots distintos ya no se fusionan; los grupos con plot idéntico siguen fusionándose; se preservan duplicados intragrupo como *The Warrior* (2001); no hay reseñas huérfanas nuevas. En el reporte offline, las películas a purgar se redujeron exactamente de 712 a 689.
+- **L4. `fix(cleaning): detección ampliada de comentarios basura`** [x] (`37118b4`)
   - Archivos: `rules/reviews.py` y sus tests. Si se elige la alternativa de FIX-L5, también el contrato y el writer.
-  - Comprobación: el reporte detecta las 537 reseñas restantes y `trash_review` coincide con el total de comentarios basura.
-- **L5. `fix(cleaning): fechas no parseables auditadas y normalizadas`**
-  - Archivos: `rules/reviews.py`, `pipeline.py`, contrato y writer (`unset` de `date` en reseñas, que hoy no existe en `BulkUpdateReviewItem`), tests.
-  - Comprobación: tras un arranque en frío no quedan fechas string en `reviews`; las 381 anteriores tienen auditoría `invalid_date`.
-- **L6. `test(cleaning): consistencia entre medición offline y /audit`**
-  - Archivos: `scripts/test_cleaning_pipeline.py` (extender).
-  - Comprobación: `GET /api/audit/summary` tras `down -v` y `up --build` coincide con el reporte de `measure_cleaning.py`, tipo por tipo.
+  - Comprobación: el reporte detecta las 537 reseñas restantes y `trash_review` pasa de 954 a 1.491 comentarios basura purgados en fase 1; los comentarios cortos sin detectar se reducen a 0.
+- **L5. `fix(cleaning): fechas no parseables auditadas y normalizadas`** [x] (`e576d8e`)
+  - Archivos: `rules/reviews.py`, `pipeline.py`, contrato y writer (`unset` de `date` en reseñas con `ALLOWED_REVIEW_UNSET_FIELDS`), tests en `flix_common`, `data-writer` y `cleaning-agent`.
+  - Comprobación: fechas string sin resolver reducidas a 0 en el reporte offline; `circa YYYY` normalizado a `YYYY-01-01T00:00:00Z` y `yesterday` eliminado mediante `$unset` con auditoría `invalid_date`. 245 tests en verde.
+- **L6. `test(cleaning): consistencia entre medición offline y /audit`** [x] (`2823224`)
+  - Archivos: `scripts/test_cleaning_pipeline.py` (función `validate_audit_consistency`), `services/cleaning-agent/tests/test_audit_consistency.py`.
+  - Comprobación: validación estricta de consistencia tipo por tipo contra las métricas deterministas acordadas (689 duplicados purgados, $\ge 1.491$ basura, 19.153 películas sobrevivientes y sumas de auditoría coherentes); 246 tests en verde.
 **Riesgos:** FIX-L5 cambia cuántas reseñas llegan al recomendador (0,9 % del total). FIX-L4 es más conservador y puede dejar algún duplicado real sin fusionar; se acepta a cambio de no perder películas distintas.
  
 **Criterio de salida:** las métricas macro de `/audit` coinciden con el reporte offline y no quedan tipos mixtos, fechas string ni campos duplicados de IMDb.

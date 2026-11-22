@@ -26,6 +26,7 @@ from flix_common.contracts.data_writer import (
     ROUTE_REVIEWS_UPDATE_BY_FILTER,
     BulkUpdateMovieItem,
     BulkUpdateMoviesParams,
+    BulkUpdateReviewItem,
     DeleteEntitiesParams,
     MovieRepointMapping,
     MovieUpdateFields,
@@ -205,6 +206,51 @@ def test_bulk_update_movies_params_validations():
     ]
     with pytest.raises(ValidationError):
         BulkUpdateMoviesParams(items=too_many)
+
+
+def test_bulk_update_movie_item_unset_whitelist():
+    """Valida la lista blanca de campos permitidos para unset en películas."""
+    # Válidos: runtime, imdb.rating, imdb
+    item = BulkUpdateMovieItem(
+        id="m1",
+        set=MovieUpdateFields(year=2020),
+        unset=["runtime", "imdb.rating"],
+    )
+    assert item.unset == ["runtime", "imdb.rating"]
+
+    # Inválido: campo no reconocido
+    with pytest.raises(ValidationError, match="Campos no permitidos para unset"):
+        BulkUpdateMovieItem(
+            id="m1",
+            set=MovieUpdateFields(year=2020),
+            unset=["not_a_valid_field"],
+        )
+
+
+def test_bulk_update_review_item_unset():
+    """Valida la lista blanca de campos permitidos para unset en reseñas."""
+    # Válido con set y unset
+    item = BulkUpdateReviewItem(
+        id="r1",
+        set=ReviewUpdateFields(rating=4),
+        unset=["date"],
+    )
+    assert item.unset == ["date"]
+
+    # Válido sólo con unset
+    item_only_unset = BulkUpdateReviewItem(
+        id="r2",
+        unset=["date"],
+    )
+    assert item_only_unset.unset == ["date"]
+
+    # Inválido: campo no permitido en reseñas
+    with pytest.raises(ValidationError, match="Campos no permitidos para unset en reseñas"):
+        BulkUpdateReviewItem(id="r3", unset=["rating"])
+
+    # Inválido: sin set ni unset
+    with pytest.raises(ValidationError, match="Debe especificarse al menos 'set' o 'unset'"):
+        BulkUpdateReviewItem(id="r4")
 
 
 def test_review_update_fields_strict():

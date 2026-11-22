@@ -88,7 +88,11 @@ class FakeDataWriter:
         for item in params.items:
             for r in self.reader.reviews:
                 if str(r.get("_id")) == str(item.id):
-                    r.update(item.set.model_dump(exclude_none=True))
+                    if item.set:
+                        r.update(item.set.model_dump(exclude_none=True))
+                    if item.unset:
+                        for u in item.unset:
+                            r.pop(u, None)
         return BulkWriteResult(matched_count=len(params.items), modified_count=len(params.items))
 
     def repoint_reviews(self, params: RepointReviewsParams) -> RepointResult:
