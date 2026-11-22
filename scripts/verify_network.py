@@ -252,6 +252,16 @@ def main() -> int:
                 f"Puertos expuestos detectados: {ports}",
             )
 
+    # Verificación de secrets-init sin red (network_mode: none / sin redes asignadas)
+    secrets_init_cfg = services_cfg.get("secrets-init", {})
+    init_nets = set((secrets_init_cfg.get("networks") or {}).keys())
+    net_mode = secrets_init_cfg.get("network_mode")
+    suite.assert_true(
+        len(init_nets) == 0 and net_mode == "none",
+        "Servicio 'secrets-init' opera sin red (network_mode: none)",
+        f"Redes detectadas: {init_nets}, network_mode: {net_mode}",
+    )
+
     # -------------------------------------------------------------
     # 2. Descubrimiento de IPs internas de contenedores
     # -------------------------------------------------------------

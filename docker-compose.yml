@@ -20,12 +20,7 @@ services:
       - secrets_cleaning:/secrets/cleaning
       - secrets_reader:/secrets/reader
       - secrets_writer:/secrets/writer
-    networks:
-      - edge
-      - backend
-      - messaging
-      - data
-      - egress
+    network_mode: none
 
   mongo:
     image: mongo:7.0

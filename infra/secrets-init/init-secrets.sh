@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 MASTER_SECRETS_DIR="${MASTER_SECRETS_DIR:-/secrets/master}"
 mkdir -p "$MASTER_SECRETS_DIR"
@@ -30,7 +31,7 @@ for secret in $SECRETS; do
     else
         echo "[secrets-init] Generando nuevo secreto: $secret"
         openssl rand -hex 16 | tr -d '\r\n' > "$file"
-        chmod 644 "$file"
+        chmod 600 "$file"
     fi
 done
 
@@ -42,7 +43,7 @@ distribute() {
     mkdir -p "$target_dir"
     for sec in "$@"; do
         cp -f "$MASTER_SECRETS_DIR/$sec" "$target_dir/$sec"
-        chmod 644 "$target_dir/$sec"
+        chmod 600 "$target_dir/$sec"
     done
 }
 
@@ -98,7 +99,7 @@ distribute "/secrets/writer" \
 if [ -d "/run/secrets" ] && [ "${SECRETS_DIR:-/run/secrets}" = "/run/secrets" ]; then
     for secret in $SECRETS; do
         cp -f "$MASTER_SECRETS_DIR/$secret" "/run/secrets/$secret"
-        chmod 644 "/run/secrets/$secret"
+        chmod 600 "/run/secrets/$secret"
     done
 fi
 

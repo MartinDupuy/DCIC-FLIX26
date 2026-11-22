@@ -216,9 +216,9 @@ Calendario tentativo:
 - **S1. `feat(infra): secretos segmentados por servicio`** [x]
   - Archivos: `infra/secrets-init/init-secrets.sh`, `docker-compose.yml` (volúmenes y montajes), contenedores que montaban `secrets_data`.
   - Comprobación: `init-secrets.sh` genera secretos maestros en volumen dedicado `secrets_master` y distribuye únicamente los secretos requeridos a los 10 volúmenes nombrados segmentados (`secrets_mongo`, `secrets_rabbitmq`, `secrets_broker_init`, `secrets_catalog`, `secrets_recommender`, `secrets_user`, `secrets_llm`, `secrets_cleaning`, `secrets_reader`, `secrets_writer`), montados en `/run/secrets:ro`. Validado con `docker compose config`.
-- **S2. `fix(infra): secrets-init sin red y permisos estrictos`**
+- **S2. `fix(infra): secrets-init sin red y permisos estrictos`** [x]
   - Archivos: `docker-compose.yml`, `init-secrets.sh`, `scripts/verify_network.py` (expectativas estáticas).
-  - Comprobación: la suite estática ya no lista `secrets-init` en ninguna red.
+  - Comprobación: `secrets-init` configurado con `network_mode: none`; `init-secrets.sh` aplica `chmod 600` estricto con `umask 077`; `verify_network.py` valida estáticamente que `secrets-init` opera sin redes.
 - **S3. `test(infra): verificación de segregación de secretos`**
   - Archivos: `scripts/verify_network.py`.
   - Comprobación: `catalog-service` no ve `cleaning_agent_token` ni `rabbitmq_admin_password`; `data-writer` rechaza con 403 el token de `catalog`; un usuario de servicio sigue sin poder declarar colas; los 57 tests previos siguen en verde.
