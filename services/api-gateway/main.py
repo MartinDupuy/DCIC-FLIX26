@@ -288,28 +288,6 @@ async def get_genres(client: HttpClientDep) -> Response:
     return await forward_catalog_request(client, "/genres")
 
 
-@app.post("/api/dev/simulate-cold-start")
-async def post_simulate_cold_start(
-    client: HttpClientDep,
-    step_delay_seconds: float = Query(default=2.5, ge=0.5, le=10.0),
-) -> Response:
-    url = (
-        f"{CATALOG_URL.rstrip('/')}/dev/simulate-cold-start?step_delay_seconds={step_delay_seconds}"
-    )
-    try:
-        resp = await client.post(url)
-        return Response(
-            content=resp.content,
-            status_code=resp.status_code,
-            media_type="application/json",
-        )
-    except (httpx.RequestError, OSError) as e:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Error al conectar con catalog-service: {e}",
-        ) from e
-
-
 @app.get("/")
 def root():
     return {"service": SERVICE_NAME, "status": "running"}

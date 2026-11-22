@@ -364,3 +364,10 @@ def test_get_audit_details_sanitizes_emails():
         assert data["has_more"] is True
     finally:
         app.dependency_overrides.clear()
+
+
+def test_simulate_cold_start_removed_404():
+    """El endpoint /dev/simulate-cold-start fue removido y responde 404."""
+    response = client.post("/dev/simulate-cold-start")
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
