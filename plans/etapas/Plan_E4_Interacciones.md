@@ -119,7 +119,7 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - Permisos de `user_service` y `data_writer` configurados en `init-broker.sh`.
   - Tests de contratos y constantes en `libs/flix_common` pasando al 100%.
 
-### C2. `feat(user-service): usuarios e historial`
+### C2. `feat(user-service): usuarios e historial` [x]
 - **Archivos:** `services/user-service/` (aplicación FastAPI, cliente del reader, `Dockerfile`), lectura de usuarios e historial en `data-reader` si falta, `docker-compose.yml`.
 - **Contenido:** `GET /users` con búsqueda y paginación, `GET /users/{user_id}` y `GET /users/{user_id}/reviews`. Caché de la lista de usuarios. `/health` verificando `data-reader` y RabbitMQ.
 - **Decisiones que implementa:** E4-P5.

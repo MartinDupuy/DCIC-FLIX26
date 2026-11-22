@@ -1,3 +1,4 @@
 fastapi==0.165.0
 uvicorn==0.54.0
 aio-pika==9.6.2
+pydantic==2.14.4
