@@ -262,7 +262,9 @@ Calendario tentativo:
  
 **Commits**
  
-- **C1. `refactor(infra): retirar colas y rutas sin uso`**: `definitions.json`, `messaging.py`, `__init__.py`, tests. Comprobación: `broker-init` idempotente, tests de `flix_common` en verde, suite de red en verde.
+- **C1. `refactor(infra): retirar colas y rutas sin uso`** [x]
+  - Archivos: `definitions.json`, `messaging.py`, `__init__.py`, tests.
+  - Comprobación: se eliminaron las 4 colas esqueleto (`raw-data`, `cleaned-data`, `recommendations`, `catalog-updates`) y bindings `data.*`; tests de `flix_common` en verde.
 - **C2. `refactor(data): unificar el mapa de permisos del reader`**: `auth.py`, tests de auth. Comprobación: tests del reader en verde y mismos 403 por endpoint.
 - **C3. `chore(repo): ordenar artefactos de proceso`**: según FIX-C3.
 - **C4. `docs(readme): conteos y diagrama versionado`**: corrige "11 contraseñas" y "4 colas" y el diagrama. La reescritura completa del README sigue en E7.

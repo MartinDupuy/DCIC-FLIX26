@@ -9,18 +9,6 @@ EXCHANGE_SYSTEM_EVENTS = "system.events"
 EXCHANGE_INTERACTIONS = "interactions"
 EXCHANGE_LLM = "llm"
 
-# Colas estándar del esqueleto
-QUEUE_RAW_DATA = "raw-data"
-QUEUE_CLEANED_DATA = "cleaned-data"
-QUEUE_RECOMMENDATIONS = "recommendations"
-QUEUE_CATALOG_UPDATES = "catalog-updates"
-
-# Routing keys estándar del esqueleto
-ROUTING_KEY_RAW_DATA = "data.raw"
-ROUTING_KEY_CLEANED_DATA = "data.cleaned"
-ROUTING_KEY_RECOMMENDATIONS = "data.recommendations"
-ROUTING_KEY_CATALOG_UPDATES = "data.catalog"
-
 # Colas del canal de imputación LLM (D5)
 QUEUE_LLM_REQUESTS = "llm.requests"
 QUEUE_LLM_RESPONSES = "llm.responses"
