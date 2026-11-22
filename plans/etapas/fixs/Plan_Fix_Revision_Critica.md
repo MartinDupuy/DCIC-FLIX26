@@ -222,8 +222,8 @@ Calendario tentativo:
 - **S3. `test(infra): verificación de segregación de secretos`** [x]
   - Archivos: `scripts/verify_network.py`.
   - Comprobación: suite ampliada con validación estática de montajes segregados por servicio y sondas dinámicas (`catalog-service` no ve secretos ajenos ni rabbit admin; `data-writer` rechaza 403 llamadas con `catalog_token`; usuario de servicio no puede declarar colas en RabbitMQ).
-- **S4. `docs(infra): actualizar matriz de volúmenes y secretos`**
-  - Archivos: `README.md` (matriz y conteo de secretos).
+- **S4. `docs(infra): actualizar matriz de volúmenes y secretos`** [x]
+  - Archivos: `README.md` (matriz de servicios/redes/volúmenes y conteo de 14 secretos en volumen maestro `secrets_master`).
 **Criterio de salida:** comprometer un servicio de dominio no entrega credenciales de otro servicio ni del broker.
  
 ---
