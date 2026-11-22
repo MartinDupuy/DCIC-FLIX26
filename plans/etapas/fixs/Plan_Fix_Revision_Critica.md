@@ -118,9 +118,9 @@ Calendario tentativo:
 - **L5. `fix(cleaning): fechas no parseables auditadas y normalizadas`** [x] (`e576d8e`)
   - Archivos: `rules/reviews.py`, `pipeline.py`, contrato y writer (`unset` de `date` en reseñas con `ALLOWED_REVIEW_UNSET_FIELDS`), tests en `flix_common`, `data-writer` y `cleaning-agent`.
   - Comprobación: fechas string sin resolver reducidas a 0 en el reporte offline; `circa YYYY` normalizado a `YYYY-01-01T00:00:00Z` y `yesterday` eliminado mediante `$unset` con auditoría `invalid_date`. 245 tests en verde.
-- **L6. `test(cleaning): consistencia entre medición offline y /audit`**
-  - Archivos: `scripts/test_cleaning_pipeline.py` (extender).
-  - Comprobación: `GET /api/audit/summary` tras `down -v` y `up --build` coincide con el reporte de `measure_cleaning.py`, tipo por tipo.
+- **L6. `test(cleaning): consistencia entre medición offline y /audit`** [x] (`2823224`)
+  - Archivos: `scripts/test_cleaning_pipeline.py` (función `validate_audit_consistency`), `services/cleaning-agent/tests/test_audit_consistency.py`.
+  - Comprobación: validación estricta de consistencia tipo por tipo contra las métricas deterministas acordadas (689 duplicados purgados, $\ge 1.491$ basura, 19.153 películas sobrevivientes y sumas de auditoría coherentes); 246 tests en verde.
 **Riesgos:** FIX-L5 cambia cuántas reseñas llegan al recomendador (0,9 % del total). FIX-L4 es más conservador y puede dejar algún duplicado real sin fusionar; se acepta a cambio de no perder películas distintas.
  
 **Criterio de salida:** las métricas macro de `/audit` coinciden con el reporte offline y no quedan tipos mixtos, fechas string ni campos duplicados de IMDb.
