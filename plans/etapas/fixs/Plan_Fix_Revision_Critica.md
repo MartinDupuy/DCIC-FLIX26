@@ -106,9 +106,9 @@ Calendario tentativo:
 - **L1. `test(cleaning): medición reproducible contra el dataset real`** [x] (`90c1f07`)
   - Archivos: `scripts/measure_cleaning.py` (corre las reglas sin Docker y escribe un reporte por tipo de anomalía), `services/cleaning-agent/tests/test_measure_cleaning.py`.
   - Comprobación: reproduce al 100% la tabla de línea base de la revisión crítica en 12 segundos sin dependencias externas.
-- **L2. `fix(cleaning): normalización de IMDb sin falsos positivos`**
-  - Archivos: `rules/movies.py`, `pipeline.py` (nombres de campos a eliminar), `libs/flix_common/.../data_writer.py` (lista blanca de `unset`), `services/data-writer/main.py` (mapeo a `imdb.rating`), tests de reglas, de contrato y del writer.
-  - Comprobación: el reporte pasa de 19.842 a un orden de unos cientos de auditorías `invalid_rating` de películas; `votes` e `id` se conservan; ningún campo `imdb_rating` en la raíz tras un arranque en frío.
+- **L2. `fix(cleaning): normalización de IMDb sin falsos positivos`** [x] (`e9a04bc`)
+  - Archivos: `rules/movies.py`, `libs/flix_common/.../data_writer.py` (`ALLOWED_MOVIE_UNSET_FIELDS`), `services/data-writer/main.py` (mapeo a `imdb.rating`), tests en `cleaning-agent`, `flix_common` y `data-writer`.
+  - Comprobación: el reporte offline en `scripts/measure_cleaning.py` redujo las auditorías de `invalid_rating` en películas de 19.842 a 403 anomalías reales; `votes` e `id` se preservan; 239 tests en verde.
 - **L3. `fix(cleaning): deduplicación sin falsos positivos`**
   - Archivos: `rules/deduplication.py`, `tests/test_deduplication_integrity.py` (casos *Black Sheep* 2006, *Offside* 2006 y *"1"* 2013).
   - Comprobación: los 23 grupos con plots distintos ya no se fusionan; los grupos con plot idéntico siguen fusionándose; no hay reseñas huérfanas nuevas.
