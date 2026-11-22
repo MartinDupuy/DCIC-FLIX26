@@ -364,4 +364,3 @@ def test_get_audit_details_sanitizes_emails():
         assert data["has_more"] is True
     finally:
         app.dependency_overrides.clear()
-

@@ -40,7 +40,7 @@ def normalize_year(raw_year: Any) -> tuple[int | None, bool]:
     if match:
         extracted = int(match.group(1))
         if YEAR_MIN <= extracted <= YEAR_MAX:
-            is_anomalous = (raw_year != extracted)
+            is_anomalous = raw_year != extracted
             return extracted, is_anomalous
 
     return None, True
@@ -137,8 +137,8 @@ def clean_movie(
 ) -> tuple[MovieUpdateFields | None, list[str] | None, list[AuditEntry]]:
     """Aplica las reglas determinísticas a una película y genera las entradas de auditoría.
 
-    Devuelve (campos_a_actualizar, campos_a_eliminar, entradas_de_auditoria). Si ningún campo requirió
-    cambio, campos_a_actualizar es None y la lista de auditoría es vacía.
+    Devuelve (campos_a_actualizar, campos_a_eliminar, entradas_de_auditoria). Si ningún campo
+    requirió cambio, campos_a_actualizar es None y la lista de auditoría es vacía.
     """
     movie_id = str(movie.get("_id") or movie.get("id"))
     audits: list[AuditEntry] = []
@@ -209,7 +209,10 @@ def clean_movie(
                 entity_type="movie",
                 entity_id=movie_id,
                 anomaly_type=AnomalyType.UNFORMATTED_GENRES,
-                description=f"Homogeneización de géneros a lista estandarizada: {raw_genres!r} -> {clean_genres}",
+                description=(
+                    "Homogeneización de géneros a lista estandarizada: "
+                    f"{raw_genres!r} -> {clean_genres}"
+                ),
                 before={"genres": raw_genres},
                 after={"genres": clean_genres},
                 run_id=run_id,

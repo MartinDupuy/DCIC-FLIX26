@@ -167,7 +167,7 @@ def get_cached_users(
     db: Database,
     time_fn: Callable[[], float] = time.time,
 ) -> list[UserSummary]:
-    """Obtiene los usuarios agrupados desde MongoDB con caché en memoria (TTL 60s) y doble chequeo."""
+    """Obtiene usuarios desde MongoDB con caché en memoria (TTL 60s) y doble chequeo."""
     global _users_cache, _users_cache_time
     now = time_fn()
     if _users_cache is None or (now - _users_cache_time) > USERS_CACHE_TTL:
@@ -214,7 +214,7 @@ def get_cached_genres(
     db: Database,
     time_fn: Callable[[], float] = time.time,
 ) -> list[str]:
-    """Obtiene géneros únicos ordenados alfabéticamente con caché en memoria (TTL 60s) y doble chequeo."""
+    """Obtiene géneros únicos ordenados alfabéticamente con caché (TTL 60s) y doble chequeo."""
     global _genres_cache, _genres_cache_time
     now = time_fn()
     if _genres_cache is None or (now - _genres_cache_time) > GENRES_CACHE_TTL:
@@ -252,7 +252,7 @@ def get_cached_audit_summary(
     db: Database,
     time_fn: Callable[[], float] = time.time,
 ) -> AuditSummaryResponse:
-    """Calcula el resumen de auditoría mediante un único camino ($group sobre audit_log y conteo vivo)."""
+    """Calcula resumen de auditoría mediante un camino único ($group sobre audit_log)."""
     global _audit_summary_cache, _audit_summary_cache_time
     now = time_fn()
     if _audit_summary_cache is None or (now - _audit_summary_cache_time) > AUDIT_CACHE_TTL:
@@ -360,10 +360,7 @@ app = FastAPI(
 @app.get("/health", response_model=HealthCheckResponse)
 def health(response: Response) -> HealthCheckResponse:
     mongo_status = check_mongo()
-    is_healthy = (
-        mongo_status.get("status") == "connected"
-        and mongo_status.get("role") == "read"
-    )
+    is_healthy = mongo_status.get("status") == "connected" and mongo_status.get("role") == "read"
 
     current_status = HealthStatus.HEALTHY if is_healthy else HealthStatus.UNHEALTHY
     if not is_healthy:
@@ -468,11 +465,7 @@ def get_movies(
         query["_id"] = {"$gt": after_id}
 
     # Leer limit + 1 para saber si hay siguiente página
-    raw_docs = list(
-        db.movies.find(query, MOVIE_SUMMARY_PROJECTION)
-        .sort("_id", 1)
-        .limit(limit + 1)
-    )
+    raw_docs = list(db.movies.find(query, MOVIE_SUMMARY_PROJECTION).sort("_id", 1).limit(limit + 1))
 
     has_more = len(raw_docs) > limit
     results_docs = raw_docs[:limit]
@@ -714,12 +707,7 @@ def get_reviews_by_user(
     query = {"user_id": user_id}
     total = db.reviews.count_documents(query)
     skip = (page - 1) * page_size
-    cursor = (
-        db.reviews.find(query)
-        .sort([("date", -1), ("_id", 1)])
-        .skip(skip)
-        .limit(page_size)
-    )
+    cursor = db.reviews.find(query).sort([("date", -1), ("_id", 1)]).skip(skip).limit(page_size)
 
     items: list[ReviewItem] = []
     for d in cursor:
@@ -796,7 +784,7 @@ def get_user_by_id(
 def get_curation_state(
     caller: str = Depends(require_caller(*SCOPE_CURATION_STATE)),
 ) -> CurationState:
-    """Consulta el singleton curation_state. Devuelve default si no existe y 503 si Mongo no responde."""
+    """Consulta curation_state. Devuelve default si no existe y 503 si Mongo no responde."""
     db = get_db()
     try:
         doc = db.curation_state.find_one({"_id": "curation"})

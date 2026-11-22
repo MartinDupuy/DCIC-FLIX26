@@ -2,8 +2,6 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-import pika
-import pika.exceptions
 from auth import load_cleaning_agent_token, require_cleaning_agent
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -33,6 +31,7 @@ from flix_common.contracts.data_writer import (
 )
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
+from flix_common.rabbitmq import check_rabbitmq_health
 from flix_common.secrets import load_secret
 from pymongo import MongoClient, UpdateOne
 from pymongo.database import Database
@@ -193,27 +192,15 @@ def check_mongo() -> dict[str, Any]:
 def check_rabbitmq() -> dict[str, Any]:
     try:
         rabbit_pass = load_secret("data_writer_password")
-        credentials = pika.PlainCredentials(RABBITMQ_USER, rabbit_pass)
-        parameters = pika.ConnectionParameters(
-            host=RABBITMQ_HOST,
-            port=RABBITMQ_PORT,
-            credentials=credentials,
-            connection_attempts=2,
-            retry_delay=1,
-            socket_timeout=2,
-        )
-        connection = pika.BlockingConnection(parameters)
-        connection.close()
-        return {
-            "status": "connected",
-            "user": RABBITMQ_USER,
-        }
-    except (pika.exceptions.AMQPError, OSError) as e:
-        logger.error(f"Error al conectar con RabbitMQ: {e}")
-        return {
-            "status": "disconnected",
-            "error": str(e),
-        }
+    except Exception as e:
+        logger.error(f"Error al obtener credenciales de RabbitMQ: {e}")
+        return {"status": "disconnected", "error": str(e)}
+    return check_rabbitmq_health(
+        user=RABBITMQ_USER,
+        password=rabbit_pass,
+        host=RABBITMQ_HOST,
+        port=RABBITMQ_PORT,
+    )
 
 
 @app.get("/health", response_model=HealthCheckResponse)
@@ -416,7 +403,7 @@ def update_curation_state(
         logger.warning("Intento rechazado de revertir curación completed=True a completed=False")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="No se puede revertir un estado de curación ya completado (protección de warm start)",
+            detail="No se puede revertir un estado ya completado (protección warm start)",
         )
 
     data = state.model_dump()

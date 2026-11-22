@@ -1,8 +1,6 @@
 import json
 
 import pytest
-from pydantic import ValidationError
-
 from flix_common.contracts.lifecycle import (
     CleaningDoneEvent,
     CleaningDonePayload,
@@ -23,6 +21,7 @@ from flix_common.messaging import (
     RK_REVIEW_PERSISTED,
     BaseMessage,
 )
+from pydantic import ValidationError
 
 
 def test_cleaning_progress_event_validation():
@@ -46,9 +45,7 @@ def test_cleaning_progress_event_validation():
 
 
 def test_cleaning_progress_event_json_roundtrip():
-    payload = CleaningProgressPayload(
-        phase="years", progress_pct=45.0, detail="Normalizando años"
-    )
+    payload = CleaningProgressPayload(phase="years", progress_pct=45.0, detail="Normalizando años")
     event = CleaningProgressEvent(payload=payload)
 
     json_str = event.model_dump_json()

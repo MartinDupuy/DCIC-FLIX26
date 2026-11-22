@@ -61,7 +61,9 @@ def test_endpoint_invalid_token():
         ("cleaning_agent", 403, 200),
     ],
 )
-def test_rbac_table_users_and_audit(monkeypatch, caller, expected_users_status, expected_audit_status):
+def test_rbac_table_users_and_audit(
+    monkeypatch, caller, expected_users_status, expected_audit_status
+):
     # Mock base para que si pasa el auth retorne algo válido
     class FakeCol:
         def aggregate(self, pipeline, **kwargs):
@@ -101,13 +103,15 @@ def test_rbac_table_users_and_audit(monkeypatch, caller, expected_users_status, 
     # Probar /users
     resp_users = client.get("/users", headers=headers)
     assert resp_users.status_code == expected_users_status, (
-        f"Caller '{caller}' esperado {expected_users_status} en /users, obtuvo {resp_users.status_code}"
+        f"Caller '{caller}' esperado {expected_users_status} en /users, "
+        f"obtuvo {resp_users.status_code}"
     )
 
     # Probar /audit/summary
     resp_audit = client.get("/audit/summary", headers=headers)
     assert resp_audit.status_code == expected_audit_status, (
-        f"Caller '{caller}' esperado {expected_audit_status} en /audit/summary, obtuvo {resp_audit.status_code}"
+        f"Caller '{caller}' esperado {expected_audit_status} en /audit/summary, "
+        f"obtuvo {resp_audit.status_code}"
     )
 
 
@@ -156,9 +160,7 @@ def test_check_mongo_healthy_read_role(monkeypatch):
             if cmd == "connectionStatus":
                 return {
                     "authInfo": {
-                        "authenticatedUserRoles": [
-                            {"role": "read", "db": "peliculas-proyectos"}
-                        ]
+                        "authenticatedUserRoles": [{"role": "read", "db": "peliculas-proyectos"}]
                     }
                 }
             return {}
@@ -205,4 +207,3 @@ def test_check_mongo_degraded_readwrite_role(monkeypatch):
     assert res["role"] == "readWrite"
     assert "error" in res
     assert insert_called is False
-

@@ -24,7 +24,7 @@ logger = setup_logger("cleaning-llm-orchestrator")
 
 
 class LlmImputationOrchestrator:
-    """Orquesta la comunicación con llm-service y aplica fallback léxico ante cualquier contingencia."""
+    """Orquesta la comunicación con llm-service y aplica fallback léxico ante contingencias."""
 
     def __init__(
         self,
@@ -62,7 +62,9 @@ class LlmImputationOrchestrator:
         results: list[tuple[str, int, str, str]] = []
         for rev_id, text in reviews_map.items():
             rating, just = classify_sentiment_lexical(text)
-            logger.info(f"Fallback léxico aplicado a reseña {rev_id} ({reason_desc}): rating={rating}")
+            logger.info(
+                f"Fallback léxico aplicado a reseña {rev_id} ({reason_desc}): rating={rating}"
+            )
             results.append((rev_id, rating, just, "fallback"))
         return results
 
@@ -75,7 +77,8 @@ class LlmImputationOrchestrator:
 
         Devuelve:
         list[tuple[review_id, rating, justification, method]]
-        donde method es 'llm' si fue inferido por Gemini o 'fallback' si se usó el clasificador local.
+        donde method es 'llm' si fue inferido por Gemini o 'fallback' si se usó el
+        clasificador local.
         """
         if not reviews:
             return []
@@ -126,9 +129,14 @@ class LlmImputationOrchestrator:
         try:
             assert self.exchange is not None
             await self.exchange.publish(out_msg, routing_key=QUEUE_LLM_REQUESTS)
-            logger.info(f"Lote {batch_id} ({len(items_for_llm)} reseñas) publicado a {QUEUE_LLM_REQUESTS}")
+            logger.info(
+                f"Lote {batch_id} ({len(items_for_llm)} reseñas) publicado a {QUEUE_LLM_REQUESTS}"
+            )
         except (aio_pika.exceptions.AMQPError, OSError, RuntimeError) as e:
-            logger.error(f"Fallo al publicar lote {batch_id} en {QUEUE_LLM_REQUESTS}: {e}. Aplicando fallback.")
+            logger.error(
+                f"Fallo al publicar lote {batch_id} en {QUEUE_LLM_REQUESTS}: {e}. "
+                "Aplicando fallback."
+            )
             return self._fallback_for_batch(reviews_map, reason_desc="fallo al publicar en broker")
 
         # 2. Esperar respuesta correlacionada en llm.responses
@@ -152,7 +160,8 @@ class LlmImputationOrchestrator:
                         typed_resp = LlmImputationResponse.model_validate(resp_data)
                         logger.info(
                             f"Respuesta recibida para {batch_id}: "
-                            f"{len(typed_resp.payload.results)} exitosos, {len(typed_resp.payload.failed)} fallidos."
+                            f"{len(typed_resp.payload.results)} exitosos, "
+                            f"{len(typed_resp.payload.failed)} fallidos."
                         )
 
                         results: list[tuple[str, int, str, str]] = []
@@ -161,24 +170,32 @@ class LlmImputationOrchestrator:
                         # Éxitos del LLM
                         for res in typed_resp.payload.results:
                             if 1 <= res.rating <= 5:
-                                results.append((res.review_id, res.rating, res.justification, "llm"))
+                                results.append(
+                                    (res.review_id, res.rating, res.justification, "llm")
+                                )
                                 processed_ids.add(res.review_id)
                             else:
                                 # Rating fuera de rango recibido del modelo -> fallback
-                                rating, just = classify_sentiment_lexical(reviews_map.get(res.review_id, ""))
+                                rating, just = classify_sentiment_lexical(
+                                    reviews_map.get(res.review_id, "")
+                                )
                                 results.append((res.review_id, rating, just, "fallback"))
                                 processed_ids.add(res.review_id)
 
                         # Fallos del LLM (RATE_LIMITED, PROVIDER_ERROR, UNPARSEABLE, etc.)
                         for fail in typed_resp.payload.failed:
-                            rating, just = classify_sentiment_lexical(reviews_map.get(fail.review_id, ""))
+                            rating, just = classify_sentiment_lexical(
+                                reviews_map.get(fail.review_id, "")
+                            )
                             results.append((fail.review_id, rating, just, "fallback"))
                             processed_ids.add(fail.review_id)
 
                         # Reseñas omitidas por el modelo
                         for rev_id in reviews_map:
                             if rev_id not in processed_ids:
-                                rating, just = classify_sentiment_lexical(reviews_map.get(rev_id, ""))
+                                rating, just = classify_sentiment_lexical(
+                                    reviews_map.get(rev_id, "")
+                                )
                                 results.append((rev_id, rating, just, "fallback"))
 
                         return results
@@ -190,8 +207,12 @@ class LlmImputationOrchestrator:
                         break
 
         except (aio_pika.exceptions.AMQPError, OSError, TimeoutError, RuntimeError) as e:
-            logger.warning(f"Excepción al consumir respuesta de {batch_id}: {e}. Aplicando fallback.")
+            logger.warning(
+                f"Excepción al consumir respuesta de {batch_id}: {e}. Aplicando fallback."
+            )
 
         # Si llegó aquí es porque expiró el timeout o falló el consumo
-        logger.warning(f"Timeout o error en lote {batch_id} tras {timeout_sec}s. Aplicando fallback léxico.")
+        logger.warning(
+            f"Timeout o error en lote {batch_id} tras {timeout_sec}s. Aplicando fallback léxico."
+        )
         return self._fallback_for_batch(reviews_map, reason_desc="timeout de respuesta LLM")

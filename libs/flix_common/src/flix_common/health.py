@@ -15,9 +15,7 @@ class HealthCheckResponse(BaseModel):
     service: str
     status: HealthStatus = HealthStatus.HEALTHY
     details: dict[str, Any] = Field(default_factory=dict)
-    timestamp: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc)
-    )
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 def create_health_response(

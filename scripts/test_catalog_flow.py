@@ -102,7 +102,10 @@ def main() -> int:
     if not search_items:
         print("[FAIL] No se recuperaron películas para la búsqueda 'The'.")
         return 1
-    print(f"[OK] Búsqueda completada: {len(search_items)} resultados para 'The' (total={search_data.get('total')}).")
+    print(
+        f"[OK] Búsqueda completada: {len(search_items)} resultados para 'The' "
+        f"(total={search_data.get('total')})."
+    )
 
     # 6. Ficha de detalle
     print(f"\n6. Verificando ficha de detalle (/api/movies/{movie_id})...")
@@ -110,11 +113,16 @@ def main() -> int:
     if status_code != 200 or not isinstance(detail, dict):
         print(f"[FAIL] Detalle de película {movie_id} retornó {status_code}: {detail}")
         return 1
-    print(f"[OK] Detalle recuperado: '{detail.get('title')}', año={detail.get('year')}, director={detail.get('directors')}")
+    print(
+        f"[OK] Detalle recuperado: '{detail.get('title')}', año={detail.get('year')}, "
+        f"director={detail.get('directors')}"
+    )
 
     # 7. Críticas de la audiencia
     print(f"\n7. Verificando críticas de la audiencia (/api/movies/{movie_id}/reviews)...")
-    status_code, reviews_data = get_json(f"{base_url}/movies/{movie_id}/reviews?page=1&page_size=10&sort_by=date&sort_dir=desc")
+    status_code, reviews_data = get_json(
+        f"{base_url}/movies/{movie_id}/reviews?page=1&page_size=10&sort_by=date&sort_dir=desc"
+    )
     if status_code != 200 or not isinstance(reviews_data, dict):
         print(f"[FAIL] Críticas retornaron {status_code}: {reviews_data}")
         return 1
@@ -123,7 +131,10 @@ def main() -> int:
         if "user_email" in r:
             print("[FAIL] Violación de privacidad: 'user_email' expuesto en la respuesta pública.")
             return 1
-    print(f"[OK] Consulta de críticas exitosa (total={reviews_data.get('total')}). Privacidad de email preservada.")
+    print(
+        f"[OK] Consulta de críticas exitosa (total={reviews_data.get('total')}). "
+        f"Privacidad de email preservada."
+    )
 
     # 8. Mapeo de errores 404
     print("\n8. Verificando respuesta 404 para película inexistente...")

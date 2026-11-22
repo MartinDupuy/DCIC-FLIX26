@@ -43,6 +43,7 @@ def test_health_unhealthy_when_service_fails():
     try:
         # Reset cache
         import main
+
         main._cache_timestamp = 0.0
 
         response = client.get("/health")
@@ -75,6 +76,7 @@ def test_api_status():
     app.dependency_overrides[get_http_client] = lambda: mock_client
     try:
         import main
+
         main._cache_timestamp = 0.0
 
         response = client.get("/api/status")
@@ -103,6 +105,7 @@ def test_api_status_catalog_unreachable():
     app.dependency_overrides[get_http_client] = lambda: mock_client
     try:
         import main
+
         main._cache_timestamp = 0.0
 
         response = client.get("/api/status")

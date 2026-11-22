@@ -106,9 +106,7 @@ class LlmImputationResponsePayload(BaseModel):
 
         overlap = set(result_ids).intersection(set(failed_ids))
         if overlap:
-            raise ValueError(
-                f"review_ids presentes en ambas listas (éxito y fallo): {overlap}"
-            )
+            raise ValueError(f"review_ids presentes en ambas listas (éxito y fallo): {overlap}")
 
         return self
 
@@ -140,6 +138,4 @@ class LlmBatchErrorResponse(BaseModel):
     batch_id: str
     success: bool = False
     error: LlmBatchError
-    timestamp: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc)
-    )
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -1,13 +1,12 @@
 from datetime import datetime, timezone
 
 import pytest
-from pydantic import ValidationError
-
 from flix_common.contracts.state import (
     PROGRESS_MILESTONES,
     SystemPhase,
     SystemState,
 )
+from pydantic import ValidationError
 
 
 def test_system_phase_enum_values():

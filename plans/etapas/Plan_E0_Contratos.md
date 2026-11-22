@@ -95,22 +95,27 @@ Se organizan en módulos nuevos bajo `flix_common/`:
 
 ```python
 # Constantes de timeout
-RPC_TIMEOUT_DEFAULT = 10       # segundos
-RPC_TIMEOUT_BULK = 30          # segundos
+RPC_TIMEOUT_DEFAULT = 10  # segundos
+RPC_TIMEOUT_BULK = 30  # segundos
+
 
 class RpcError(BaseModel):
-    code: str                  # NOT_FOUND, TIMEOUT, INTERNAL, VALIDATION_ERROR
+    code: str  # NOT_FOUND, TIMEOUT, INTERNAL, VALIDATION_ERROR
     detail: str
+
 
 class RpcRequest(BaseMessage):
     """Petición RPC genérica. Extiende BaseMessage con correlation_id y reply_to."""
-    correlation_id: str        # UUID, para correlacionar respuesta
-    reply_to: str              # cola donde espera la respuesta
-    operation: str             # nombre de la operación (ej: "get_movies")
+
+    correlation_id: str  # UUID, para correlacionar respuesta
+    reply_to: str  # cola donde espera la respuesta
+    operation: str  # nombre de la operación (ej: "get_movies")
     # payload heredado de BaseMessage contiene los parámetros
+
 
 class RpcResponse(BaseModel):
     """Respuesta RPC genérica."""
+
     correlation_id: str
     success: bool
     data: dict[str, Any] | list[Any] | None = None
@@ -123,7 +128,8 @@ class RpcResponse(BaseModel):
 ```python
 class PaginationParams(BaseModel):
     page: int = 1
-    page_size: int = 50        # máx 200
+    page_size: int = 50  # máx 200
+
 
 class MovieFilter(BaseModel):
     genre: str | None = None
@@ -131,35 +137,38 @@ class MovieFilter(BaseModel):
     year_min: int | None = None
     year_max: int | None = None
 
+
 # Operaciones (valor del campo "operation" en RpcRequest)
-OP_GET_MOVIES = "get_movies"              # payload: MovieFilter + PaginationParams
-OP_GET_MOVIE_BY_ID = "get_movie_by_id"    # payload: {"movie_id": str}
-OP_GET_REVIEWS = "get_reviews"            # payload: {"movie_id": str} + PaginationParams
+OP_GET_MOVIES = "get_movies"  # payload: MovieFilter + PaginationParams
+OP_GET_MOVIE_BY_ID = "get_movie_by_id"  # payload: {"movie_id": str}
+OP_GET_REVIEWS = "get_reviews"  # payload: {"movie_id": str} + PaginationParams
 OP_GET_REVIEWS_BY_USER = "get_reviews_by_user"  # payload: {"user_id": str} + PaginationParams
-OP_GET_USERS = "get_users"                # payload: PaginationParams
-OP_GET_USER_BY_ID = "get_user_by_id"      # payload: {"user_id": str}
-OP_GET_CURATION_STATE = "get_curation_state"    # payload: {}
-OP_GET_AUDIT_SUMMARY = "get_audit_summary"      # payload: {}
-OP_GET_AUDIT_DETAILS = "get_audit_details"      # payload: {"anomaly_type": str | None} + PaginationParams
+OP_GET_USERS = "get_users"  # payload: PaginationParams
+OP_GET_USER_BY_ID = "get_user_by_id"  # payload: {"user_id": str}
+OP_GET_CURATION_STATE = "get_curation_state"  # payload: {}
+OP_GET_AUDIT_SUMMARY = "get_audit_summary"  # payload: {}
+OP_GET_AUDIT_DETAILS = (
+    "get_audit_details"  # payload: {"anomaly_type": str | None} + PaginationParams
+)
 OP_GET_MOVIES_BATCH = "get_movies_batch"  # payload: {"movie_ids": list[str]}
 OP_GET_REVIEWS_BATCH = "get_reviews_batch"  # payload: {"filter": dict} + PaginationParams
-OP_COUNT_MOVIES = "count_movies"          # payload: MovieFilter
-OP_COUNT_REVIEWS = "count_reviews"        # payload: {"movie_id": str | None}
-OP_GET_GENRES = "get_genres"              # payload: {} → lista de géneros únicos
+OP_COUNT_MOVIES = "count_movies"  # payload: MovieFilter
+OP_COUNT_REVIEWS = "count_reviews"  # payload: {"movie_id": str | None}
+OP_GET_GENRES = "get_genres"  # payload: {} → lista de géneros únicos
 ```
 
 #### `flix_common/contracts/data_writer.py` — Operaciones del data-writer
 
 ```python
 # Operaciones de escritura
-OP_UPSERT_MOVIE = "upsert_movie"              # payload: documento completo
+OP_UPSERT_MOVIE = "upsert_movie"  # payload: documento completo
 OP_UPSERT_MOVIES_BATCH = "upsert_movies_batch"  # payload: {"movies": list[dict]}
-OP_DELETE_MOVIES = "delete_movies"             # payload: {"movie_ids": list[str]}
-OP_UPSERT_REVIEW = "upsert_review"            # payload: documento completo
+OP_DELETE_MOVIES = "delete_movies"  # payload: {"movie_ids": list[str]}
+OP_UPSERT_REVIEW = "upsert_review"  # payload: documento completo
 OP_UPSERT_REVIEWS_BATCH = "upsert_reviews_batch"  # payload: {"reviews": list[dict]}
-OP_DELETE_REVIEWS = "delete_reviews"           # payload: {"review_ids": list[str]}
-OP_SET_CURATION_STATE = "set_curation_state"   # payload: CurationState
-OP_SAVE_AUDIT_ENTRY = "save_audit_entry"       # payload: AuditEntry
+OP_DELETE_REVIEWS = "delete_reviews"  # payload: {"review_ids": list[str]}
+OP_SET_CURATION_STATE = "set_curation_state"  # payload: CurationState
+OP_SAVE_AUDIT_ENTRY = "save_audit_entry"  # payload: AuditEntry
 OP_SAVE_AUDIT_ENTRIES_BATCH = "save_audit_entries_batch"  # payload: {"entries": list[AuditEntry]}
 OP_UPDATE_MOVIE_FIELDS = "update_movie_fields"  # payload: {"movie_id": str, "fields": dict}
 OP_UPDATE_REVIEW_FIELDS = "update_review_fields"  # payload: {"review_id": str, "fields": dict}
@@ -170,24 +179,31 @@ OP_UPDATE_REVIEW_FIELDS = "update_review_fields"  # payload: {"review_id": str, 
 ```python
 class CleaningProgressEvent(BaseMessage):
     """Publicado periódicamente por cleaning-agent durante la curación."""
+
     source: str = "cleaning-agent"
     event_type: str = "lifecycle.cleaning.progress"
     # payload: {"phase": str, "progress_pct": float, "detail": str}
 
+
 class DataReadyEvent(BaseMessage):
     """Publicado por cleaning-agent cuando la curación termina."""
+
     source: str = "cleaning-agent"
     event_type: str = "lifecycle.data.ready"
     # payload: {"total_movies": int, "total_reviews": int, "curation_duration_s": float}
 
+
 class RecommenderReadyEvent(BaseMessage):
     """Publicado por recommender-service cuando termina de indexar."""
+
     source: str = "recommender-service"
     event_type: str = "lifecycle.recommender.ready"
     # payload: {"index_size": int, "indexing_duration_s": float}
 
+
 class ReviewPersistedEvent(BaseMessage):
     """Publicado por data-writer cada vez que persiste una nueva reseña."""
+
     source: str = "data-writer"
     event_type: str = "lifecycle.review.persisted"
     # payload: {"review_id": str, "movie_id": str, "user_id": str}
@@ -198,11 +214,12 @@ class ReviewPersistedEvent(BaseMessage):
 ```python
 class UserInteraction(BaseModel):
     """Voto + comentario de un usuario sobre una película."""
-    user_id: str                     # ej: "usr_0001"
-    movie_id: str                    # ObjectId como string
+
+    user_id: str  # ej: "usr_0001"
+    movie_id: str  # ObjectId como string
     rating: int = Field(ge=1, le=5)  # calificación de 1 a 5
-    comment: str = ""                # texto libre, puede estar vacío
-    idempotency_key: str             # UUID generado por el frontend, evita duplicados
+    comment: str = ""  # texto libre, puede estar vacío
+    idempotency_key: str  # UUID generado por el frontend, evita duplicados
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 ```
 
@@ -211,25 +228,32 @@ class UserInteraction(BaseModel):
 ```python
 class ReviewForImputation(BaseModel):
     """Una reseña individual cuyo rating es null y necesita inferencia."""
+
     review_id: str
     movie_id: str
     movie_title: str
     review_text: str
 
+
 class LlmImputationRequest(BaseMessage):
     """Lote de reseñas enviadas por cleaning-agent a llm-service."""
+
     source: str = "cleaning-agent"
     event_type: str = "llm.imputation.request"
     # payload: {"batch_id": str, "reviews": list[ReviewForImputation]}
 
+
 class ImputedRating(BaseModel):
     """Resultado de imputación para una reseña."""
+
     review_id: str
     rating: int = Field(ge=1, le=5)
-    justification: str              # explicación del modelo
+    justification: str  # explicación del modelo
+
 
 class LlmImputationResponse(BaseMessage):
     """Respuesta del llm-service con los ratings inferidos."""
+
     source: str = "llm-service"
     event_type: str = "llm.imputation.response"
     # payload: {"batch_id": str, "results": list[ImputedRating], "failed_ids": list[str]}
@@ -240,20 +264,23 @@ class LlmImputationResponse(BaseMessage):
 ```python
 class AuditEntry(BaseModel):
     """Registro de una anomalía diagnosticada y corregida."""
+
     entry_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    anomaly_type: str               # ej: "duplicate_movie", "corrupt_year", "orphan_review"
-    entity_type: str                # "movie" | "review"
-    entity_id: str                  # ObjectId del documento afectado
-    description: str                # descripción legible
+    anomaly_type: str  # ej: "duplicate_movie", "corrupt_year", "orphan_review"
+    entity_type: str  # "movie" | "review"
+    entity_id: str  # ObjectId del documento afectado
+    description: str  # descripción legible
     before: dict[str, Any] | None = None  # campos antes de la corrección (None si eliminación)
-    after: dict[str, Any] | None = None   # campos después de la corrección (None si eliminación)
+    after: dict[str, Any] | None = None  # campos después de la corrección (None si eliminación)
     llm_justification: str | None = None  # solo para imputaciones
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
+
 class CurationState(BaseModel):
     """Estado persistente de la curación para warm start."""
+
     completed: bool = False
-    phase: str = "pending"          # pending | cleaning | imputing | done
+    phase: str = "pending"  # pending | cleaning | imputing | done
     started_at: datetime | None = None
     completed_at: datetime | None = None
     metrics: dict[str, int] = Field(default_factory=dict)

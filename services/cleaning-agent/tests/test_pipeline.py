@@ -37,14 +37,18 @@ class FakeDataReader:
             return list(self.movies[start:end])
         return list(self.movies)
 
-    def get_reviews(self, *args: Any, pagination: Any = None, **kwargs: Any) -> list[dict[str, Any]]:
+    def get_reviews(
+        self, *args: Any, pagination: Any = None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
         if pagination:
             start = (pagination.page - 1) * pagination.page_size
             end = start + pagination.page_size
             return list(self.reviews[start:end])
         return list(self.reviews)
 
-    def _request(self, method: str, path: str, query_params: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+    def _request(
+        self, method: str, path: str, query_params: dict[str, Any] | None = None, **kwargs: Any
+    ) -> Any:
         if "reviews" in path:
             return {"items": list(self.reviews), "next_cursor": None}
         return {"items": list(self.movies), "next_cursor": None}
@@ -65,7 +69,9 @@ class FakeDataWriter:
 
     def save_audit_batch(self, entries: list[Any]) -> AuditBatchResult:
         self.call_order.append("save_audit_batch")
-        self.saved_audits.extend([e.model_dump() if hasattr(e, "model_dump") else e for e in entries])
+        self.saved_audits.extend(
+            [e.model_dump() if hasattr(e, "model_dump") else e for e in entries]
+        )
         return AuditBatchResult(saved_count=len(entries), already_present_count=0)
 
     def bulk_update_movies(self, params: BulkUpdateMoviesParams) -> BulkWriteResult:
@@ -93,15 +99,21 @@ class FakeDataWriter:
                 if str(r.get("movie_id")) == str(mapping.old_movie_id):
                     r["movie_id"] = mapping.canonical_movie_id
                     repointed += 1
-        return RepointResult(total_mappings_processed=len(params.mappings), reviews_repointed_count=repointed)
+        return RepointResult(
+            total_mappings_processed=len(params.mappings), reviews_repointed_count=repointed
+        )
 
     def delete_entities(self, params: DeleteEntitiesParams) -> DeleteResult:
         self.call_order.append(f"delete_{params.entity_type}")
         ids_to_del = set(params.ids)
         if params.entity_type == "movie":
-            self.reader.movies = [m for m in self.reader.movies if str(m.get("_id")) not in ids_to_del]
+            self.reader.movies = [
+                m for m in self.reader.movies if str(m.get("_id")) not in ids_to_del
+            ]
         else:
-            self.reader.reviews = [r for r in self.reader.reviews if str(r.get("_id")) not in ids_to_del]
+            self.reader.reviews = [
+                r for r in self.reader.reviews if str(r.get("_id")) not in ids_to_del
+            ]
         return DeleteResult(deleted_count=len(params.ids))
 
     def update_curation_state(self, state: CurationState | dict[str, Any]) -> dict[str, Any]:
@@ -131,7 +143,9 @@ class FakeEventPublisher:
     async def publish_progress(self, phase: str, progress_pct: float, detail: str = "") -> None:
         self.progress_events.append((phase, progress_pct, detail))
 
-    async def publish_done(self, total_movies_cleaned: int, total_reviews_cleaned: int, duration_s: float) -> None:
+    async def publish_done(
+        self, total_movies_cleaned: int, total_reviews_cleaned: int, duration_s: float
+    ) -> None:
         self.done_events.append((total_movies_cleaned, total_reviews_cleaned, duration_s))
 
 
@@ -168,10 +182,16 @@ def test_pipeline_warm_start_bypasses_curation() -> None:
 
 
 def test_pipeline_cold_start_full_flow() -> None:
-    """Verifica el flujo completo de 7 fases: normalización, deduplicación, huérfanas, basura, colisiones e imputación."""
+    """Verifica flujo completo: normalización, deduplicación, huérfanas, basura e imputación."""
     raw_movies = [
         # Película duplicada 1 (menos completa)
-        {"_id": "m1_dup", "title": "The Matrix", "year": "1999", "genres": "Action, Sci-Fi", "runtime": "136 min"},
+        {
+            "_id": "m1_dup",
+            "title": "The Matrix",
+            "year": "1999",
+            "genres": "Action, Sci-Fi",
+            "runtime": "136 min",
+        },
         # Película duplicada 2 (canónica: tiene plot y poster)
         {
             "_id": "m1_canon",
@@ -187,16 +207,58 @@ def test_pipeline_cold_start_full_flow() -> None:
 
     raw_reviews = [
         # Reseña apuntando a duplicada (debe ser reapuntada a m1_canon)
-        {"_id": "r1", "movie_id": "m1_dup", "user_id": "u1", "rating": 5, "text": "Increíble película", "date": "2020-01-01"},
+        {
+            "_id": "r1",
+            "movie_id": "m1_dup",
+            "user_id": "u1",
+            "rating": 5,
+            "text": "Increíble película",
+            "date": "2020-01-01",
+        },
         # Reseña huérfana (movie_id m_inexistente)
-        {"_id": "r_orphan", "movie_id": "m_inexistente", "user_id": "u2", "rating": 3, "text": "Ok", "date": "2020-01-02"},
+        {
+            "_id": "r_orphan",
+            "movie_id": "m_inexistente",
+            "user_id": "u2",
+            "rating": 3,
+            "text": "Ok",
+            "date": "2020-01-02",
+        },
         # Reseña basura (texto "none")
-        {"_id": "r_trash", "movie_id": "m2", "user_id": "u3", "rating": 1, "text": "none", "date": "2020-01-03"},
+        {
+            "_id": "r_trash",
+            "movie_id": "m2",
+            "user_id": "u3",
+            "rating": 1,
+            "text": "none",
+            "date": "2020-01-03",
+        },
         # Colisión de votos: u4 votó 2 veces a m2 (r_old y r_new)
-        {"_id": "r_old", "movie_id": "m2", "user_id": "u4", "rating": 2, "text": "No me gustó", "date": "2020-01-04"},
-        {"_id": "r_new", "movie_id": "m2", "user_id": "u4", "rating": 4, "text": "La volví a ver y mejoró", "date": "2020-01-10"},
+        {
+            "_id": "r_old",
+            "movie_id": "m2",
+            "user_id": "u4",
+            "rating": 2,
+            "text": "No me gustó",
+            "date": "2020-01-04",
+        },
+        {
+            "_id": "r_new",
+            "movie_id": "m2",
+            "user_id": "u4",
+            "rating": 4,
+            "text": "La volví a ver y mejoró",
+            "date": "2020-01-10",
+        },
         # Reseña sin rating (debe ser imputada por LLM)
-        {"_id": "r_missing_rating", "movie_id": "m2", "user_id": "u5", "rating": None, "text": "Muy entretenida", "date": "2020-01-05"},
+        {
+            "_id": "r_missing_rating",
+            "movie_id": "m2",
+            "user_id": "u5",
+            "rating": None,
+            "text": "Muy entretenida",
+            "date": "2020-01-05",
+        },
     ]
 
     fake_reader = FakeDataReader(movies=raw_movies, reviews=raw_reviews, curation_state=None)
@@ -248,10 +310,23 @@ def test_pipeline_cold_start_full_flow() -> None:
 def test_pipeline_audit_is_persisted_before_mutations() -> None:
     """Verifica el cumplimiento estricto del orden: save_audit_batch ANTES de la mutación."""
     raw_movies = [
-        {"_id": "m1", "title": "Alien", "year": "1979è", "runtime": "117 min", "genres": "Horror, Sci-Fi"},
+        {
+            "_id": "m1",
+            "title": "Alien",
+            "year": "1979è",
+            "runtime": "117 min",
+            "genres": "Horror, Sci-Fi",
+        },
     ]
     raw_reviews = [
-        {"_id": "r1", "movie_id": "m1", "user_id": "u1", "rating": 5, "text": "Excelente", "date": "1980-05-20"},
+        {
+            "_id": "r1",
+            "movie_id": "m1",
+            "user_id": "u1",
+            "rating": 5,
+            "text": "Excelente",
+            "date": "1980-05-20",
+        },
     ]
     fake_reader = FakeDataReader(movies=raw_movies, reviews=raw_reviews, curation_state=None)
     fake_writer = FakeDataWriter(fake_reader)

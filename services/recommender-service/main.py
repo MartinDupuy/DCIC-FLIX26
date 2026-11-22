@@ -1,10 +1,10 @@
 import os
 from typing import Any
-from fastapi import FastAPI, Response, status
-import pika
 
+from fastapi import FastAPI, Response, status
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
+from flix_common.rabbitmq import check_rabbitmq_health
 from flix_common.secrets import load_secret
 
 SERVICE_NAME = "recommender-service"
@@ -20,28 +20,17 @@ RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
 
 
 def check_rabbitmq() -> dict[str, Any]:
-    rabbit_pass = load_secret(SECRET_NAME)
-    credentials = pika.PlainCredentials(RABBITMQ_USER, rabbit_pass)
-    parameters = pika.ConnectionParameters(
+    try:
+        rabbit_pass = load_secret(SECRET_NAME)
+    except Exception as e:
+        logger.error(f"Error al obtener credenciales de RabbitMQ: {e}")
+        return {"status": "disconnected", "error": str(e)}
+    return check_rabbitmq_health(
+        user=RABBITMQ_USER,
+        password=rabbit_pass,
         host=RABBITMQ_HOST,
         port=RABBITMQ_PORT,
-        credentials=credentials,
-        connection_attempts=3,
-        retry_delay=1,
     )
-    try:
-        connection = pika.BlockingConnection(parameters)
-        connection.close()
-        return {
-            "status": "connected",
-            "user": RABBITMQ_USER,
-        }
-    except Exception as e:
-        logger.error(f"Error al conectar con RabbitMQ: {e}")
-        return {
-            "status": "disconnected",
-            "error": str(e),
-        }
 
 
 @app.get("/health", response_model=HealthCheckResponse)

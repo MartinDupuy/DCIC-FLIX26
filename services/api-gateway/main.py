@@ -293,7 +293,9 @@ async def post_simulate_cold_start(
     client: HttpClientDep,
     step_delay_seconds: float = Query(default=2.5, ge=0.5, le=10.0),
 ) -> Response:
-    url = f"{CATALOG_URL.rstrip('/')}/dev/simulate-cold-start?step_delay_seconds={step_delay_seconds}"
+    url = (
+        f"{CATALOG_URL.rstrip('/')}/dev/simulate-cold-start?step_delay_seconds={step_delay_seconds}"
+    )
     try:
         resp = await client.post(url)
         return Response(

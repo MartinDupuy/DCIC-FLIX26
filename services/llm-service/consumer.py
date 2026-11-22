@@ -153,7 +153,8 @@ class LlmConsumer:
             )
             logger.info(
                 f"Lote {batch_id} publicado en {QUEUE_LLM_RESPONSES}: "
-                f"{len(response_payload.results)} exitosos, {len(response_payload.failed)} fallidos."
+                f"{len(response_payload.results)} exitosos, "
+                f"{len(response_payload.failed)} fallidos."
             )
 
             # 5. Confirmación estricta (ACK) posterior a la publicación exitosa
@@ -162,8 +163,7 @@ class LlmConsumer:
 
         except Exception as ex:
             logger.error(
-                f"Fallo al procesar o publicar lote {batch_id}: {ex}. "
-                "Emitiendo NACK con requeue."
+                f"Fallo al procesar o publicar lote {batch_id}: {ex}. Emitiendo NACK con requeue."
             )
             await message.nack(requeue=True)
             raise

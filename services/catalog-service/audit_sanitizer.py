@@ -4,7 +4,7 @@ SENSITIVE_KEYS = {"user_email", "email", "useremail"}
 
 
 def sanitize_audit_dict(data: Any) -> Any:
-    """Elimina recursivamente cualquier clave sensible (user_email/email) de un diccionario o lista."""
+    """Elimina recursivamente cualquier clave sensible (user_email/email)."""
     if isinstance(data, dict):
         cleaned: dict[str, Any] = {}
         for k, v in data.items():
@@ -18,7 +18,7 @@ def sanitize_audit_dict(data: Any) -> Any:
 
 
 def sanitize_audit_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    """Sanea una entrada de auditoría asegurando que before y after no contengan datos personales."""
+    """Sanea una entrada asegurando que before y after no contengan datos personales."""
     cleaned = dict(entry)
     if "before" in cleaned and cleaned["before"] is not None:
         cleaned["before"] = sanitize_audit_dict(cleaned["before"])

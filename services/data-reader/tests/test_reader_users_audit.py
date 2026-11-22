@@ -32,9 +32,24 @@ def test_users_aggregation_and_caching(monkeypatch):
     call_count = {"aggregate": 0}
 
     mock_db_users = [
-        {"_id": "usr_0001", "user_name": "Alice Wonderland", "user_email": "alice@example.com", "reviews_count": 15},
-        {"_id": "usr_0002", "user_name": "Bob Builder", "user_email": "bob@example.com", "reviews_count": 8},
-        {"_id": "usr_0100", "user_name": "Charlie Chaplin", "user_email": "charlie@example.com", "reviews_count": 22},
+        {
+            "_id": "usr_0001",
+            "user_name": "Alice Wonderland",
+            "user_email": "alice@example.com",
+            "reviews_count": 15,
+        },
+        {
+            "_id": "usr_0002",
+            "user_name": "Bob Builder",
+            "user_email": "bob@example.com",
+            "reviews_count": 8,
+        },
+        {
+            "_id": "usr_0100",
+            "user_name": "Charlie Chaplin",
+            "user_email": "charlie@example.com",
+            "reviews_count": 22,
+        },
     ]
 
     class FakeCol:
@@ -79,10 +94,30 @@ def test_users_aggregation_and_caching(monkeypatch):
 
 def test_users_endpoint_search_and_pagination(monkeypatch):
     mock_users = [
-        {"_id": "usr_0001", "user_name": "Alice Wonderland", "user_email": "alice@example.com", "reviews_count": 10},
-        {"_id": "usr_0002", "user_name": "Bob Marley", "user_email": "bob@example.com", "reviews_count": 5},
-        {"_id": "usr_0010", "user_name": "David Bowie", "user_email": "david@example.com", "reviews_count": 20},
-        {"_id": "usr_0100", "user_name": "Alice Cooper", "user_email": "cooper@example.com", "reviews_count": 12},
+        {
+            "_id": "usr_0001",
+            "user_name": "Alice Wonderland",
+            "user_email": "alice@example.com",
+            "reviews_count": 10,
+        },
+        {
+            "_id": "usr_0002",
+            "user_name": "Bob Marley",
+            "user_email": "bob@example.com",
+            "reviews_count": 5,
+        },
+        {
+            "_id": "usr_0010",
+            "user_name": "David Bowie",
+            "user_email": "david@example.com",
+            "reviews_count": 20,
+        },
+        {
+            "_id": "usr_0100",
+            "user_name": "Alice Cooper",
+            "user_email": "cooper@example.com",
+            "reviews_count": 12,
+        },
     ]
 
     class FakeCol:
@@ -161,8 +196,20 @@ def test_get_user_by_id_found_and_not_found(monkeypatch):
 
 def test_get_reviews_by_user(monkeypatch):
     mock_reviews = [
-        {"_id": ObjectId(), "movie_id": str(ObjectId()), "user_id": "usr_0001", "rating": 5, "comment": "Great!"},
-        {"_id": ObjectId(), "movie_id": str(ObjectId()), "user_id": "usr_0001", "rating": 4, "comment": "Good"},
+        {
+            "_id": ObjectId(),
+            "movie_id": str(ObjectId()),
+            "user_id": "usr_0001",
+            "rating": 5,
+            "comment": "Great!",
+        },
+        {
+            "_id": ObjectId(),
+            "movie_id": str(ObjectId()),
+            "user_id": "usr_0001",
+            "rating": 4,
+            "comment": "Good",
+        },
     ]
 
     class FakeCol:

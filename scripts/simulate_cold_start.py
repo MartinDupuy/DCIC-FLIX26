@@ -70,7 +70,9 @@ def main() -> int:
             detail = st.get("detail")
             print(f"  -> Fase: {phase:<8} | Progreso: {prog:>3}% | Detalle: {detail}")
             if phase == "ready" and prog == 100:
-                print("\n[OK] Simulación completada. El banner se replegó suavemente en el frontend.")
+                print(
+                    "\n[OK] Simulación completada. El banner se replegó suavemente en el frontend."
+                )
                 break
 
     return 0

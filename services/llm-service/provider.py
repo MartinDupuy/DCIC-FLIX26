@@ -49,7 +49,7 @@ class GeminiProvider:
         """Calcula el tiempo de espera exponencial con jitter."""
         if self.base_delay <= 0:
             return 0.0
-        return (self.base_delay ** attempt) + random.uniform(0.1, 0.5)
+        return (self.base_delay**attempt) + random.uniform(0.1, 0.5)
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._external_client is not None:
@@ -68,7 +68,8 @@ class GeminiProvider:
     ) -> tuple[LlmImputationResponsePayload | None, LlmBatchError | None]:
         """Envía el lote a Gemini y devuelve la respuesta parseada o un error de lote.
 
-        Garantiza que errores fatales corten inmediatamente y errores transitorios reintenten con backoff.
+        Garantiza que errores fatales corten inmediatamente y errores transitorios
+        reintenten con backoff.
         """
         # 1. Verificación previa de clave (sin tocar la red)
         if not self.api_key:
@@ -101,7 +102,10 @@ class GeminiProvider:
             while attempt < self.max_retries:
                 attempt += 1
                 try:
-                    logger.debug(f"Invocando Gemini API para lote {batch_id} (intento {attempt}/{self.max_retries})")
+                    logger.debug(
+                        f"Invocando Gemini API para lote {batch_id} "
+                        f"(intento {attempt}/{self.max_retries})"
+                    )
                     resp = await client.post(url, json=payload, headers=headers)
 
                     # 200 OK: Respuesta exitosa
@@ -132,23 +136,34 @@ class GeminiProvider:
                             delay = self._calculate_backoff(attempt)
 
                         logger.warning(
-                            f"Rate limit (429) de Gemini API en lote {batch_id}. Esperando {delay:.1f}s antes de reintentar."
+                            f"Rate limit (429) de Gemini API en lote {batch_id}. "
+                            f"Esperando {delay:.1f}s antes de reintentar."
                         )
                         if attempt < self.max_retries:
                             await asyncio.sleep(delay)
                             continue
                         return None, LlmBatchError(
                             code="RATE_LIMITED",
-                            detail="Cuota o límite de tasa de Gemini API excedido tras agotar reintentos",
+                            detail=(
+                                "Cuota o límite de tasa de Gemini API excedido tras agotar "
+                                "reintentos"
+                            ),
                             retryable=True,
                         )
 
-                    # Errores 4xx definitivos (400 Bad Request, 401/403 Invalid Key, 404 Model Not Found)
+                    # Errores 4xx definitivos (400 Bad Request, 401/403 Invalid Key,
+                    # 404 Model Not Found)
                     if 400 <= resp.status_code < 500:
-                        logger.error(f"Error de cliente HTTP {resp.status_code} desde Gemini API en lote {batch_id}")
+                        logger.error(
+                            f"Error de cliente HTTP {resp.status_code} desde Gemini API "
+                            f"en lote {batch_id}"
+                        )
                         return None, LlmBatchError(
                             code="CLIENT_ERROR",
-                            detail=f"Error HTTP {resp.status_code} de la API de Gemini (no reintentable)",
+                            detail=(
+                                f"Error HTTP {resp.status_code} de la API de Gemini "
+                                "(no reintentable)"
+                            ),
                             retryable=False,
                         )
 
@@ -156,21 +171,26 @@ class GeminiProvider:
                     if resp.status_code >= 500:
                         delay = self._calculate_backoff(attempt)
                         logger.warning(
-                            f"Fallo de servidor ({resp.status_code}) de Gemini API en lote {batch_id}. Reintentando en {delay:.1f}s."
+                            f"Fallo de servidor ({resp.status_code}) de Gemini API en lote "
+                            f"{batch_id}. Reintentando en {delay:.1f}s."
                         )
                         if attempt < self.max_retries:
                             await asyncio.sleep(delay)
                             continue
                         return None, LlmBatchError(
                             code=LLM_ERR_UNAVAILABLE,
-                            detail=f"Servicio Gemini API no disponible (HTTP {resp.status_code}) tras agotar reintentos",
+                            detail=(
+                                f"Servicio Gemini API no disponible (HTTP {resp.status_code}) "
+                                "tras agotar reintentos"
+                            ),
                             retryable=True,
                         )
 
                 except httpx.TimeoutException as te:
                     delay = self._calculate_backoff(attempt)
                     logger.warning(
-                        f"Timeout de red ({te}) al consultar Gemini API en lote {batch_id}. Reintento {attempt}/{self.max_retries}."
+                        f"Timeout de red ({te}) al consultar Gemini API en lote {batch_id}. "
+                        f"Reintento {attempt}/{self.max_retries}."
                     )
                     if attempt < self.max_retries:
                         await asyncio.sleep(delay)
@@ -184,14 +204,18 @@ class GeminiProvider:
                 except httpx.NetworkError as ne:
                     delay = self._calculate_backoff(attempt)
                     logger.warning(
-                        f"Error de red ({ne}) al conectar con Gemini API en lote {batch_id}. Reintento {attempt}/{self.max_retries}."
+                        f"Error de red ({ne}) al conectar con Gemini API en lote {batch_id}. "
+                        f"Reintento {attempt}/{self.max_retries}."
                     )
                     if attempt < self.max_retries:
                         await asyncio.sleep(delay)
                         continue
                     return None, LlmBatchError(
                         code=LLM_ERR_UNAVAILABLE,
-                        detail="Fallo de conectividad de red con la API de Gemini tras agotar reintentos",
+                        detail=(
+                            "Fallo de conectividad de red con la API de Gemini tras agotar "
+                            "reintentos"
+                        ),
                         retryable=True,
                     )
 

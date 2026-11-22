@@ -6,8 +6,10 @@ y auditoría del sistema (E3b) a través del API Gateway / Nginx Frontend.
 
 Verifica:
 1. Endpoint de estado global (/api/status): contrato SystemState y progreso canónico.
-2. Resumen macro de auditoría (/api/audit/summary): agregación cruzada por anomalía, entidad y método.
-3. Detalle de auditoría (/api/audit/details): soporte de cursor, filtros y protección estricta de PII (omisión total de user_email).
+2. Resumen macro de auditoría (/api/audit/summary): agregación cruzada por anomalía,
+   entidad y método.
+3. Detalle de auditoría (/api/audit/details): soporte de cursor, filtros y protección
+   estricta de PII (omisión total de user_email).
 4. Invisibilidad de ruta /audit: comprobación estática de ausencia de enlaces en el frontend.
 """
 
@@ -44,7 +46,9 @@ def assert_no_emails_recursively(obj: object, path: str = ""):
     if isinstance(obj, dict):
         for k, v in obj.items():
             current_path = f"{path}.{k}" if path else k
-            assert "email" not in k.lower(), f"Violación de PII: clave sensible encontrada en '{current_path}'"
+            assert "email" not in k.lower(), (
+                f"Violación de PII: clave sensible encontrada en '{current_path}'"
+            )
             assert_no_emails_recursively(v, current_path)
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
@@ -53,7 +57,9 @@ def assert_no_emails_recursively(obj: object, path: str = ""):
         # Verificar que no contiene formato de email
         email_pattern = r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+"
         matches = re.findall(email_pattern, obj)
-        assert not matches, f"Violación de PII: dirección de correo detectada en '{path}': {matches}"
+        assert not matches, (
+            f"Violación de PII: dirección de correo detectada en '{path}': {matches}"
+        )
 
 
 def test_static_navigation_invisibility() -> bool:
@@ -94,8 +100,12 @@ def test_api_status(base_url: str) -> bool:
     gateway = data.get("gateway")
 
     assert phase in ("cleaning", "indexing", "ready"), f"Fase inválida: {phase}"
-    assert isinstance(progress, int) and 0 <= progress <= 100, f"Progreso fuera de rango: {progress}"
-    assert isinstance(recommender_ready, bool), f"recommender_ready no es booleano: {recommender_ready}"
+    assert isinstance(progress, int) and 0 <= progress <= 100, (
+        f"Progreso fuera de rango: {progress}"
+    )
+    assert isinstance(recommender_ready, bool), (
+        f"recommender_ready no es booleano: {recommender_ready}"
+    )
     assert isinstance(services, dict), f"services no es un diccionario: {services}"
     assert "catalog" in services, "catalog no figura en el mapa de servicios"
     assert gateway in ("healthy", "degraded"), f"Estado de gateway inválido: {gateway}"
@@ -126,7 +136,9 @@ def test_audit_summary(base_url: str) -> bool:
 
 
 def test_audit_details_and_pii(base_url: str) -> bool:
-    print("\n--- 3. Validación de Detalle de Auditoría y Protección de PII (/api/audit/details) ---")
+    print(
+        "\n--- 3. Validación de Detalle de Auditoría y Protección de PII (/api/audit/details) ---"
+    )
     status_code, data = get_json(f"{base_url}/audit/details?limit=20")
     if status_code != 200 or not isinstance(data, dict):
         print(f"[FAIL] /api/audit/details retornó status {status_code}: {data}")
@@ -147,7 +159,10 @@ def test_audit_details_and_pii(base_url: str) -> bool:
         assert_no_emails_recursively(item.get("before", {}), path=f"item[{item['id']}].before")
         assert_no_emails_recursively(item.get("after", {}), path=f"item[{item['id']}].after")
 
-    print(f"[OK] /api/audit/details válido: {len(items)} registros inspeccionados. 0 fugas de PII (emails purgados).")
+    print(
+        f"[OK] /api/audit/details válido: {len(items)} registros inspeccionados. "
+        "0 fugas de PII (emails purgados)."
+    )
     return True
 
 

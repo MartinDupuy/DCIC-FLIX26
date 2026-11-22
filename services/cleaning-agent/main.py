@@ -5,7 +5,6 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-import pika
 from events import LifecycleEventPublisher
 from fastapi import FastAPI, Response, status
 from flix_common.client import (
@@ -16,6 +15,7 @@ from flix_common.client import (
 )
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
+from flix_common.rabbitmq import check_rabbitmq_health
 from flix_common.secrets import load_secret
 from llm_orchestrator import LlmImputationOrchestrator
 from pipeline import CleaningPipeline
@@ -41,28 +41,17 @@ pipeline_runtime_info: dict[str, Any] = {
 
 
 def check_rabbitmq() -> dict[str, Any]:
-    rabbit_pass = load_secret(SECRET_NAME)
-    credentials = pika.PlainCredentials(RABBITMQ_USER, rabbit_pass)
-    parameters = pika.ConnectionParameters(
+    try:
+        rabbit_pass = load_secret(SECRET_NAME)
+    except Exception as e:
+        logger.error(f"Error al obtener credenciales de RabbitMQ: {e}")
+        return {"status": "disconnected", "error": str(e)}
+    return check_rabbitmq_health(
+        user=RABBITMQ_USER,
+        password=rabbit_pass,
         host=RABBITMQ_HOST,
         port=RABBITMQ_PORT,
-        credentials=credentials,
-        connection_attempts=3,
-        retry_delay=1,
     )
-    try:
-        connection = pika.BlockingConnection(parameters)
-        connection.close()
-        return {
-            "status": "connected",
-            "user": RABBITMQ_USER,
-        }
-    except (pika.exceptions.AMQPError, OSError) as e:
-        logger.error(f"Error al conectar con RabbitMQ: {e}")
-        return {
-            "status": "disconnected",
-            "error": str(e),
-        }
 
 
 def check_data_reader() -> dict[str, Any]:
@@ -116,7 +105,16 @@ async def run_curation_task() -> None:
         logger.info("Tarea de curación cancelada durante el apagado.")
         pipeline_runtime_info["status"] = "cancelled"
         raise
-    except (DataReaderClientError, DataWriterClientError, OSError, RuntimeError, ValueError, AttributeError, TypeError, Exception) as e:
+    except (
+        DataReaderClientError,
+        DataWriterClientError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        AttributeError,
+        TypeError,
+        Exception,
+    ) as e:
         logger.exception("Fallo durante la ejecución del pipeline de curación")
         pipeline_runtime_info["status"] = "error"
         pipeline_runtime_info["error"] = str(e)

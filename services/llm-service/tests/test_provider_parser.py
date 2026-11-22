@@ -39,8 +39,12 @@ def test_escape_prompt_text_truncates_safely():
 
 def test_build_batch_prompt_structure():
     reviews = [
-        ReviewForImputation(review_id="rev_1", review_text="Gran actuación", movie_title="Inception"),
-        ReviewForImputation(review_id="rev_2", review_text="Aburrida y predecible", movie_title=None),
+        ReviewForImputation(
+            review_id="rev_1", review_text="Gran actuación", movie_title="Inception"
+        ),
+        ReviewForImputation(
+            review_id="rev_2", review_text="Aburrida y predecible", movie_title=None
+        ),
     ]
     prompt = build_batch_prompt(reviews)
     assert '<review id="rev_1" movie="Inception">Gran actuación</review>' in prompt
@@ -68,11 +72,15 @@ def test_truncate_at_word_boundary():
     short_text = "Texto corto de prueba."
     assert truncate_at_word_boundary(short_text, 50) == short_text
 
-    long_text = "Esta es una reseña extraordinariamente extensa con muchas palabras que excede el límite máximo permitido"
+    long_text = (
+        "Esta es una reseña extraordinariamente extensa con muchas palabras que excede el "
+        "límite máximo permitido"
+    )
     truncated = truncate_at_word_boundary(long_text, 40)
     assert len(truncated) <= 40
     assert truncated.endswith("...")
-    # Verifica que no corte una palabra por la mitad (la última palabra antes de ... debe ser completa)
+    # Verifica que no corte una palabra por la mitad
+    # (la última palabra antes de ... debe ser completa)
     assert not truncated.endswith("  ...")
 
 
@@ -81,10 +89,16 @@ def test_parser_happy_path():
         ReviewForImputation(review_id="r1", review_text="Excelente", movie_title="Peli 1"),
         ReviewForImputation(review_id="r2", review_text="Pésima", movie_title="Peli 2"),
     ]
-    raw_json = json.dumps([
-        {"review_id": "r1", "rating": 5, "justification": "Elogia la dirección y las actuaciones."},
-        {"review_id": "r2", "rating": 1, "justification": "Crítica muy negativa."},
-    ])
+    raw_json = json.dumps(
+        [
+            {
+                "review_id": "r1",
+                "rating": 5,
+                "justification": "Elogia la dirección y las actuaciones.",
+            },
+            {"review_id": "r2", "rating": 1, "justification": "Crítica muy negativa."},
+        ]
+    )
     res = parse_imputation_response(raw_json, requested, "batch_1")
     assert len(res.results) == 2
     assert len(res.failed) == 0
@@ -98,9 +112,11 @@ def test_parser_handles_ambiguous_rating_null():
     requested = [
         ReviewForImputation(review_id="r1", review_text="Ni fu ni fa", movie_title="Peli 1"),
     ]
-    raw_json = json.dumps([
-        {"review_id": "r1", "rating": None, "justification": "Comentario neutro sin postura."},
-    ])
+    raw_json = json.dumps(
+        [
+            {"review_id": "r1", "rating": None, "justification": "Comentario neutro sin postura."},
+        ]
+    )
     res = parse_imputation_response(raw_json, requested, "batch_1")
     assert len(res.results) == 0
     assert len(res.failed) == 1
@@ -113,9 +129,11 @@ def test_parser_rejects_boolean_rating():
     requested = [
         ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1"),
     ]
-    raw_json = json.dumps([
-        {"review_id": "r1", "rating": True, "justification": "Booleano no permitido."},
-    ])
+    raw_json = json.dumps(
+        [
+            {"review_id": "r1", "rating": True, "justification": "Booleano no permitido."},
+        ]
+    )
     res = parse_imputation_response(raw_json, requested, "batch_1")
     assert len(res.results) == 0
     assert len(res.failed) == 1
@@ -129,11 +147,13 @@ def test_parser_rejects_rating_out_of_range_or_invalid_type():
         ReviewForImputation(review_id="r2", review_text="Test", movie_title="Peli 2"),
         ReviewForImputation(review_id="r3", review_text="Test", movie_title="Peli 3"),
     ]
-    raw_json = json.dumps([
-        {"review_id": "r1", "rating": 6, "justification": "Mayor a 5."},
-        {"review_id": "r2", "rating": 0, "justification": "Menor a 1."},
-        {"review_id": "r3", "rating": "cuatro", "justification": "String."},
-    ])
+    raw_json = json.dumps(
+        [
+            {"review_id": "r1", "rating": 6, "justification": "Mayor a 5."},
+            {"review_id": "r2", "rating": 0, "justification": "Menor a 1."},
+            {"review_id": "r3", "rating": "cuatro", "justification": "String."},
+        ]
+    )
     res = parse_imputation_response(raw_json, requested, "batch_1")
     assert len(res.results) == 0
     assert len(res.failed) == 3
@@ -146,10 +166,12 @@ def test_parser_marks_duplicate_review_ids_as_unparseable():
         ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1"),
     ]
     # El modelo repite r1 dos veces con valores contradictorios
-    raw_json = json.dumps([
-        {"review_id": "r1", "rating": 5, "justification": "Primera vez"},
-        {"review_id": "r1", "rating": 2, "justification": "Segunda vez"},
-    ])
+    raw_json = json.dumps(
+        [
+            {"review_id": "r1", "rating": 5, "justification": "Primera vez"},
+            {"review_id": "r1", "rating": 2, "justification": "Segunda vez"},
+        ]
+    )
     res = parse_imputation_response(raw_json, requested, "batch_1")
     assert len(res.results) == 0
     assert len(res.failed) == 1
@@ -163,10 +185,12 @@ def test_parser_ignores_extra_ids_and_fails_missing_ids():
         ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1"),
         ReviewForImputation(review_id="r2", review_text="Test", movie_title="Peli 2"),
     ]
-    raw_json = json.dumps([
-        {"review_id": "r1", "rating": 4, "justification": "Ok"},
-        {"review_id": "extra_99", "rating": 5, "justification": "No pedido"},
-    ])
+    raw_json = json.dumps(
+        [
+            {"review_id": "r1", "rating": 4, "justification": "Ok"},
+            {"review_id": "extra_99", "rating": 5, "justification": "No pedido"},
+        ]
+    )
     res = parse_imputation_response(raw_json, requested, "batch_1")
     assert len(res.results) == 1
     assert res.results[0].review_id == "r1"
@@ -214,9 +238,15 @@ def test_provider_success_200():
                     "content": {
                         "parts": [
                             {
-                                "text": json.dumps([
-                                    {"review_id": "r1", "rating": 4, "justification": "Buena película"}
-                                ])
+                                "text": json.dumps(
+                                    [
+                                        {
+                                            "review_id": "r1",
+                                            "rating": 4,
+                                            "justification": "Buena película",
+                                        }
+                                    ]
+                                )
                             }
                         ]
                     }
@@ -263,7 +293,9 @@ def test_provider_rate_limited_429_exhausts_retries():
         return httpx.Response(429, headers={"Retry-After": "0.001"})
 
     mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = GeminiProvider(api_key="secret_key", client=mock_client, max_retries=2, base_delay=0.0)
+    provider = GeminiProvider(
+        api_key="secret_key", client=mock_client, max_retries=2, base_delay=0.0
+    )
     reviews = [ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1")]
 
     res, err = asyncio.run(provider.generate_ratings(reviews, "batch_1"))
@@ -283,7 +315,9 @@ def test_provider_server_error_500_exhausts_retries():
         return httpx.Response(500, json={"error": "Internal Error"})
 
     mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = GeminiProvider(api_key="secret_key", client=mock_client, max_retries=2, base_delay=0.0)
+    provider = GeminiProvider(
+        api_key="secret_key", client=mock_client, max_retries=2, base_delay=0.0
+    )
     reviews = [ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1")]
 
     res, err = asyncio.run(provider.generate_ratings(reviews, "batch_1"))
@@ -303,7 +337,9 @@ def test_provider_timeout_exhausts_retries():
         raise httpx.ReadTimeout("Timeout sim")
 
     mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = GeminiProvider(api_key="secret_key", client=mock_client, max_retries=2, base_delay=0.0)
+    provider = GeminiProvider(
+        api_key="secret_key", client=mock_client, max_retries=2, base_delay=0.0
+    )
     reviews = [ReviewForImputation(review_id="r1", review_text="Test", movie_title="Peli 1")]
 
     res, err = asyncio.run(provider.generate_ratings(reviews, "batch_1"))

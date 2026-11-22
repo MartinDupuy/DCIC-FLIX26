@@ -17,22 +17,12 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.3.0",
 ]
+amqp = [
+    "aio-pika>=9.4.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.ruff]
-line-length = 88
-target-version = "py312"
-
-[tool.ruff.lint]
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-]
-ignore = []
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

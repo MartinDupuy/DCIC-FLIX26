@@ -75,9 +75,7 @@ class CatalogStateMachine:
 
             self._state.updated_at = datetime.now(UTC)
 
-    def on_cleaning_progress(
-        self, step: str, percentage: float, message: str = ""
-    ) -> None:
+    def on_cleaning_progress(self, step: str, percentage: float, message: str = "") -> None:
         """Registra un evento de progreso de curación."""
         with self._lock:
             # Si ya avanzó más allá de cleaning, ignorar retrocesos
@@ -90,9 +88,7 @@ class CatalogStateMachine:
             new_progress = max(self._state.progress, min(100, eff_pct))
 
             self._state.progress = new_progress
-            self._state.detail = (
-                message or f"Curación en progreso: {step} ({new_progress}%)"
-            )
+            self._state.detail = message or f"Curación en progreso: {step} ({new_progress}%)"
             self._state.updated_at = datetime.now(UTC)
 
     def on_cleaning_done(self, duration_s: float | None = None) -> None:
@@ -112,15 +108,11 @@ class CatalogStateMachine:
             if not self.recommender_required:
                 self._state.phase = SystemPhase.READY
                 self._state.recommender_ready = True
-                self._state.detail = (
-                    "Datos e índices preparados. Plataforma en estado operativo"
-                )
+                self._state.detail = "Datos e índices preparados. Plataforma en estado operativo"
             else:
                 if PHASE_ORDER[self._state.phase] < PHASE_ORDER[SystemPhase.INDEXING]:
                     self._state.phase = SystemPhase.INDEXING
-                    self._state.detail = (
-                        "Datos listos. Indexando modelo de recomendaciones"
-                    )
+                    self._state.detail = "Datos listos. Indexando modelo de recomendaciones"
 
             self._state.updated_at = datetime.now(UTC)
 

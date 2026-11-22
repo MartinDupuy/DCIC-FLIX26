@@ -4,7 +4,6 @@ from unittest.mock import MagicMock
 from urllib.error import HTTPError, URLError
 
 import pytest
-
 from flix_common.client import (
     DataReaderClient,
     DataReaderClientError,
@@ -252,7 +251,6 @@ def test_reader_client_list_reviews_by_movie(monkeypatch):
     assert "/movies/mov_123/reviews" in captured_req.full_url
     assert "sort_by=rating" in captured_req.full_url
     assert "sort_dir=asc" in captured_req.full_url
-
 
 
 # ---------------------------------------------------------------------------

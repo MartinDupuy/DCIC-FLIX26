@@ -106,8 +106,12 @@ def main() -> int:
     # Leer mediante DataReaderClient y comprobar cambio
     updated_movie = reader_client.get_movie_by_id(movie_id)
     assert updated_movie is not None, "get_movie_by_id retornó None"
-    assert updated_movie["title"] == test_title, "El título no se actualizó correctamente en lectura"
-    print("[OK] Lectura en DataReaderClient refleja inmediatamente la mutación de DataWriterClient.")
+    assert updated_movie["title"] == test_title, (
+        "El título no se actualizó correctamente en lectura"
+    )
+    print(
+        "[OK] Lectura en DataReaderClient refleja inmediatamente la mutación de DataWriterClient."
+    )
 
     # Restaurar película a su título original
     writer_client.bulk_update_movies(
@@ -159,9 +163,7 @@ def main() -> int:
     print("[OK] DataReaderClient leyó el registro de auditoría insertado por DataWriterClient.")
 
     # 6. Limpieza del registro probe de auditoría
-    writer_client.delete_entities(
-        {"entity_type": "movie", "ids": [probe_id]}
-    )
+    writer_client.delete_entities({"entity_type": "movie", "ids": [probe_id]})
 
     print("=" * 70)
     print("RESULTADO: Todas las pruebas de roundtrip e integración PASARON exitosamente.")

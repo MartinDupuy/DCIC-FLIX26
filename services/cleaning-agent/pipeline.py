@@ -226,7 +226,9 @@ class CleaningPipeline:
         # Fase 4: Depuración de reseñas basura
         # -------------------------------------------------------------------
         logger.info("Fase 4: Depuración de reseñas basura sin contenido...")
-        await self.publisher.publish_progress("4_trash_reviews", 55.0, "Depurando comentarios basura")
+        await self.publisher.publish_progress(
+            "4_trash_reviews", 55.0, "Depurando comentarios basura"
+        )
 
         surviving_reviews = self._fetch_all_reviews()
         trash_ids: list[str] = []
@@ -260,7 +262,9 @@ class CleaningPipeline:
         # Fase 5: Resolución de colisiones de votos
         # -------------------------------------------------------------------
         logger.info("Fase 5: Resolución determinística de colisiones de votos...")
-        await self.publisher.publish_progress("5_vote_collisions", 70.0, "Resolviendo votos duplicados")
+        await self.publisher.publish_progress(
+            "5_vote_collisions", 70.0, "Resolviendo votos duplicados"
+        )
 
         valid_reviews = self._fetch_all_reviews()
         _, collision_ids, collision_audits = resolve_vote_collisions(valid_reviews)
@@ -277,17 +281,20 @@ class CleaningPipeline:
         # Fase 6: Imputación semántica (LLM + Fallback léxico)
         # -------------------------------------------------------------------
         logger.info("Fase 6: Imputación semántica y fallback de calificaciones...")
-        await self.publisher.publish_progress("6_semantic_imputation", 85.0, "Imputando ratings faltantes")
+        await self.publisher.publish_progress(
+            "6_semantic_imputation", 85.0, "Imputando ratings faltantes"
+        )
 
         active_reviews = self._fetch_all_reviews()
         pending_imputation: list[dict[str, Any]] = [
-            r for r in active_reviews if r.get("rating") is None or not (1 <= r.get("rating", 0) <= 5)
+            r
+            for r in active_reviews
+            if r.get("rating") is None or not (1 <= r.get("rating", 0) <= 5)
         ]
 
         if pending_imputation:
             movie_titles_map = {
-                str(m.get("_id") or m.get("id")): m.get("title")
-                for m in self._fetch_all_movies()
+                str(m.get("_id") or m.get("id")): m.get("title") for m in self._fetch_all_movies()
             }
             for r in pending_imputation:
                 m_id = str(r.get("movie_id"))
@@ -305,7 +312,10 @@ class CleaningPipeline:
                         desc = (
                             f"Rating imputado semánticamente por LLM ({method}): {rating}"
                             if method == "llm"
-                            else f"Rating imputado por clasificador léxico de contingencia ({method}): {rating}"
+                            else (
+                                f"Rating imputado por clasificador léxico de contingencia "
+                                f"({method}): {rating}"
+                            )
                         )
                         impute_audits.append(
                             AuditEntry(

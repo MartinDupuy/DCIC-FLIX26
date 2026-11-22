@@ -1,8 +1,6 @@
 import uuid
 
 import pytest
-from pydantic import ValidationError
-
 from flix_common.contracts.audit import (
     DEFAULT_CURATION_STATE,
     AnomalyType,
@@ -11,6 +9,7 @@ from flix_common.contracts.audit import (
     AuditSummaryResponse,
     CurationState,
 )
+from pydantic import ValidationError
 
 
 def test_audit_entry_creation():
@@ -159,7 +158,6 @@ def test_audit_summary_response():
     assert len(summary.breakdown) == 3
     assert summary.breakdown[1].imputation_method == "llm"
     assert summary.breakdown[1].count == 80
-
 
 
 def test_curation_state():

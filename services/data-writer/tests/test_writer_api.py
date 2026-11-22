@@ -1,7 +1,6 @@
 from unittest.mock import MagicMock
 
 import auth
-import pika.exceptions
 import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
@@ -50,9 +49,7 @@ def test_health_success(monkeypatch):
         if cmd == "ping"
         else {
             "authInfo": {
-                "authenticatedUserRoles": [
-                    {"role": "readWrite", "db": "peliculas-proyectos"}
-                ]
+                "authenticatedUserRoles": [{"role": "readWrite", "db": "peliculas-proyectos"}]
             }
         }
     )
@@ -63,7 +60,10 @@ def test_health_success(monkeypatch):
 
     monkeypatch.setattr("main.get_db", lambda: mock_db)
     monkeypatch.setattr("main._indexes_ready", True)
-    monkeypatch.setattr("pika.BlockingConnection", MagicMock())
+    monkeypatch.setattr(
+        "main.check_rabbitmq",
+        lambda: {"status": "connected", "user": "data_writer"},
+    )
 
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -95,9 +95,7 @@ def test_health_fails_when_rabbitmq_disconnected(monkeypatch):
         if cmd == "ping"
         else {
             "authInfo": {
-                "authenticatedUserRoles": [
-                    {"role": "readWrite", "db": "peliculas-proyectos"}
-                ]
+                "authenticatedUserRoles": [{"role": "readWrite", "db": "peliculas-proyectos"}]
             }
         }
     )
@@ -108,11 +106,10 @@ def test_health_fails_when_rabbitmq_disconnected(monkeypatch):
 
     monkeypatch.setattr("main.get_db", lambda: mock_db)
     monkeypatch.setattr("main._indexes_ready", True)
-
-    def fake_connect(*args, **kwargs):
-        raise pika.exceptions.AMQPConnectionError("RabbitMQ down")
-
-    monkeypatch.setattr("pika.BlockingConnection", fake_connect)
+    monkeypatch.setattr(
+        "main.check_rabbitmq",
+        lambda: {"status": "disconnected", "error": "RabbitMQ down"},
+    )
 
     resp = client.get("/health")
     assert resp.status_code == 503
@@ -142,9 +139,7 @@ def test_bulk_update_movies_success(monkeypatch):
             }
         ]
     }
-    resp = client.post(
-        "/movies/bulk-update", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/movies/bulk-update", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["matched_count"] == 1
@@ -178,9 +173,7 @@ def test_bulk_update_movies_partial_error(monkeypatch):
             {"id": str(ObjectId()), "set": {"title": "B"}},
         ]
     }
-    resp = client.post(
-        "/movies/bulk-update", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/movies/bulk-update", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["matched_count"] == 2
@@ -207,9 +200,7 @@ def test_bulk_update_reviews_converts_movie_id(monkeypatch):
             }
         ]
     }
-    resp = client.post(
-        "/reviews/bulk-update", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/reviews/bulk-update", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     ops = mock_db.reviews.bulk_write.call_args[0][0]
     set_doc = ops[0]._doc["$set"]
@@ -229,12 +220,8 @@ def test_repoint_reviews_success(monkeypatch):
 
     old_id = str(ObjectId())
     canon_id = str(ObjectId())
-    payload = {
-        "mappings": [{"old_movie_id": old_id, "canonical_movie_id": canon_id}]
-    }
-    resp = client.post(
-        "/reviews/update-by-filter", json=payload, headers=CLEANING_HEADERS
-    )
+    payload = {"mappings": [{"old_movie_id": old_id, "canonical_movie_id": canon_id}]}
+    resp = client.post("/reviews/update-by-filter", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["total_mappings_processed"] == 1
@@ -258,9 +245,7 @@ def test_repoint_reviews_rejects_duplicate_old_id():
             {"old_movie_id": oid1, "canonical_movie_id": oid3},
         ]
     }
-    resp = client.post(
-        "/reviews/update-by-filter", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/reviews/update-by-filter", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 422
 
 
@@ -275,9 +260,7 @@ def test_repoint_reviews_rejects_chained_mappings():
             {"old_movie_id": oid_b, "canonical_movie_id": oid_c},
         ]
     }
-    resp = client.post(
-        "/reviews/update-by-filter", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/reviews/update-by-filter", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 422
 
 
@@ -293,9 +276,7 @@ def test_delete_entities(monkeypatch):
 
     oid = str(ObjectId())
     payload = {"entity_type": "movie", "ids": [oid, "str_id_123"]}
-    resp = client.post(
-        "/entities/delete", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/entities/delete", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["deleted_count"] == 3
@@ -318,9 +299,7 @@ def test_curation_state_update_creates_index_on_completed(monkeypatch):
     monkeypatch.setattr("main.get_db", lambda: mock_db)
 
     payload = {"completed": True, "phase": "indexing"}
-    resp = client.post(
-        "/curation-state", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/curation-state", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     assert resp.json()["completed"] is True
 
@@ -335,11 +314,9 @@ def test_curation_state_rejects_reverting_completed_state(monkeypatch):
     monkeypatch.setattr("main.get_db", lambda: mock_db)
 
     payload = {"completed": False, "phase": "cleaning"}
-    resp = client.post(
-        "/curation-state", json=payload, headers=CLEANING_HEADERS
-    )
+    resp = client.post("/curation-state", json=payload, headers=CLEANING_HEADERS)
     assert resp.status_code == 409
-    assert "protección de warm start" in resp.json()["detail"]
+    assert "protección warm start" in resp.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -369,9 +346,7 @@ def test_audit_batch_idempotent(monkeypatch):
         "after": {"rating": 4},
     }
 
-    resp = client.post(
-        "/audit/batch", json=[entry1, entry2], headers=CLEANING_HEADERS
-    )
+    resp = client.post("/audit/batch", json=[entry1, entry2], headers=CLEANING_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
     assert data["saved_count"] == 1
@@ -436,4 +411,3 @@ def test_ensure_indexes_warm_start():
 
     # Verifica que además de rating_1, se creó el índice único en reviews
     assert mock_db.reviews.create_index.call_count == 2
-

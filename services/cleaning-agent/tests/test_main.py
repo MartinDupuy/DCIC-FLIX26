@@ -23,10 +23,20 @@ def test_root_endpoint() -> None:
 def test_health_healthy() -> None:
     with (
         patch("main.run_curation_task", new_callable=AsyncMock),
-        patch("main.check_rabbitmq", return_value={"status": "connected", "user": "cleaning_agent"}),
-        patch("main.check_data_reader", return_value={"status": "connected", "details": {"status": "healthy"}}),
-        patch("main.check_data_writer", return_value={"status": "connected", "details": {"status": "healthy"}}),
-        patch.dict("main.pipeline_runtime_info", {"status": "completed", "phase": "done", "error": None}),
+        patch(
+            "main.check_rabbitmq", return_value={"status": "connected", "user": "cleaning_agent"}
+        ),
+        patch(
+            "main.check_data_reader",
+            return_value={"status": "connected", "details": {"status": "healthy"}},
+        ),
+        patch(
+            "main.check_data_writer",
+            return_value={"status": "connected", "details": {"status": "healthy"}},
+        ),
+        patch.dict(
+            "main.pipeline_runtime_info", {"status": "completed", "phase": "done", "error": None}
+        ),
         TestClient(app) as client,
     ):
         resp = client.get("/health")
@@ -43,9 +53,13 @@ def test_health_unhealthy_when_reader_fails() -> None:
     with (
         patch("main.run_curation_task", new_callable=AsyncMock),
         patch("main.check_rabbitmq", return_value={"status": "connected"}),
-        patch("main.check_data_reader", return_value={"status": "disconnected", "error": "timeout"}),
+        patch(
+            "main.check_data_reader", return_value={"status": "disconnected", "error": "timeout"}
+        ),
         patch("main.check_data_writer", return_value={"status": "connected"}),
-        patch.dict("main.pipeline_runtime_info", {"status": "completed", "phase": "done", "error": None}),
+        patch.dict(
+            "main.pipeline_runtime_info", {"status": "completed", "phase": "done", "error": None}
+        ),
         TestClient(app) as client,
     ):
         resp = client.get("/health")
