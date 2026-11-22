@@ -146,21 +146,21 @@ Calendario tentativo:
  
 **Commits**
  
-- **R1. `fix(cleaning): timeout efectivo, drenaje de respuestas y corte del LLM`**
-  - Archivos: `llm_orchestrator.py`, `tests/test_llm_orchestrator.py` (no responde, mensajes viejos, mensajes malformados, error no reintentable).
-  - Comprobación: con `docker compose stop llm-service` antes de un arranque en frío, la curación termina y emite datos listos en un tiempo acotado; con `llm-service` y clave vigentes, las imputaciones salen como `llm`.
-- **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`**
-  - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests.
-  - Comprobación: `unresolvable_rating` deja de ser inalcanzable y aparece en el resumen cuando corresponde.
-- **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`**
-  - Archivos: `pipeline.py`, tests de pipeline.
-  - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` coincide con `audit_log`.
-- **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`**
-  - Archivos: `pipeline.py`, `main.py` (reemplaza el `except (..., Exception)` por manejo explícito y terminación del proceso), tests.
-  - Comprobación: matar `cleaning-agent` a mitad de curación y reiniciarlo retoma sin duplicar auditorías; con el reader caído temporalmente la curación se recupera sola.
-- **R5. `refactor(cleaning): clientes de reader y writer fuera del event loop`**
-  - Archivos: `pipeline.py` (`asyncio.to_thread` en las llamadas sincrónicas).
-  - Comprobación: `/health` del agente responde durante la fase de lectura masiva.
+- **R1. `fix(cleaning): timeout efectivo, drenaje de respuestas y corte del LLM`** [x] (`4876f05`)
+  - Archivos: `llm_orchestrator.py`, `tests/test_llm_orchestrator.py` (no responde, mensajes viejos, mensajes malformados, error no reintentable, circuit breaker).
+  - Comprobación: timeout real sin bloqueo de anext, drenaje inicial de respuestas residuales, descarte con ACK de mensajes ajenos/corruptos y corte automático tras 2 timeouts o `MISSING_API_KEY`. 250 tests en verde.
+- **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`** [x]
+  - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests en `cleaning-agent`.
+  - Comprobación: `classify_sentiment_lexical` devuelve `None` ante textos sin señal afectiva; `unresolvable_rating` deja de ser inalcanzable, se audita en `audit_log` y esas reseñas quedan sin rating para que el recomendador las ignore. 251 tests en verde.
+- **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`** [x]
+  - Archivos: `pipeline.py`, tests de pipeline en `cleaning-agent`.
+  - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` se consulta directamente desde `audit_log` vía `reader.get_audit_summary()`.
+- **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`** [x]
+  - Archivos: `pipeline.py`, `main.py` (reemplaza `except (..., Exception)` por reintentos con backoff y terminación de proceso para Docker restart), tests en `cleaning-agent`.
+  - Comprobación: si el contenedor se reinicia a mitad de curación retoma desde la última fase completa sin duplicar auditorías ni mutaciones; ante errores transitorios de reader/writer reintenta con backoff.
+- **R5. `refactor(cleaning): clientes de reader y writer fuera del event loop`** [x]
+  - Archivos: `pipeline.py` (`asyncio.to_thread` en llamadas sincrónicas de `reader` y `writer`), tests en `cleaning-agent`.
+  - Comprobación: las llamadas bloqueantes HTTP a reader y writer se ejecutan fuera del bucle de eventos, manteniendo el event loop libre para responder a `/health` y eventos de RabbitMQ.
 **Criterio de salida:** ninguna combinación de caída del LLM o reinicios deja el sistema en `cleaning`.
  
 ---

@@ -144,15 +144,16 @@ def _tokenize(text: str) -> list[str]:
     return re.findall(r"\b\w+\b", clean)
 
 
-def classify_sentiment_lexical(text: str) -> tuple[int, str]:
+def classify_sentiment_lexical(text: str) -> tuple[int | None, str]:
     """Clasifica el sentimiento de un texto y asigna un rating entero de 1 a 5.
 
     Maneja negaciones previas en una ventana de 3 palabras (ej. 'no es buena' -> negativa).
-    Devuelve (rating, justificacion).
+    Devuelve (rating, justificacion). Si no se detecta ninguna señal léxica con valencia
+    afectiva, devuelve None para que la reseña quede sin resolver y sea auditada (FIX-R4).
     """
     tokens = _tokenize(text)
     if not tokens:
-        return 3, "Imputación léxica: texto vacío o sin palabras reconocibles (rating neutral=3)"
+        return None, "Imputación léxica: texto vacío o sin palabras reconocibles"
 
     net_score = 0
     detected_terms: list[str] = []
@@ -178,16 +179,20 @@ def classify_sentiment_lexical(text: str) -> tuple[int, str]:
         term_desc = f"{'no ' if is_negated else ''}{token}"
         detected_terms.append(f"{term_desc} ({'+' if final_val > 0 else ''}{final_val})")
 
-    # Mapeo determinista de net_score a rating 1..5
+    # Si no se encontró ningún término con carga semántica, queda sin resolver (FIX-R4)
+    if not detected_terms:
+        return None, "Imputación léxica: sin señal de sentimiento afectivo reconocible"
+
+    # Mapeo determinista de net_score a rating 1..5 con señal explícita
     if net_score >= 2:
-        rating = 5
+        rating: int | None = 5
         desc = "fuertemente positivo"
     elif net_score == 1:
         rating = 4
         desc = "moderadamente positivo"
     elif net_score == 0:
         rating = 3
-        desc = "neutral o equilibrado"
+        desc = "neutral o equilibrado (señal explícita balanceada)"
     elif net_score == -1:
         rating = 2
         desc = "moderadamente negativo"
@@ -195,7 +200,7 @@ def classify_sentiment_lexical(text: str) -> tuple[int, str]:
         rating = 1
         desc = "fuertemente negativo"
 
-    terms_str = f" [{', '.join(detected_terms[:3])}]" if detected_terms else ""
+    terms_str = f" [{', '.join(detected_terms[:3])}]"
     justification = (
         f"Imputación léxica (fallback): sentimiento {desc} (score={net_score:+d}){terms_str}"
     )
