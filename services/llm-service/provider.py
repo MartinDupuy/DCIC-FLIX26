@@ -23,6 +23,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_LLM_MODEL = "gemini-2.5-flash"
 
 
 class GeminiProvider:
@@ -31,7 +32,7 @@ class GeminiProvider:
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-2.0-flash",
+        model: str | None = None,
         client: httpx.AsyncClient | None = None,
         timeout: float = 45.0,
         connect_timeout: float = 10.0,
@@ -39,7 +40,8 @@ class GeminiProvider:
         base_delay: float = 2.0,
     ):
         self.api_key = api_key.strip() if api_key else None
-        self.model = model.strip() if model else "gemini-2.0-flash"
+        chosen_model = model.strip() if model else DEFAULT_LLM_MODEL
+        self.model = chosen_model or DEFAULT_LLM_MODEL
         self._external_client = client
         self.timeout = httpx.Timeout(timeout, connect=connect_timeout)
         self.max_retries = max_retries

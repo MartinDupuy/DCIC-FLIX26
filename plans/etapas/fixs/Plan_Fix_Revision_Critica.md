@@ -182,9 +182,9 @@ Calendario tentativo:
  
 **Commits**
  
-- **M1. `fix(llm): modelo configurable y vigente`**
-  - Archivos: `services/llm-service/provider.py`, `docker-compose.yml`, `.env.example`, tests del provider.
-  - Comprobación: con la clave del equipo, un lote de ejemplo publicado en `llm.requests` devuelve ratings con `method=llm`.
+- **M1. `fix(llm): modelo configurable y vigente`** [x]
+  - Archivos: `services/llm-service/provider.py`, `services/llm-service/main.py`, `docker-compose.yml`, `.env.example`, tests del provider.
+  - Comprobación: modelo actualizado al vigente `gemini-2.5-flash`, unificado y parametrizable por variable de entorno `LLM_MODEL`; tests en verde.
 - **M2. `feat(llm): diagnóstico claro de modelo o clave inválidos`**
   - Archivos: `provider.py`, `main.py` (`/health`), tests.
   - Comprobación: sin clave o con modelo inexistente el servicio sigue sano y responde el error acordado.

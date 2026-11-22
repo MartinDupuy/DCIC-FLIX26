@@ -13,7 +13,7 @@ from fastapi import FastAPI, Response, status
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
-from provider import GeminiProvider
+from provider import DEFAULT_LLM_MODEL, GeminiProvider
 
 SERVICE_NAME = "llm-service"
 RABBITMQ_USER = "llm_service"
@@ -23,7 +23,7 @@ logger = setup_logger(SERVICE_NAME)
 
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
+LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 
 

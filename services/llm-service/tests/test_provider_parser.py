@@ -348,3 +348,12 @@ def test_provider_timeout_exhausts_retries():
     assert err.code == LLM_ERR_TIMEOUT
     assert err.retryable is True
     assert attempts == 2
+
+
+def test_provider_model_configuration():
+    """Verifica que el modelo por defecto sea gemini-2.5-flash y admita overrides (M1)."""
+    p_default = GeminiProvider(api_key="key")
+    assert p_default.model == "gemini-2.5-flash"
+
+    p_custom = GeminiProvider(api_key="key", model="gemini-2.5-flash-lite")
+    assert p_custom.model == "gemini-2.5-flash-lite"
