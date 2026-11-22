@@ -1,6 +1,6 @@
-"""Pruebas unitarias para scripts/test_cleaning_pipeline.py (validación de consistencia)."""
+"""Pruebas unitarias para scripts/smoke_cleaning_pipeline.py (validación de consistencia)."""
 
-from scripts.test_cleaning_pipeline import validate_audit_consistency
+from scripts.smoke_cleaning_pipeline import validate_audit_consistency
 
 
 def test_validate_audit_consistency_success():

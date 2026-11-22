@@ -268,7 +268,9 @@ Calendario tentativo:
 - **C2. `refactor(data): unificar el mapa de permisos del reader`** [x]
   - Archivos: `auth.py`, tests de auth.
   - Comprobación: `ENDPOINT_SCOPES` consolidado como fuente única de verdad y tuplas `SCOPE_*` derivadas directamente de él; 31 tests de `data-reader` en verde.
-- **C3. `chore(repo): ordenar artefactos de proceso`**: según FIX-C3.
+- **C3. `chore(repo): ordenar artefactos de proceso`** [x]
+  - Archivos: `scripts/smoke_*.py`, `services/cleaning-agent/tests/test_audit_consistency.py`.
+  - Comprobación: scripts de integración y smoke de `scripts/test_*.py` renombrados a `scripts/smoke_*.py` para evitar colisiones con pytest; `plans/` conservados como documentación de diseño y proceso.
 - **C4. `docs(readme): conteos y diagrama versionado`**: corrige "11 contraseñas" y "4 colas" y el diagrama. La reescritura completa del README sigue en E7.
 ---
  
