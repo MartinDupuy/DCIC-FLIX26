@@ -130,29 +130,55 @@ def test_normalize_genres() -> None:
 
 
 def test_normalize_imdb_rating() -> None:
-    # Float limpio en rango
+    # Float limpio en rango dentro de dict de MongoDB -> no anómalo
+    r, anom = normalize_imdb_rating({"rating": 8.5, "votes": 1200})
+    assert r == 8.5
+    assert anom is False
+
+    # Float directo
     r, anom = normalize_imdb_rating(8.5)
     assert r == 8.5
     assert anom is False
 
-    # String numérico con espacios
+    # String numérico con espacios -> anómalo por tipo
     r, anom = normalize_imdb_rating("  7.2  ")
     assert r == 7.2
     assert anom is True
 
-    # Dict de MongoDB {'rating': '8.1', 'votes': 1500}
+    # Dict de MongoDB con rating string -> normaliza a float con anomalía
     r, anom = normalize_imdb_rating({"rating": "8.1", "votes": 1500})
     assert r == 8.1
     assert anom is True
 
-    # Fuera de rango o vacío
-    r, anom = normalize_imdb_rating(11.5)
+    # Escala 0-100 (ej. 70) -> dividida por 10 con anomalía
+    r, anom = normalize_imdb_rating({"rating": 70, "votes": 1500})
+    assert r == 7.0
+    assert anom is True
+
+    # Centinela negativo (-1) -> no recuperable, anómalo
+    r, anom = normalize_imdb_rating({"rating": -1, "votes": 1500})
     assert r is None
     assert anom is True
 
-    r, anom = normalize_imdb_rating("")
+    # Valor anómalo 14.5 -> no recuperable, anómalo
+    r, anom = normalize_imdb_rating({"rating": 14.5, "votes": 1500})
+    assert r is None
+    assert anom is True
+
+    # Fuera de rango (> 100) -> no recuperable, anómalo
+    r, anom = normalize_imdb_rating(115.0)
+    assert r is None
+    assert anom is True
+
+    # Ausente o None -> no anómalo
+    r, anom = normalize_imdb_rating(None)
     assert r is None
     assert anom is False
+
+    # Rating vacío en dict -> anómalo, no recuperable
+    r, anom = normalize_imdb_rating({"rating": "", "votes": 1500})
+    assert r is None
+    assert anom is True
 
 
 def test_clean_movie_integration() -> None:
@@ -182,19 +208,29 @@ def test_clean_movie_integration() -> None:
     assert AnomalyType.UNFORMATTED_GENRES in anomaly_types
     assert AnomalyType.INVALID_RATING in anomaly_types
 
-    # Película ya limpia no debe generar mutaciones ni auditorías
+    # Película ya limpia con subdocumento imdb no debe generar mutaciones ni auditorías
     clean_dict = {
         "_id": "mov_clean",
         "title": "The Dark Knight",
         "year": 2008,
         "runtime": 152,
         "genres": ["Action", "Crime", "Drama"],
-        "imdb": 9.0,
+        "imdb": {"rating": 9.0, "votes": 2500000},
     }
     clean_fields, clean_unset, clean_audits = clean_movie(clean_dict)
     assert clean_fields is None
     assert clean_unset is None
     assert len(clean_audits) == 0
+
+    # Película con rating centinela genera unset de imdb.rating
+    corrupt_rating_dict = {
+        "_id": "mov_corrupt_rating",
+        "title": "Inception",
+        "imdb": {"rating": -1, "votes": 1000, "id": 1375666},
+    }
+    corrupt_fields, corrupt_unset, corrupt_audits = clean_movie(corrupt_rating_dict)
+    assert corrupt_unset == ["imdb.rating"]
+    assert any(a.anomaly_type == AnomalyType.INVALID_RATING for a in corrupt_audits)
 
 
 # ---------------------------------------------------------------------------

@@ -251,6 +251,8 @@ def bulk_update_movies(
 
         update_doc: dict[str, Any] = {}
         set_data = item.set.model_dump(exclude_none=True)
+        if "imdb_rating" in set_data:
+            set_data["imdb.rating"] = set_data.pop("imdb_rating")
         if set_data:
             update_doc["$set"] = set_data
         if item.unset:

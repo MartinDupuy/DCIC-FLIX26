@@ -207,6 +207,25 @@ def test_bulk_update_movies_params_validations():
         BulkUpdateMoviesParams(items=too_many)
 
 
+def test_bulk_update_movie_item_unset_whitelist():
+    """Valida la lista blanca de campos permitidos para unset en películas."""
+    # Válidos: runtime, imdb.rating, imdb
+    item = BulkUpdateMovieItem(
+        id="m1",
+        set=MovieUpdateFields(year=2020),
+        unset=["runtime", "imdb.rating"],
+    )
+    assert item.unset == ["runtime", "imdb.rating"]
+
+    # Inválido: campo no reconocido
+    with pytest.raises(ValidationError, match="Campos no permitidos para unset"):
+        BulkUpdateMovieItem(
+            id="m1",
+            set=MovieUpdateFields(year=2020),
+            unset=["not_a_valid_field"],
+        )
+
+
 def test_review_update_fields_strict():
     # Rating debe ser entre 1 y 5
     with pytest.raises(ValidationError):

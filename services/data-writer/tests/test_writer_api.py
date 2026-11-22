@@ -134,8 +134,8 @@ def test_bulk_update_movies_success(monkeypatch):
         "items": [
             {
                 "id": oid,
-                "set": {"title": "Fixed Title", "year": 2020},
-                "unset": ["invalid_field"],
+                "set": {"title": "Fixed Title", "year": 2020, "imdb_rating": 8.5},
+                "unset": ["runtime", "imdb.rating"],
             }
         ]
     }
@@ -153,7 +153,10 @@ def test_bulk_update_movies_success(monkeypatch):
     assert update_op._filter == {"_id": ObjectId(oid)}
     assert update_op._doc["$set"]["title"] == "Fixed Title"
     assert update_op._doc["$set"]["year"] == 2020
-    assert "invalid_field" in update_op._doc["$unset"]
+    assert update_op._doc["$set"]["imdb.rating"] == 8.5
+    assert "imdb_rating" not in update_op._doc["$set"]
+    assert "runtime" in update_op._doc["$unset"]
+    assert "imdb.rating" in update_op._doc["$unset"]
 
 
 def test_bulk_update_movies_partial_error(monkeypatch):
