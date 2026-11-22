@@ -37,6 +37,23 @@ El arranque inicial es 100% desatendido:
 
 ---
 
+## 🤖 Configuración del Proveedor LLM y Degradación Elegante
+
+La plataforma integra **Google Gemini** para la imputación semántica de calificaciones faltantes en reseñas (§5.2):
+
+1. **Configuración opcional:** Para habilitar la inferencia semántica real con Gemini, copie `.env.example` a `.env` y defina su clave de API:
+   ```bash
+   cp .env.example .env
+   # Editar .env y definir LLM_API_KEY=su_clave_aqui
+   ```
+2. **Degradación elegante ante ausencia de clave o fallas:** Si no se suministra un archivo `.env` o si `LLM_API_KEY` se deja vacía:
+   - El sistema arranca de forma **100% desatendida y saludable** (`docker compose up --build`).
+   - `llm-service` reporta en `/health` que la clave no está configurada (`api_key_configured: false`) y se mantiene operativo.
+   - `cleaning-agent` activa su *circuit breaker* de inmediato y degrada la imputación de calificaciones al clasificador léxico local de contingencia.
+   - En el panel de auditoría ([http://localhost:8080/audit](http://localhost:8080/audit)), todas las imputaciones quedan registradas y discriminadas con `imputation_method: "fallback"` (o `"llm"` cuando hay clave activa).
+
+---
+
 ## 🛑 Detención y persistencia
 
 ### Detener preservando volúmenes (segundo arranque rápido)
