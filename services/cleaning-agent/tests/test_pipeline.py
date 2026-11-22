@@ -59,6 +59,11 @@ class FakeDataReader:
     def count_reviews(self) -> int:
         return len(self.reviews)
 
+    def get_audit_summary(self) -> dict[str, Any]:
+        if hasattr(self, "_fake_audit_summary") and self._fake_audit_summary is not None:
+            return self._fake_audit_summary
+        return {}
+
 
 class FakeDataWriter:
     def __init__(self, data_reader: FakeDataReader) -> None:
@@ -311,8 +316,8 @@ def test_pipeline_cold_start_full_flow() -> None:
     assert len(fake_pub.done_events) == 1
 
 
-def test_pipeline_audit_is_persisted_before_mutations() -> None:
-    """Verifica el cumplimiento estricto del orden: save_audit_batch ANTES de la mutación."""
+def test_pipeline_audit_is_persisted_after_mutations() -> None:
+    """Verifica orden estricto: save_audit_batch POSTERIOR a la mutación (FIX-R6)."""
     raw_movies = [
         {
             "_id": "m1",
@@ -346,10 +351,60 @@ def test_pipeline_audit_is_persisted_before_mutations() -> None:
 
     asyncio.run(pipeline.run())
 
-    # En call_order, cada mutación masiva o eliminación debe ser precedida por save_audit_batch
-    first_audit_idx = fake_writer.call_order.index("save_audit_batch")
+    # En call_order, cada mutación masiva o eliminación debe preceder a save_audit_batch
     first_update_idx = fake_writer.call_order.index("bulk_update_movies")
-    assert first_audit_idx < first_update_idx
+    first_audit_idx = fake_writer.call_order.index("save_audit_batch")
+    assert first_update_idx < first_audit_idx
+
+
+def test_pipeline_failed_mutation_skips_audit() -> None:
+    """Verifica que si la escritura en writer falla, la auditoría no se persiste (FIX-R6)."""
+    import pytest
+
+    raw_movies = [{"_id": "m1", "title": "Alien", "year": "1979è"}]
+    fake_reader = FakeDataReader(movies=raw_movies, reviews=[], curation_state=None)
+    fake_writer = FakeDataWriter(fake_reader)
+
+    def failing_bulk_update_movies(params: Any) -> Any:
+        raise RuntimeError("Error de conexión con MongoDB")
+
+    fake_writer.bulk_update_movies = failing_bulk_update_movies  # type: ignore[assignment]
+    fake_orch = FakeLlmOrchestrator()
+    fake_pub = FakeEventPublisher()
+
+    pipeline = CleaningPipeline(
+        data_reader=fake_reader,  # type: ignore[arg-type]
+        data_writer=fake_writer,  # type: ignore[arg-type]
+        llm_orchestrator=fake_orch,  # type: ignore[arg-type]
+        event_publisher=fake_pub,  # type: ignore[arg-type]
+    )
+
+    with pytest.raises(RuntimeError, match="Error de conexión"):
+        asyncio.run(pipeline.run())
+
+    assert len(fake_writer.saved_audits) == 0
+
+
+def test_pipeline_total_anomalies_from_audit_log() -> None:
+    """Verifica que total_anomalies_audited se consulte de reader.get_audit_summary (FIX-R7)."""
+    raw_movies = [{"_id": "m1", "title": "Alien", "year": "1979è"}]
+    fake_reader = FakeDataReader(movies=raw_movies, reviews=[], curation_state=None)
+    fake_reader._fake_audit_summary = {"total_anomalies": 999}  # type: ignore[attr-defined]
+    fake_writer = FakeDataWriter(fake_reader)
+    fake_orch = FakeLlmOrchestrator()
+    fake_pub = FakeEventPublisher()
+
+    pipeline = CleaningPipeline(
+        data_reader=fake_reader,  # type: ignore[arg-type]
+        data_writer=fake_writer,  # type: ignore[arg-type]
+        llm_orchestrator=fake_orch,  # type: ignore[arg-type]
+        event_publisher=fake_pub,  # type: ignore[arg-type]
+    )
+
+    res = asyncio.run(pipeline.run())
+    assert res["completed"] is True
+    assert fake_writer.updated_state is not None
+    assert fake_writer.updated_state["metrics"]["total_anomalies_audited"] == 999
 
 
 def test_pipeline_unresolvable_review_audited() -> None:

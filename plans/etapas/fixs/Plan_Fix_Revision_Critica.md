@@ -152,9 +152,9 @@ Calendario tentativo:
 - **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`** [x]
   - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests en `cleaning-agent`.
   - Comprobación: `classify_sentiment_lexical` devuelve `None` ante textos sin señal afectiva; `unresolvable_rating` deja de ser inalcanzable, se audita en `audit_log` y esas reseñas quedan sin rating para que el recomendador las ignore. 251 tests en verde.
-- **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`**
-  - Archivos: `pipeline.py`, tests de pipeline.
-  - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` coincide con `audit_log`.
+- **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`** [x]
+  - Archivos: `pipeline.py`, tests de pipeline en `cleaning-agent`.
+  - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` se consulta directamente desde `audit_log` vía `reader.get_audit_summary()`.
 - **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`**
   - Archivos: `pipeline.py`, `main.py` (reemplaza el `except (..., Exception)` por manejo explícito y terminación del proceso), tests.
   - Comprobación: matar `cleaning-agent` a mitad de curación y reiniciarlo retoma sin duplicar auditorías; con el reader caído temporalmente la curación se recupera sola.

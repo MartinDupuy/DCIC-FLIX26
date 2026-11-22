@@ -152,10 +152,10 @@ class CleaningPipeline:
                 )
 
         if movie_items:
-            self._save_audits_in_batches(movie_audits)
             for i in range(0, len(movie_items), MAX_BATCH_SIZE):
                 chunk = movie_items[i : i + MAX_BATCH_SIZE]
                 self.writer.bulk_update_movies(BulkUpdateMoviesParams(items=chunk))
+            self._save_audits_in_batches(movie_audits)
 
         raw_reviews = self._fetch_all_reviews()
         review_items: list[BulkUpdateReviewItem] = []
@@ -175,10 +175,10 @@ class CleaningPipeline:
                 )
 
         if review_items:
-            self._save_audits_in_batches(review_audits)
             for i in range(0, len(review_items), MAX_BATCH_SIZE):
                 chunk = review_items[i : i + MAX_BATCH_SIZE]
                 self.writer.bulk_update_reviews(BulkUpdateReviewsParams(items=chunk))
+            self._save_audits_in_batches(review_audits)
 
         # -------------------------------------------------------------------
         # Fase 2: Deduplicación de películas y reapuntado de reseñas
@@ -190,7 +190,6 @@ class CleaningPipeline:
         canonical_map, dup_ids, dup_audits = deduplicate_movies(current_movies)
 
         if canonical_map:
-            self._save_audits_in_batches(dup_audits)
             mappings = [
                 MovieRepointMapping(old_movie_id=old_id, canonical_movie_id=canon_id)
                 for old_id, canon_id in canonical_map.items()
@@ -204,6 +203,7 @@ class CleaningPipeline:
                 self.writer.delete_entities(
                     DeleteEntitiesParams(entity_type="movie", ids=chunk_ids)
                 )
+            self._save_audits_in_batches(dup_audits)
 
         # -------------------------------------------------------------------
         # Fase 3: Depuración de reseñas huérfanas
@@ -216,12 +216,12 @@ class CleaningPipeline:
         _, orphan_ids, orphan_audits = find_orphan_reviews(current_reviews, valid_movie_ids)
 
         if orphan_ids:
-            self._save_audits_in_batches(orphan_audits)
             for i in range(0, len(orphan_ids), MAX_BATCH_SIZE):
                 chunk_orphans = orphan_ids[i : i + MAX_BATCH_SIZE]
                 self.writer.delete_entities(
                     DeleteEntitiesParams(entity_type="review", ids=chunk_orphans)
                 )
+            self._save_audits_in_batches(orphan_audits)
 
         # -------------------------------------------------------------------
         # Fase 4: Depuración de reseñas basura
@@ -252,12 +252,12 @@ class CleaningPipeline:
                 )
 
         if trash_ids:
-            self._save_audits_in_batches(trash_audits)
             for i in range(0, len(trash_ids), MAX_BATCH_SIZE):
                 chunk_trash = trash_ids[i : i + MAX_BATCH_SIZE]
                 self.writer.delete_entities(
                     DeleteEntitiesParams(entity_type="review", ids=chunk_trash)
                 )
+            self._save_audits_in_batches(trash_audits)
 
         # -------------------------------------------------------------------
         # Fase 5: Resolución de colisiones de votos
@@ -271,12 +271,12 @@ class CleaningPipeline:
         _, collision_ids, collision_audits = resolve_vote_collisions(valid_reviews)
 
         if collision_ids:
-            self._save_audits_in_batches(collision_audits)
             for i in range(0, len(collision_ids), MAX_BATCH_SIZE):
                 chunk_cols = collision_ids[i : i + MAX_BATCH_SIZE]
                 self.writer.delete_entities(
                     DeleteEntitiesParams(entity_type="review", ids=chunk_cols)
                 )
+            self._save_audits_in_batches(collision_audits)
 
         # -------------------------------------------------------------------
         # Fase 6: Imputación semántica (LLM + Fallback léxico)
@@ -350,10 +350,10 @@ class CleaningPipeline:
                             )
                         )
 
-                if impute_audits:
-                    self._save_audits_in_batches(impute_audits)
                 if impute_items:
                     self.writer.bulk_update_reviews(BulkUpdateReviewsParams(items=impute_items))
+                if impute_audits:
+                    self._save_audits_in_batches(impute_audits)
 
         # -------------------------------------------------------------------
         # Fase 7: Cierre de curación, métricas macro y notificación
@@ -364,6 +364,18 @@ class CleaningPipeline:
         final_movies_count = self.reader.count_movies()
         final_reviews_count = self.reader.count_reviews()
 
+        # Obtener total de anomalías auditadas directamente de db.audit_log (FIX-R7)
+        total_anomalies = self.total_audits_count
+        try:
+            audit_summary = self.reader.get_audit_summary()
+            if isinstance(audit_summary, dict) and "total_anomalies" in audit_summary:
+                total_anomalies = int(audit_summary["total_anomalies"])
+        except Exception as e:
+            logger.warning(
+                f"No se pudo consultar el total de anomalías desde audit_summary ({e}); "
+                f"usando contador en memoria ({self.total_audits_count})"
+            )
+
         final_state = CurationState(
             completed=True,
             phase="completed",
@@ -372,7 +384,7 @@ class CleaningPipeline:
             metrics={
                 "total_movies_cleaned": final_movies_count,
                 "total_reviews_cleaned": final_reviews_count,
-                "total_anomalies_audited": self.total_audits_count,
+                "total_anomalies_audited": total_anomalies,
             },
         )
         self.writer.update_curation_state(final_state)
