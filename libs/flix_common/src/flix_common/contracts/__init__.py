@@ -53,6 +53,7 @@ from flix_common.contracts.data_writer import (
     ROUTE_MOVIES_BULK_UPDATE,
     ROUTE_REVIEWS_BULK_UPDATE,
     ROUTE_REVIEWS_UPDATE_BY_FILTER,
+    ALLOWED_MOVIE_UNSET_FIELDS,
     BulkUpdateMovieItem,
     BulkUpdateMoviesParams,
     BulkUpdateReviewItem,

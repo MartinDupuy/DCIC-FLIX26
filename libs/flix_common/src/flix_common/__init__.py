@@ -29,6 +29,7 @@ from flix_common.contracts import (
     ROUTE_REVIEWS_UPDATE_BY_FILTER,
     ROUTE_USER_BY_ID,
     ROUTE_USERS,
+    ALLOWED_MOVIE_UNSET_FIELDS,
     AnomalyType,
     AuditBatchResult,
     AuditDetailsParams,
