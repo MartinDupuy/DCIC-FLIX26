@@ -241,9 +241,9 @@ Calendario tentativo:
  
 **Commits**
  
-- **D1. `fix(catalog): eliminar el endpoint de simulación de arranque en frío`**
-  - Archivos: `services/catalog-service/main.py`, `state_machine.py`, `services/api-gateway/main.py`, `scripts/simulate_cold_start.py` y los tests que los referencian.
-  - Comprobación: `POST /api/dev/simulate-cold-start` devuelve 404; el estado real sigue avanzando por `cleaning`, `indexing` y `ready`.
+- **D1. `fix(catalog): eliminar el endpoint de simulación de arranque en frío`** [x]
+  - Archivos: `services/catalog-service/main.py`, `state_machine.py`, `services/api-gateway/main.py`, `scripts/simulate_cold_start.py` (eliminado) y los tests que los referencian.
+  - Comprobación: `POST /api/dev/simulate-cold-start` y `POST /dev/simulate-cold-start` devuelven 404 en tests unitarios; se eliminó `reset_for_demo` y el script de simulación; suite en verde.
 - **D2. `chore(frontend): quitar datos de muestra del cliente de API`**
   - Archivos: `frontend/src/api/cliente.ts`.
   - Comprobación: `npm run build` y el catálogo carga contra el backend real.

@@ -343,3 +343,10 @@ def test_proxy_audit_details_success():
         }
     finally:
         app.dependency_overrides.clear()
+
+
+def test_simulate_cold_start_removed_404():
+    """El endpoint /api/dev/simulate-cold-start fue removido y responde 404."""
+    response = client.post("/api/dev/simulate-cold-start")
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
