@@ -1,7 +1,6 @@
 from unittest.mock import MagicMock
 
 import auth
-import pika.exceptions
 import pytest
 from bson import ObjectId
 from fastapi.testclient import TestClient
@@ -61,7 +60,10 @@ def test_health_success(monkeypatch):
 
     monkeypatch.setattr("main.get_db", lambda: mock_db)
     monkeypatch.setattr("main._indexes_ready", True)
-    monkeypatch.setattr("pika.BlockingConnection", MagicMock())
+    monkeypatch.setattr(
+        "main.check_rabbitmq",
+        lambda: {"status": "connected", "user": "data_writer"},
+    )
 
     resp = client.get("/health")
     assert resp.status_code == 200
@@ -104,11 +106,10 @@ def test_health_fails_when_rabbitmq_disconnected(monkeypatch):
 
     monkeypatch.setattr("main.get_db", lambda: mock_db)
     monkeypatch.setattr("main._indexes_ready", True)
-
-    def fake_connect(*args, **kwargs):
-        raise pika.exceptions.AMQPConnectionError("RabbitMQ down")
-
-    monkeypatch.setattr("pika.BlockingConnection", fake_connect)
+    monkeypatch.setattr(
+        "main.check_rabbitmq",
+        lambda: {"status": "disconnected", "error": "RabbitMQ down"},
+    )
 
     resp = client.get("/health")
     assert resp.status_code == 503

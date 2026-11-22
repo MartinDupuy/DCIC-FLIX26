@@ -116,6 +116,7 @@ from flix_common.messaging import (
     ROUTING_KEY_RECOMMENDATIONS,
     BaseMessage,
 )
+from flix_common.rabbitmq import check_rabbitmq_health, check_rabbitmq_health_async
 from flix_common.secrets import load_secret
 
 __all__ = [
@@ -245,4 +246,7 @@ __all__ = [
     "DataReaderClientError",
     "DataWriterClient",
     "DataWriterClientError",
+    # rabbitmq
+    "check_rabbitmq_health",
+    "check_rabbitmq_health_async",
 ]

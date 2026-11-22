@@ -17,6 +17,9 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.3.0",
 ]
+amqp = [
+    "aio-pika>=9.4.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
