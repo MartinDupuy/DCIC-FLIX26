@@ -9,7 +9,17 @@ services:
     container_name: flix-secrets-init
     restart: "no"
     volumes:
-      - secrets_data:/run/secrets
+      - secrets_master:/secrets/master
+      - secrets_mongo:/secrets/mongo
+      - secrets_rabbitmq:/secrets/rabbitmq
+      - secrets_broker_init:/secrets/broker_init
+      - secrets_catalog:/secrets/catalog
+      - secrets_recommender:/secrets/recommender
+      - secrets_user:/secrets/user
+      - secrets_llm:/secrets/llm
+      - secrets_cleaning:/secrets/cleaning
+      - secrets_reader:/secrets/reader
+      - secrets_writer:/secrets/writer
     networks:
       - edge
       - backend
@@ -28,7 +38,7 @@ services:
       MONGO_INITDB_DATABASE: peliculas-proyectos
     volumes:
       - mongo_data:/data/db
-      - secrets_data:/run/secrets:ro
+      - secrets_mongo:/run/secrets:ro
       - ./infra/mongo/mongo-init.sh:/docker-entrypoint-initdb.d/01-mongo-init.sh:ro
       - ./infra/mongo/create-users.sh:/docker-entrypoint-initdb.d/02-create-users.sh:ro
       - ./dataset/movies.json.gz:/docker-entrypoint-initdb.d/movies.json.gz:ro
@@ -55,7 +65,7 @@ services:
       - "echo 'default_user = admin' > /etc/rabbitmq/rabbitmq.conf && echo \"default_pass = $$(cat /run/secrets/rabbitmq_admin_password)\" >> /etc/rabbitmq/rabbitmq.conf && exec docker-entrypoint.sh rabbitmq-server"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
-      - secrets_data:/run/secrets:ro
+      - secrets_rabbitmq:/run/secrets:ro
     networks:
       - messaging
     healthcheck:
@@ -76,7 +86,7 @@ services:
     container_name: flix-broker-init
     restart: "no"
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_broker_init:/run/secrets:ro
     networks:
       - messaging
     depends_on:
@@ -91,7 +101,7 @@ services:
     container_name: flix-data-reader
     restart: unless-stopped
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_reader:/run/secrets:ro
     networks:
       - messaging
       - data
@@ -113,7 +123,7 @@ services:
     container_name: flix-data-writer
     restart: unless-stopped
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_writer:/run/secrets:ro
     networks:
       - messaging
       - data
@@ -139,7 +149,7 @@ services:
     container_name: flix-catalog-service
     restart: unless-stopped
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_catalog:/run/secrets:ro
     networks:
       - backend
       - messaging
@@ -167,7 +177,7 @@ services:
     container_name: flix-recommender-service
     restart: unless-stopped
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_recommender:/run/secrets:ro
     networks:
       - backend
       - messaging
@@ -191,7 +201,7 @@ services:
     container_name: flix-user-service
     restart: unless-stopped
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_user:/run/secrets:ro
     networks:
       - backend
       - messaging
@@ -218,7 +228,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-3.8-flash}
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_llm:/run/secrets:ro
     networks:
       - backend
       - messaging
@@ -243,7 +253,7 @@ services:
     container_name: flix-cleaning-agent
     restart: unless-stopped
     volumes:
-      - secrets_data:/run/secrets:ro
+      - secrets_cleaning:/run/secrets:ro
     networks:
       - messaging
     healthcheck:
@@ -330,8 +340,28 @@ networks:
     driver: bridge
 
 volumes:
-  secrets_data:
-    name: flix_secrets_data
+  secrets_master:
+    name: flix_secrets_master
+  secrets_mongo:
+    name: flix_secrets_mongo
+  secrets_rabbitmq:
+    name: flix_secrets_rabbitmq
+  secrets_broker_init:
+    name: flix_secrets_broker_init
+  secrets_catalog:
+    name: flix_secrets_catalog
+  secrets_recommender:
+    name: flix_secrets_recommender
+  secrets_user:
+    name: flix_secrets_user
+  secrets_llm:
+    name: flix_secrets_llm
+  secrets_cleaning:
+    name: flix_secrets_cleaning
+  secrets_reader:
+    name: flix_secrets_reader
+  secrets_writer:
+    name: flix_secrets_writer
   mongo_data:
     name: flix_mongo_data
   rabbitmq_data:

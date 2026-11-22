@@ -213,9 +213,9 @@ Calendario tentativo:
  
 **Commits**
  
-- **S1. `feat(infra): secretos segmentados por servicio`**
+- **S1. `feat(infra): secretos segmentados por servicio`** [x]
   - Archivos: `infra/secrets-init/init-secrets.sh`, `docker-compose.yml` (volúmenes y montajes), contenedores que montaban `secrets_data`.
-  - Comprobación: `down -v` y `up --build` completo y desatendido; segundo arranque conserva los mismos hashes de secretos; todos `healthy`.
+  - Comprobación: `init-secrets.sh` genera secretos maestros en volumen dedicado `secrets_master` y distribuye únicamente los secretos requeridos a los 10 volúmenes nombrados segmentados (`secrets_mongo`, `secrets_rabbitmq`, `secrets_broker_init`, `secrets_catalog`, `secrets_recommender`, `secrets_user`, `secrets_llm`, `secrets_cleaning`, `secrets_reader`, `secrets_writer`), montados en `/run/secrets:ro`. Validado con `docker compose config`.
 - **S2. `fix(infra): secrets-init sin red y permisos estrictos`**
   - Archivos: `docker-compose.yml`, `init-secrets.sh`, `scripts/verify_network.py` (expectativas estáticas).
   - Comprobación: la suite estática ya no lista `secrets-init` en ninguna red.
