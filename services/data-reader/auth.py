@@ -15,39 +15,39 @@ ALLOWED_CALLERS = {
     "user_service",
 }
 
-# Matriz centralizada de permisos RBAC granular (único mapa en código)
-# Quita cleaning_agent de /users* por principio de mínimo privilegio.
-ENDPOINT_SCOPES: dict[str, set[str]] = {
+# Matriz centralizada de permisos RBAC granular (único mapa canónico en código)
+ENDPOINT_SCOPES: dict[str, tuple[str, ...]] = {
     # Películas y Catálogo
-    "GET:/movies": {"catalog", "recommender", "cleaning_agent"},
-    "POST:/movies/batch": {"catalog", "recommender", "cleaning_agent"},
-    "GET:/movies/{movie_id}": {"catalog", "recommender", "cleaning_agent", "user_service"},
-    "GET:/movies/count": {"catalog", "recommender", "cleaning_agent"},
-    "GET:/genres": {"catalog", "cleaning_agent"},
+    "GET:/movies": ("catalog", "recommender", "cleaning_agent"),
+    "POST:/movies/batch": ("catalog", "recommender", "cleaning_agent"),
+    "GET:/movies/{movie_id}": ("catalog", "recommender", "cleaning_agent", "user_service"),
+    "GET:/movies/count": ("catalog", "recommender", "cleaning_agent"),
+    "GET:/genres": ("catalog", "cleaning_agent"),
     # Reseñas
-    "GET:/reviews": {"catalog", "recommender", "cleaning_agent"},
-    "POST:/reviews/batch": {"cleaning_agent"},
-    "GET:/reviews/count": {"catalog", "recommender", "cleaning_agent"},
-    "GET:/movies/{movie_id}/reviews": {"catalog", "recommender", "cleaning_agent", "user_service"},
+    "GET:/reviews": ("catalog", "recommender", "cleaning_agent"),
+    "POST:/reviews/batch": ("cleaning_agent",),
+    "GET:/reviews/count": ("catalog", "recommender", "cleaning_agent"),
+    "GET:/movies/{movie_id}/reviews": ("catalog", "recommender", "cleaning_agent", "user_service"),
     # Usuarios (estrictamente restringido a user_service por mínimo privilegio)
-    "GET:/users": {"user_service"},
-    "GET:/users/{user_id}": {"user_service"},
-    "GET:/users/{user_id}/reviews": {"user_service"},
+    "GET:/users": ("user_service",),
+    "GET:/users/{user_id}": ("user_service",),
+    "GET:/users/{user_id}/reviews": ("user_service",),
     # Estado de curación (lookup de lectura singleton)
-    "GET:/curation-state": {"catalog", "recommender", "user_service", "cleaning_agent"},
+    "GET:/curation-state": ("catalog", "recommender", "user_service", "cleaning_agent"),
     # Auditoría
-    "GET:/audit/summary": {"catalog", "cleaning_agent"},
-    "GET:/audit/details": {"catalog", "cleaning_agent"},
+    "GET:/audit/summary": ("catalog", "cleaning_agent"),
+    "GET:/audit/details": ("catalog", "cleaning_agent"),
 }
 
-SCOPE_MOVIES_READ = ("catalog", "recommender", "cleaning_agent")
-SCOPE_MOVIE_DETAIL = ("catalog", "recommender", "cleaning_agent", "user_service")
-SCOPE_GENRES = ("catalog", "cleaning_agent")
-SCOPE_REVIEWS_READ = ("catalog", "recommender", "cleaning_agent")
-SCOPE_REVIEWS_BATCH = ("cleaning_agent",)
-SCOPE_USERS = ("user_service",)
-SCOPE_CURATION_STATE = ("catalog", "recommender", "user_service", "cleaning_agent")
-SCOPE_AUDIT = ("catalog", "cleaning_agent")
+# Tuplas de scope derivadas del mapa canónico ENDPOINT_SCOPES para dependencias FastAPI
+SCOPE_MOVIES_READ = ENDPOINT_SCOPES["GET:/movies"]
+SCOPE_MOVIE_DETAIL = ENDPOINT_SCOPES["GET:/movies/{movie_id}"]
+SCOPE_GENRES = ENDPOINT_SCOPES["GET:/genres"]
+SCOPE_REVIEWS_READ = ENDPOINT_SCOPES["GET:/reviews"]
+SCOPE_REVIEWS_BATCH = ENDPOINT_SCOPES["POST:/reviews/batch"]
+SCOPE_USERS = ENDPOINT_SCOPES["GET:/users"]
+SCOPE_CURATION_STATE = ENDPOINT_SCOPES["GET:/curation-state"]
+SCOPE_AUDIT = ENDPOINT_SCOPES["GET:/audit/summary"]
 
 # Cache de tokens cargados en el arranque
 _cached_tokens: dict[str, str] = {}
