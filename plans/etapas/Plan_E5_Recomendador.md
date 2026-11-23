@@ -197,7 +197,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Respuestas reales por `http://localhost:8080/api/...`, con 503 durante el arranque en frío.
   - El gateway sigue sin conexión a RabbitMQ.
 
-### Commit 10. `feat(frontend): recomendadas para vos` [ ]
+### Commit 10. `feat(frontend): recomendadas para vos` [X]
 - **Alcance:**
   - Sección en la página principal que usa el usuario activo del selector de E4.
   - Estados: en espera (bloqueada con mensaje de curación) hasta `recommender_ready`, cargando, personalizada, populares y error.

@@ -1,12 +1,19 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { obtenerGeneros, obtenerPeliculas } from '../api/cliente';
+import {
+  obtenerGeneros,
+  obtenerPeliculas,
+  obtenerRecomendacionesUsuario,
+} from '../api/cliente';
 import { EsqueletoTarjeta } from '../componentes/EsqueletoTarjeta';
 import { Fila } from '../componentes/Fila';
+import { FilaRecomendaciones } from '../componentes/FilaRecomendaciones';
 import { Hero } from '../componentes/Hero';
 import { MenuGeneros } from '../componentes/MenuGeneros';
 import { TarjetaPelicula } from '../componentes/TarjetaPelicula';
+import { useUsuario } from '../contextos/UsuarioContext';
 import { useCentinela } from '../hooks/useCentinela';
+import { useEstadoSistema } from '../hooks/useEstadoSistema';
 
 const GENEROS_DESTACADOS = ['Action', 'Comedy', 'Drama', 'Sci-Fi'];
 
@@ -15,12 +22,35 @@ export default function Catalogo() {
   const [busqueda, setBusqueda] = useState('');
   const [busquedaDebounced, setBusquedaDebounced] = useState('');
 
+  const { usuarioActivo } = useUsuario();
+  const { data: estadoSistema } = useEstadoSistema();
+  const recommenderReady = Boolean(estadoSistema?.recommender_ready);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setBusquedaDebounced(busqueda.trim());
     }, 300);
     return () => clearTimeout(timer);
   }, [busqueda]);
+
+  const modoFiltrado = Boolean(generoSeleccionado || busquedaDebounced);
+
+  // Recomendaciones para el usuario activo (§7.5, Commit 10)
+  const {
+    data: recomendaciones = [],
+    isLoading: cargandoRecomendaciones,
+    isError: errorRecomendaciones,
+    error: errRecomendaciones,
+    refetch: reintentarRecomendaciones,
+  } = useQuery({
+    queryKey: ['recomendaciones', usuarioActivo?.user_id],
+    queryFn: () =>
+      usuarioActivo
+        ? obtenerRecomendacionesUsuario(usuarioActivo.user_id, 18)
+        : Promise.resolve([]),
+    enabled: Boolean(usuarioActivo && recommenderReady && !modoFiltrado),
+    staleTime: 30_000,
+  });
 
   // Consulta de géneros para el menú desplegable
   const { data: generos = [] } = useQuery({
@@ -92,7 +122,6 @@ export default function Catalogo() {
 
   const peliculasGrilla = data?.pages.flatMap((pagina) => pagina.items) ?? [];
   const totalCoincidencias = data?.pages[0]?.total ?? 0;
-  const modoFiltrado = Boolean(generoSeleccionado || busquedaDebounced);
 
   // Elegir película con póster para el Hero
   const peliculaHero = destacadasData?.items.find((p) => p.poster && p.title) ?? destacadasData?.items[0];
@@ -149,6 +178,18 @@ export default function Catalogo() {
           </div>
         </div>
       </div>
+
+      {/* Sección "Recomendadas para vos" según usuario activo (§7.5, Commit 10) */}
+      {!modoFiltrado && (
+        <FilaRecomendaciones
+          recomendaciones={recomendaciones}
+          cargando={cargandoRecomendaciones}
+          esperandoRecomendador={!recommenderReady}
+          error={errorRecomendaciones ? (errRecomendaciones as Error) : null}
+          usuarioActivo={usuarioActivo}
+          onReintentar={() => reintentarRecomendaciones()}
+        />
+      )}
 
       {/* Carruseles horizontales por género (solo en modo exploración sin filtros) */}
       {!modoFiltrado && (
