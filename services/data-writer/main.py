@@ -1,3 +1,4 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from typing import Any
@@ -5,6 +6,7 @@ from typing import Any
 from auth import load_cleaning_agent_token, require_cleaning_agent
 from bson import ObjectId
 from bson.errors import InvalidId
+from consumer import InteractionConsumer
 from fastapi import Depends, FastAPI, HTTPException, Response, status
 from flix_common.contracts.audit import (
     AuditBatchResult,
@@ -136,8 +138,21 @@ async def lifespan(app: FastAPI):
     except (PyMongoError, OSError) as e:
         logger.error(f"Error durante inicialización de índices en arranque: {e}")
         _indexes_ready = False
+
+    # Iniciar consumidor de interacciones (§7.4, E4-P1, E4-P2, E4-P3, E4-P8)
+    consumer = InteractionConsumer(db_getter=get_db)
+    consumer_task = asyncio.create_task(consumer.start())
+
     yield
+
     # Cierre ordenado
+    await consumer.stop()
+    try:
+        await asyncio.wait_for(consumer_task, timeout=2.0)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        pass
+
+    # Cierre de MongoDB
     global _mongo_client
     if _mongo_client is not None:
         _mongo_client.close()

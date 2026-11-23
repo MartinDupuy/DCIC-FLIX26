@@ -139,7 +139,7 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - Antes de `ready` se rechaza.
   - Con RabbitMQ detenido responde `503` y no pierde silenciosamente el mensaje.
 
-### C4. `feat(data-writer): consumidor de interacciones`
+### C4. `feat(data-writer): consumidor de interacciones` [x]
 - **Archivos:** consumidor y lógica de persistencia en `services/data-writer/`, evento `review.persisted`.
 - **Contenido:** consumo con ack manual y prefetch acotado, upsert condicionado por `submitted_at` sobre `reviews` (campos con el mismo esquema que el dataset), clasificación de errores, reintentos diferidos y envío a `failed`. Publicación del evento tras persistir.
 - **Decisiones que implementa:** E4-P1, E4-P2, E4-P3, E4-P8.
