@@ -41,9 +41,10 @@ distribute() {
     target_dir="$1"
     shift
     mkdir -p "$target_dir"
+    chmod 755 "$target_dir"
     for sec in "$@"; do
         cp -f "$MASTER_SECRETS_DIR/$sec" "$target_dir/$sec"
-        chmod 600 "$target_dir/$sec"
+        chmod 644 "$target_dir/$sec"
     done
 }
 
@@ -97,9 +98,10 @@ distribute "/secrets/writer" \
 
 # Retrocompatibilidad con /run/secrets si está montado
 if [ -d "/run/secrets" ] && [ "${SECRETS_DIR:-/run/secrets}" = "/run/secrets" ]; then
+    chmod 755 "/run/secrets" 2>/dev/null || true
     for secret in $SECRETS; do
         cp -f "$MASTER_SECRETS_DIR/$secret" "/run/secrets/$secret"
-        chmod 600 "/run/secrets/$secret"
+        chmod 644 "/run/secrets/$secret"
     done
 fi
 
