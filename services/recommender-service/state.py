@@ -1,0 +1,77 @@
+import asyncio
+from datetime import datetime, timezone
+from enum import StrEnum
+
+from domain import Movie, Review
+from flix_common.logger import setup_logger
+from loader import DataLoader
+
+logger = setup_logger("recommender-service.state")
+
+
+class RecommenderStatus(StrEnum):
+    WAITING = "waiting"
+    BUILDING = "building"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class RecommenderState:
+    """Coordinador del ciclo de vida y almacenamiento en memoria del recomendador."""
+
+    def __init__(self, loader: DataLoader | None = None) -> None:
+        self.loader = loader or DataLoader()
+        self.status = RecommenderStatus.WAITING
+        self.movies: list[Movie] = []
+        self.reviews: list[Review] = []
+        self.movies_count: int = 0
+        self.reviews_count: int = 0
+        self.data_version: str | None = None
+        self.last_loaded_at: datetime | None = None
+        self._lock = asyncio.Lock()
+
+    @property
+    def is_locked(self) -> bool:
+        return self._lock.locked()
+
+    async def trigger_indexing(
+        self,
+        trigger_source: str = "startup",
+        data_version: str | None = None,
+    ) -> bool:
+        """Punto de entrada único idempotente y protegido contra concurrencia."""
+        if self._lock.locked():
+            logger.info(
+                f"Indexado en ejecución, descartando disparo desde '{trigger_source}'."
+            )
+            return False
+
+        async with self._lock:
+            # Si ya se encuentra en construcción activa
+            if self.status == RecommenderStatus.BUILDING:
+                return False
+
+            prev_status = self.status
+            self.status = RecommenderStatus.BUILDING
+            logger.info(
+                f"Transición a estado 'building'. Disparado por: '{trigger_source}'."
+            )
+
+            try:
+                # Carga en hilo secundario para no bloquear el bucle de eventos
+                movies, reviews = await asyncio.to_thread(self.loader.load_all)
+                self.movies = movies
+                self.reviews = reviews
+                self.movies_count = len(movies)
+                self.reviews_count = len(reviews)
+                self.data_version = data_version
+                self.last_loaded_at = datetime.now(timezone.utc)
+                logger.info(
+                    f"Carga en memoria finalizada: {self.movies_count} films, "
+                    f"{self.reviews_count} reviews."
+                )
+                return True
+            except Exception as e:
+                logger.error(f"Error crítico durante la carga de datos: {e}")
+                self.status = prev_status
+                raise
