@@ -158,7 +158,7 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - El gateway no abre conexión a RabbitMQ.
   - El frontend no alcanza `user-service` directamente.
 
-### C6. `feat(frontend): selector de usuario`
+### C6. `feat(frontend): selector de usuario` [x]
 - **Archivos:** contexto de usuario activo, componente `SelectorUsuario`, integración en la navegación, cliente de la API.
 - **Contenido:** desplegable con búsqueda por servidor y debounce (dos mil usuarios), usuario activo persistido en el navegador, `usr_0001` por defecto (E4-P9). Sin enlaces nuevos hacia `/audit`.
 - **Decisiones que implementa:** E4-P9.

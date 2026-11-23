@@ -1,10 +1,13 @@
 import type {
   EstadoSistema,
   FiltrosCatalogo,
+  InteraccionPayload,
+  InteraccionRespuesta,
   PaginaOffset,
   PeliculaDetalle,
   PeliculaResumen,
   Resena,
+  UsuarioResumen,
 } from '../tipos';
 
 export async function fetchJson<T>(url: string): Promise<T> {
@@ -29,6 +32,39 @@ export async function fetchJson<T>(url: string): Promise<T> {
     }
     throw new Error(mensaje);
   }
+  return resp.json();
+}
+
+export async function fetchPostJson<T>(url: string, body: unknown): Promise<T> {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+  const contentType = resp.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'El backend no devolvió una respuesta JSON válida al enviar la solicitud.'
+    );
+  }
+
+  if (!resp.ok && resp.status !== 202) {
+    let mensaje = `Error HTTP ${resp.status}`;
+    try {
+      const err = await resp.json();
+      if (err.detail) {
+        mensaje = typeof err.detail === 'string' ? err.detail : JSON.stringify(err.detail);
+      }
+    } catch {
+      // Ignorar
+    }
+    throw new Error(mensaje);
+  }
+
   return resp.json();
 }
 
@@ -73,4 +109,43 @@ export async function obtenerGeneros(): Promise<string[]> {
 
 export async function obtenerEstadoSistema(): Promise<EstadoSistema> {
   return fetchJson<EstadoSistema>('/api/status');
+}
+
+export async function obtenerUsuarios(
+  q?: string,
+  page = 1,
+  pageSize = 50
+): Promise<PaginaOffset<UsuarioResumen>> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  if (q && q.trim()) {
+    params.set('q', q.trim());
+  }
+  return fetchJson<PaginaOffset<UsuarioResumen>>(`/api/users?${params}`);
+}
+
+export async function obtenerUsuario(userId: string): Promise<UsuarioResumen> {
+  return fetchJson<UsuarioResumen>(`/api/users/${encodeURIComponent(userId)}`);
+}
+
+export async function obtenerHistorialUsuario(
+  userId: string,
+  page = 1,
+  pageSize = 50
+): Promise<PaginaOffset<Resena>> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  return fetchJson<PaginaOffset<Resena>>(
+    `/api/users/${encodeURIComponent(userId)}/reviews?${params}`
+  );
+}
+
+export async function enviarInteraccion(
+  payload: InteraccionPayload
+): Promise<InteraccionRespuesta> {
+  return fetchPostJson<InteraccionRespuesta>('/api/interactions', payload);
 }
