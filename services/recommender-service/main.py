@@ -107,6 +107,7 @@ def health(response: Response) -> HealthCheckResponse:
             "status": state.status.value,
             "movies_count": state.movies_count,
             "reviews_count": state.reviews_count,
+            "vocab_size": state.content_index.vocab_size if state.content_index else 0,
             "rabbitmq": rabbit_status,
         },
     )

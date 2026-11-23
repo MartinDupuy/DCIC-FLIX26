@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timezone
 from enum import StrEnum
 
+from content_index import ContentIndex
 from domain import Movie, Review
 from flix_common.logger import setup_logger
 from loader import DataLoader
@@ -26,6 +27,7 @@ class RecommenderState:
         self.reviews: list[Review] = []
         self.movies_count: int = 0
         self.reviews_count: int = 0
+        self.content_index: ContentIndex | None = None
         self.data_version: str | None = None
         self.last_loaded_at: datetime | None = None
         self._lock = asyncio.Lock()
@@ -70,6 +72,10 @@ class RecommenderState:
                     f"Carga en memoria finalizada: {self.movies_count} films, "
                     f"{self.reviews_count} reviews."
                 )
+
+                # Construcción del índice de contenido TF-IDF
+                content_index = await asyncio.to_thread(ContentIndex, movies)
+                self.content_index = content_index
                 return True
             except Exception as e:
                 logger.error(f"Error crítico durante la carga de datos: {e}")
