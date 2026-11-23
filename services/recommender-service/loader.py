@@ -91,10 +91,66 @@ class DataLoader:
         logger.info(f"Cargadas {len(movies)} películas desde data-reader.")
         return movies
 
-    def load_reviews(self) -> list[Review]:
-        """Carga todas las reseñas mediante cursor paginado de data-reader."""
+    def load_imputed_review_ids(self) -> set[str]:
+        """Recupera los IDs de todas las reseñas con rating imputado desde la auditoría.
+
+        Falla explícitamente si la auditoría no está accesible, evitando suponer
+        erróneamente que todos los ratings son originales (§5 N1).
+        """
+        imputed_ids: set[str] = set()
+        cursor: str | None = None
+        while True:
+            query_params: dict[str, Any] = {
+                "anomaly_type": "imputed_rating",
+                "entity_type": "review",
+                "limit": self.page_size,
+            }
+            if cursor:
+                query_params["after"] = cursor
+
+            resp = self._execute_with_retry(
+                f"load_imputed_review_ids(cursor={cursor})",
+                self.client.get_audit_details,
+                query_params=query_params,
+            )
+
+            batch: list[dict[str, Any]] = []
+            next_cursor: str | None = None
+            if isinstance(resp, dict):
+                batch = resp.get("items", [])
+                next_cursor = resp.get("next_cursor")
+            elif isinstance(resp, list):
+                batch = resp
+
+            for item in batch:
+                if isinstance(item, dict):
+                    entity_id = item.get("entity_id")
+                    if entity_id:
+                        imputed_ids.add(str(entity_id).strip())
+
+            if not next_cursor or not batch:
+                break
+            cursor = next_cursor
+
+        logger.info(
+            f"Recuperados {len(imputed_ids)} IDs de reseñas con rating imputado desde auditoría."
+        )
+        return imputed_ids
+
+    def load_reviews(
+        self,
+        imputed_review_ids: set[str] | None = None,
+    ) -> list[Review]:
+        """Carga todas las reseñas mediante cursor paginado de data-reader.
+
+        Discrimina procedencia (original vs imputado) según el conjunto de IDs
+        proveniente de la auditoría (§5 N1).
+        """
         reviews: list[Review] = []
         cursor: str | None = None
+        imputed_set = imputed_review_ids or set()
+        count_imputed = 0
+
         while True:
             query_params: dict[str, Any] = {"limit": self.page_size}
             if cursor:
@@ -121,22 +177,32 @@ class DataLoader:
 
             for item in batch:
                 if isinstance(item, dict):
-                    reviews.append(Review.from_dict(item))
+                    raw_id = str(item.get("id") or item.get("_id") or "").strip()
+                    is_imputed = raw_id in imputed_set
+                    if is_imputed:
+                        count_imputed += 1
+                    reviews.append(Review.from_dict(item, is_imputed=is_imputed))
 
             if not next_cursor:
                 break
             cursor = next_cursor
 
-        logger.info(f"Cargadas {len(reviews)} reseñas desde data-reader.")
+        count_original = len(reviews) - count_imputed
+        logger.info(
+            f"Cargadas {len(reviews)} reseñas ({count_original} originales, "
+            f"{count_imputed} imputadas) desde data-reader."
+        )
         return reviews
 
     def load_all(self) -> tuple[list[Movie], list[Review]]:
-        """Ejecuta la carga secuencial completa de películas y reseñas."""
+        """Ejecuta la carga secuencial completa de procedencia, películas y reseñas."""
         start_t = time.perf_counter()
+        imputed_ids = self.load_imputed_review_ids()
         movies = self.load_movies()
-        reviews = self.load_reviews()
+        reviews = self.load_reviews(imputed_review_ids=imputed_ids)
         duration = time.perf_counter() - start_t
         logger.info(
-            f"Carga finalizada en {duration:.2f}s: {len(movies)} películas, {len(reviews)} reseñas."
+            f"Carga finalizada en {duration:.2f}s: {len(movies)} películas, "
+            f"{len(reviews)} reseñas ({len(imputed_ids)} imputadas reconocidas)."
         )
         return movies, reviews

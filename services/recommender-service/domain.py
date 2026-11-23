@@ -98,9 +98,15 @@ class Review:
     user_id: str
     rating: float = 0.0
     date: datetime | str | None = None
+    comment: str | None = None
+    is_imputed: bool = False
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Review":
+    def from_dict(
+        cls,
+        data: dict[str, Any],
+        is_imputed: bool = False,
+    ) -> "Review":
         raw_id = data.get("id") or data.get("_id") or ""
         review_id = str(raw_id).strip()
 
@@ -118,10 +124,14 @@ class Review:
             except (ValueError, TypeError):
                 rating = 0.0
 
+        imputed_flag = bool(data.get("is_imputed", is_imputed))
+
         return cls(
             id=review_id,
             movie_id=movie_id,
             user_id=user_id,
             rating=rating,
             date=data.get("date"),
+            comment=data.get("comment"),
+            is_imputed=imputed_flag,
         )

@@ -158,6 +158,8 @@ class AuditDetailsParams(PaginationParams):
 
     anomaly_type: AnomalyType | None = None
     entity_type: EntityType | None = None
+    after: str | None = None
+    limit: int | None = None
 
 
 # ---------------------------------------------------------------------------
