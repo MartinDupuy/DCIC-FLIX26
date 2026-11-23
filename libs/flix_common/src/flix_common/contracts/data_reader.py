@@ -178,6 +178,9 @@ class MovieSummary(BaseModel):
     num_mflix_comments: int | None = None
     imdb_rating: RawRating = None
     imdb_votes: RawVotes = None
+    directors: list[str] | str | None = None
+    cast: list[str] | str | None = None
+    plot: str | None = None
 
 
 class MovieDetail(MovieSummary):

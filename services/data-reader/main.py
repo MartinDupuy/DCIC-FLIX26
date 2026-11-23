@@ -90,6 +90,9 @@ MOVIE_SUMMARY_PROJECTION = {
     "num_mflix_comments": 1,
     "imdb.rating": 1,
     "imdb.votes": 1,
+    "directors": 1,
+    "cast": 1,
+    "plot": 1,
 }
 
 # Cache en memoria para géneros (TTL de 60s con doble chequeo y reloj inyectable)

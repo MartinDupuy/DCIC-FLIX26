@@ -132,21 +132,21 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Tests: película sin sinopsis, campos vacíos, orden estable del índice, normalización de las filas.
   - Con datos reales, el log informa tiempo y tamaño.
 
-### Commit 3. `feat(recommender): vecinos precomputados por película` [ ]
+### Commit 3. `feat(recommender): vecinos precomputados por película` [X]
 - **Alcance:** top-K de vecinas por bloques de filas, excluyendo la propia película y guardando solo ids y scores en arrays.
 - **Decisiones a cerrar:** P4 (K).
 - **Comprobación:**
   - Test de igualdad contra fuerza bruta sobre una matriz pequeña.
   - Con datos reales se mide tiempo y pico de memoria, sin superar el límite del contenedor.
 
-### Commit 4. `feat(recommender): popularidad bayesiana y cold start` [ ]
+### Commit 4. `feat(recommender): popularidad bayesiana y cold start` [X]
 - **Alcance:** rating ponderado estilo IMDb con los campos del catálogo, lista global ordenada y manejo de películas sin rating o sin votos.
 - **Decisiones a cerrar:** P5.
 - **Comprobación:**
   - Tests de la fórmula, empates y datos faltantes.
   - Revisión del top con datos reales: sin películas de pocos votos en las primeras posiciones.
 
-### Commit 5. `feat(recommender): perfiles y top-n por usuario con explicaciones` [ ]
+### Commit 5. `feat(recommender): perfiles y top-n por usuario con explicaciones` [X]
 - **Alcance:**
   - Perfil por usuario, puntuación contra el catálogo por lotes de usuarios, exclusión de vistas y top-N.
   - Explicación estructurada por recomendación.
@@ -156,7 +156,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Tests: perfil, exclusión de vistas, explicación, usuario con una sola reseña, usuario sin historial.
   - Con datos reales se mide el tiempo total de construcción (insumo de P12) y se revisan a mano tres usuarios con historial reconocible.
 
-### Commit 6. `test(recommender): evaluación offline` [ ]
+### Commit 6. `test(recommender): evaluación offline` [X]
 - **Alcance:**
   - Módulo ejecutable con `docker compose run --rm recommender-service`, que reutiliza los mismos constructores de producción.
   - Protocolo leave-one-out con semilla fija: por usuario con suficientes reseñas positivas se retiene una, se arma el perfil con el resto y se rankea el catálogo no visto.
