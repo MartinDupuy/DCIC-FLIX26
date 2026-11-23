@@ -95,7 +95,7 @@ Cada una se plantea y aprueba en el commit que la necesita.
 - **Comprobación:**
   - Tests con un lector falso con y sin marca de procedencia.
   - Con datos reales, el log informa un número de imputadas consistente con la auditoría de `/audit`.
-### Commit 2. `test(recommender): diagnóstico de densidad y distribución` [ ]
+### Commit 2. `test(recommender): diagnóstico de densidad y distribución` [X]
 - **Alcance:** informe ejecutable en el contenedor que imprime usuarios con reseñas, películas con reseñas, interacciones, densidad de la matriz, cuantiles por usuario y por película, distribución de ratings, porcentaje de imputadas y de películas sin reseñas.
 - **Comprobación:**
   - Tests de las agregaciones con datos mínimos.
