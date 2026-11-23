@@ -220,7 +220,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
 - **Alcance:** `scripts/measure_recommender_latency.py` con biblioteca estándar, conexión persistente y descarte de calentamiento. Muestra usuarios (incluidos usuarios sin historial) y películas, y reporta p50, p95, p99 y máximo extremo a extremo por el puerto 8080. Termina con código distinto de cero si el p99 es de 100 ms o más.
 - **Comprobación:** p99 menor a 100 ms con una muestra suficiente, con los resultados registrados para el README.
 
-### Commit 13. `docs(recommender): estrategia, evaluación y latencia` [ ]
+### Commit 13. `docs(recommender): estrategia, evaluación y latencia` [X]
 - **Alcance:** sección del README con la estrategia y su justificación, el flujo de arranque en frío y warm start, la tabla real de la evaluación (commit 6), los percentiles reales de latencia (commit 12), los límites conocidos y las mejoras evaluadas o descartadas. La integración final del README queda en E7.
 - **Comprobación:** cada afirmación del texto está respaldada por un resultado de los commits 6 o 12.
 
