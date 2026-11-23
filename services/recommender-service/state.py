@@ -6,6 +6,7 @@ from content_index import ContentIndex
 from domain import Movie, Review
 from flix_common.logger import setup_logger
 from loader import DataLoader
+from neighbors import NeighborsIndex
 
 logger = setup_logger("recommender-service.state")
 
@@ -28,6 +29,7 @@ class RecommenderState:
         self.movies_count: int = 0
         self.reviews_count: int = 0
         self.content_index: ContentIndex | None = None
+        self.neighbors_index: NeighborsIndex | None = None
         self.data_version: str | None = None
         self.last_loaded_at: datetime | None = None
         self._lock = asyncio.Lock()
@@ -76,6 +78,10 @@ class RecommenderState:
                 # Construcción del índice de contenido TF-IDF
                 content_index = await asyncio.to_thread(ContentIndex, movies)
                 self.content_index = content_index
+
+                # Precálculo de vecinos más similares por película (top-K)
+                neighbors_index = await asyncio.to_thread(NeighborsIndex, content_index)
+                self.neighbors_index = neighbors_index
                 return True
             except Exception as e:
                 logger.error(f"Error crítico durante la carga de datos: {e}")
