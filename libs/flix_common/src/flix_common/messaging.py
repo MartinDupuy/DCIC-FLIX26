@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 # Exchanges
 EXCHANGE_SYSTEM_EVENTS = "system.events"
 EXCHANGE_INTERACTIONS = "interactions"
+EXCHANGE_INTERACTIONS_DLX = "interactions.dlx"
 EXCHANGE_LLM = "llm"
 
 # Colas del canal de imputación LLM (D5)
@@ -15,7 +16,14 @@ QUEUE_LLM_RESPONSES = "llm.responses"
 
 # Colas de interacciones
 QUEUE_INTERACTIONS = "interactions"
-QUEUE_INTERACTIONS_DLQ = "interactions.dlq"
+QUEUE_INTERACTIONS_RETRY = "interactions.retry"
+QUEUE_INTERACTIONS_FAILED = "interactions.failed"
+QUEUE_INTERACTIONS_DLQ = "interactions.failed"  # Alias retrocompatible
+
+# Routing keys de interacciones
+ROUTING_KEY_INTERACTIONS = "interactions"
+ROUTING_KEY_INTERACTIONS_RETRY = "interactions.retry"
+ROUTING_KEY_INTERACTIONS_FAILED = "interactions.failed"
 
 # Routing keys de eventos del ciclo de vida sobre system.events
 RK_CLEANING_PROGRESS = "lifecycle.cleaning.progress"

@@ -53,3 +53,23 @@ export interface FiltrosCatalogo {
   page?: number;
   page_size?: number;
 }
+
+export interface UsuarioResumen {
+  user_id: string;
+  user_name: string | null;
+  reviews_count: number;
+}
+
+export interface InteraccionPayload {
+  user_id: string;
+  movie_id: string;
+  rating: number;
+  comment: string;
+  idempotency_key?: string;
+}
+
+export interface InteraccionRespuesta {
+  status: string;
+  interaction_id: string;
+  message: string;
+}

@@ -350,3 +350,156 @@ def test_simulate_cold_start_removed_404():
     response = client.post("/api/dev/simulate-cold-start")
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
+
+# ---------------------------------------------------------------------------
+# Tests de Proxy de Usuarios e Interacciones (§7.3, §7.4, C5)
+# ---------------------------------------------------------------------------
+def test_proxy_users_list_success():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    payload = {
+        "items": [{"user_id": "usr_0001", "user_name": "Alice"}],
+        "total": 1,
+        "page": 1,
+        "page_size": 50,
+        "total_pages": 1,
+    }
+    mock_resp = httpx.Response(
+        200,
+        content=json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    mock_client.request.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users?q=alice&page=1&page_size=50")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == payload
+        call_args = mock_client.request.call_args
+        assert call_args[0][0] == "GET"
+        assert call_args[0][1] == "http://user-service:8000/users"
+        assert call_args[1]["params"] == {"page": 1, "page_size": 50, "q": "alice"}
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_proxy_user_by_id_success():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    payload = {"user_id": "usr_0001", "user_name": "Alice"}
+    mock_resp = httpx.Response(
+        200,
+        content=json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    mock_client.request.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_0001")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == payload
+        call_args = mock_client.request.call_args
+        assert call_args[0][1] == "http://user-service:8000/users/usr_0001"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_proxy_user_reviews_success():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    payload = {"items": [{"id": "rev_1", "rating": 5}], "total": 1}
+    mock_resp = httpx.Response(
+        200,
+        content=json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    mock_client.request.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_0001/reviews?page=1&page_size=10")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == payload
+        call_args = mock_client.request.call_args
+        assert call_args[0][1] == "http://user-service:8000/users/usr_0001/reviews"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_proxy_interactions_accepted_202():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    payload = {
+        "user_id": "usr_0001",
+        "movie_id": "mov_001",
+        "rating": 5,
+        "comment": "Gran obra de arte contemporánea",
+    }
+    response_payload = {
+        "status": "accepted",
+        "interaction_id": "uuid-test-123",
+        "message": "Interacción recibida y encolada para persistencia",
+    }
+    mock_resp = httpx.Response(
+        202,
+        content=json.dumps(response_payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    mock_client.request.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.post("/api/interactions", json=payload)
+        assert response.status_code == status.HTTP_202_ACCEPTED
+        assert response.json() == response_payload
+        call_args = mock_client.request.call_args
+        assert call_args[0][0] == "POST"
+        assert call_args[0][1] == "http://user-service:8000/interactions"
+        assert call_args[1]["json"] == payload
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_proxy_interactions_transparent_error_codes():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    # Simula 409 Conflict cuando el sistema no está en ready
+    err_payload = {"detail": "El sistema se encuentra en fase 'curating'"}
+    mock_resp = httpx.Response(
+        409,
+        content=json.dumps(err_payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    mock_client.request.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.post("/api/interactions", json={})
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json() == err_payload
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_proxy_user_service_timeout():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.request.side_effect = httpx.TimeoutException("Timeout")
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users")
+        assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+        assert "Tiempo de espera agotado" in response.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_proxy_user_service_connection_error():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.request.side_effect = httpx.RequestError("Connection refused")
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users")
+        assert response.status_code == status.HTTP_502_BAD_GATEWAY
+        assert "Fallo de conexión hacia user-service" in response.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+

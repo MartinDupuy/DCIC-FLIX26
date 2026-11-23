@@ -26,6 +26,15 @@
       "arguments": {}
     },
     {
+      "name": "interactions.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
       "name": "llm",
       "vhost": "/",
       "type": "direct",
@@ -56,12 +65,23 @@
       "durable": true,
       "auto_delete": false,
       "arguments": {
-        "x-dead-letter-exchange": "",
-        "x-dead-letter-routing-key": "interactions.dlq"
+        "x-dead-letter-exchange": "interactions.dlx",
+        "x-dead-letter-routing-key": "interactions.retry"
       }
     },
     {
-      "name": "interactions.dlq",
+      "name": "interactions.retry",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "interactions",
+        "x-dead-letter-routing-key": "interactions",
+        "x-message-ttl": 5000
+      }
+    },
+    {
+      "name": "interactions.failed",
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
@@ -148,11 +168,19 @@
       "arguments": {}
     },
     {
-      "source": "interactions",
+      "source": "interactions.dlx",
       "vhost": "/",
-      "destination": "interactions.dlq",
+      "destination": "interactions.retry",
       "destination_type": "queue",
-      "routing_key": "interactions.dlq",
+      "routing_key": "interactions.retry",
+      "arguments": {}
+    },
+    {
+      "source": "interactions.dlx",
+      "vhost": "/",
+      "destination": "interactions.failed",
+      "destination_type": "queue",
+      "routing_key": "interactions.failed",
       "arguments": {}
     },
     {

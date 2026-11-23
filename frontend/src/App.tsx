@@ -2,10 +2,13 @@ import React, { Suspense, lazy } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
 import { BannerCuracion } from './componentes/BannerCuracion';
 import { RielNavegacion, type ItemRiel } from './componentes/RielNavegacion';
+import { SelectorUsuario } from './componentes/SelectorUsuario';
+import { UsuarioProvider } from './contextos/UsuarioContext';
 import Catalogo from './pages/Catalogo';
 import DetallePelicula from './pages/DetallePelicula';
 
 const Audit = lazy(() => import('./pages/Audit'));
+const HistorialUsuario = lazy(() => import('./pages/HistorialUsuario'));
 
 const ITEMS_RIEL: ItemRiel[] = [
   {
@@ -25,15 +28,33 @@ const ITEMS_RIEL: ItemRiel[] = [
       </svg>
     ),
   },
+  {
+    a: '/historial',
+    etiqueta: 'Historial',
+    icono: (
+      <svg
+        viewBox="0 0 24 24"
+        className="size-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        aria-hidden="true"
+      >
+        <path d="M12 8v4l3 3" />
+        <circle cx="12" cy="12" r="9" />
+      </svg>
+    ),
+  },
 ];
 
 export default function App(): React.ReactElement {
   return (
-    <div className="min-h-screen bg-bg text-fg flex flex-col font-sans md:pl-16 pb-14 md:pb-0">
+    <UsuarioProvider>
+      <div className="min-h-screen bg-bg text-fg flex flex-col font-sans md:pl-16 pb-14 md:pb-0">
       {/* Riel de navegación fijo (vertical en desktop, inferior en móvil) */}
       <RielNavegacion items={ITEMS_RIEL} />
 
-      {/* Cabecera superior con logo */}
+      {/* Cabecera superior con logo y selector de usuario */}
       <header className="sticky top-0 z-30 border-b border-line bg-bg/90 backdrop-blur">
         <div className="flex h-16 items-center justify-between px-gutter">
           <Link
@@ -44,6 +65,9 @@ export default function App(): React.ReactElement {
             <span className="text-accent font-black tracking-wider text-xl">DCIC</span>
             <span className="text-fg font-light tracking-wide text-xl">FLIX</span>
           </Link>
+
+          {/* Selector de Usuario Activo (§7.3, E4-P9) */}
+          <SelectorUsuario />
         </div>
       </header>
 
@@ -62,6 +86,7 @@ export default function App(): React.ReactElement {
           <Routes>
             <Route path="/" element={<Catalogo />} />
             <Route path="/pelicula/:id" element={<DetallePelicula />} />
+            <Route path="/historial" element={<HistorialUsuario />} />
             <Route path="/audit" element={<Audit />} />
           </Routes>
         </Suspense>
@@ -72,5 +97,6 @@ export default function App(): React.ReactElement {
         DCIC-Flix26 • Plataforma de Exploración y Recomendación Cinematográfica
       </footer>
     </div>
+    </UsuarioProvider>
   );
 }
