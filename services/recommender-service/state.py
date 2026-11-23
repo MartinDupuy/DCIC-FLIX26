@@ -8,6 +8,7 @@ from flix_common.logger import setup_logger
 from loader import DataLoader
 from neighbors import NeighborsIndex
 from popularity import PopularityIndex
+from user_recommender import UserRecommenderIndex
 
 logger = setup_logger("recommender-service.state")
 
@@ -32,6 +33,7 @@ class RecommenderState:
         self.content_index: ContentIndex | None = None
         self.neighbors_index: NeighborsIndex | None = None
         self.popularity_index: PopularityIndex | None = None
+        self.user_recommender_index: UserRecommenderIndex | None = None
         self.data_version: str | None = None
         self.last_loaded_at: datetime | None = None
         self._lock = asyncio.Lock()
@@ -88,6 +90,15 @@ class RecommenderState:
                 # Precálculo del índice de popularidad bayesiana (cold start)
                 popularity_index = await asyncio.to_thread(PopularityIndex, movies)
                 self.popularity_index = popularity_index
+
+                # Precálculo de recomendaciones personalizadas por usuario con explicaciones
+                user_recommender_index = await asyncio.to_thread(
+                    UserRecommenderIndex,
+                    content_index,
+                    popularity_index,
+                    reviews,
+                )
+                self.user_recommender_index = user_recommender_index
                 return True
             except Exception as e:
                 logger.error(f"Error crítico durante la carga de datos: {e}")
