@@ -216,7 +216,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Ficha de una película con y sin reseñas.
   - Estado en espera durante la curación.
 
-### Commit 12. `test(recommender): medición de latencia` [ ]
+### Commit 12. `test(recommender): medición de latencia` [X]
 - **Alcance:** `scripts/measure_recommender_latency.py` con biblioteca estándar, conexión persistente y descarte de calentamiento. Muestra usuarios (incluidos usuarios sin historial) y películas, y reporta p50, p95, p99 y máximo extremo a extremo por el puerto 8080. Termina con código distinto de cero si el p99 es de 100 ms o más.
 - **Comprobación:** p99 menor a 100 ms con una muestra suficiente, con los resultados registrados para el README.
 
