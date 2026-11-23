@@ -176,8 +176,8 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - Un voto enviado aparece primero como "procesando" y luego como publicado.
   - Un rechazo del backend se muestra sin romper la interfaz.
 
-### C8. `test(interacciones): resiliencia del flujo asincrónico`
-- **Archivos:** `scripts/test_interactions_flow.py` y, si corresponde, su wrapper en `scripts/`.
+### C8. `test(interacciones): resiliencia del flujo asincrónico` [x]
+- **Archivos:** `scripts/smoke_interactions_flow.py` y, si corresponde, su wrapper en `scripts/`.
 - **Contenido:** pruebas de punta a punta con los escenarios de la sección de comprobación final, con salida y código de retorno claros.
 - **Comprobación:** la suite corre en verde sobre un arranque en frío y sobre un segundo arranque.
 
