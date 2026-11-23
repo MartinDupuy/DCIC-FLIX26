@@ -73,3 +73,19 @@ export interface InteraccionRespuesta {
   interaction_id: string;
   message: string;
 }
+
+export interface MotivoRecomendacion {
+  strategy: 'content' | 'popular';
+  source_movie_id?: string | null;
+  source_movie_title?: string | null;
+  shared_genres?: string[];
+  shared_directors?: string[];
+  shared_cast?: string[];
+}
+
+export interface RecomendacionItem {
+  movie: PeliculaResumen;
+  score: number;
+  strategy: 'content' | 'popular';
+  reason: MotivoRecomendacion;
+}

@@ -1,10 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { obtenerDetallePelicula, obtenerResenasPelicula } from '../api/cliente';
+import {
+  obtenerDetallePelicula,
+  obtenerPeliculasSimilares,
+  obtenerResenasPelicula,
+} from '../api/cliente';
 import { EsqueletoTarjeta } from '../componentes/EsqueletoTarjeta';
+import { FilaSimilares } from '../componentes/FilaSimilares';
 import { FormularioValoracion } from '../componentes/FormularioValoracion';
 import { Poster } from '../componentes/Poster';
+import { useEstadoSistema } from '../hooks/useEstadoSistema';
 import type { Resena } from '../tipos';
 
 export default function DetallePelicula() {
@@ -20,6 +26,10 @@ export default function DetallePelicula() {
     'asc' | 'desc',
   ];
 
+  // Estado del recomendador según polling del sistema (§7.5, Commit 11)
+  const { data: estadoSistema } = useEstadoSistema();
+  const recommenderReady = Boolean(estadoSistema?.recommender_ready);
+
   // Consulta de detalle de película
   const {
     data: pelicula,
@@ -29,6 +39,20 @@ export default function DetallePelicula() {
     queryKey: ['pelicula', id],
     queryFn: () => obtenerDetallePelicula(id!),
     enabled: Boolean(id),
+  });
+
+  // Consulta de películas similares por contenido (§7.5, Commit 11)
+  const {
+    data: similares = [],
+    isLoading: cargandoSimilares,
+    isError: errorSimilares,
+    error: errSimilares,
+    refetch: reintentarSimilares,
+  } = useQuery({
+    queryKey: ['similares', id],
+    queryFn: () => (id ? obtenerPeliculasSimilares(id, 12) : Promise.resolve([])),
+    enabled: Boolean(id && pelicula && recommenderReady),
+    staleTime: 60_000,
   });
 
   // Consulta de críticas paginadas con sondeo adaptativo si hay reseña procesando (E4-P7)
@@ -211,6 +235,15 @@ export default function DetallePelicula() {
           </div>
         </div>
       </section>
+
+      {/* Sección de películas similares (§7.5, Commit 11) */}
+      <FilaSimilares
+        similares={similares}
+        cargando={cargandoSimilares}
+        esperandoRecomendador={!recommenderReady}
+        error={errorSimilares ? (errSimilares as Error) : null}
+        onReintentar={() => reintentarSimilares()}
+      />
 
       {/* Sección de críticas y reseñas */}
       <section className="px-gutter pt-14" aria-label="Críticas y reseñas">

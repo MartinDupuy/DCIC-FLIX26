@@ -186,6 +186,66 @@ flowchart TD
 
 ---
 
+## 🧠 Motor de Recomendaciones (Etapa 5)
+
+El sistema incorpora un motor de recomendación híbrido de alto rendimiento (`recommender-service`) basado en **estrategia A+**, desacoplado mediante eventos y optimizado para latencias sub-10 ms en producción.
+
+### 1. Estrategia Adoptada (A+) y Fundamentos Teóricos
+
+- **Representación de Contenido por TF-IDF Ponderado:** Cada película del catálogo se modela como un documento textual ponderando sus metadatos intrínsecos según su poder discriminativo:
+  $$\text{documento}(m) = \text{géneros}^{\times 3} + \text{directores}^{\times 2} + \text{reparto}^{\times 1.5} + \text{título}^{\times 1}$$
+  Se genera una matriz dispersa (`scipy.sparse.csr_matrix`) normalizada en norma $L_2$, lo que permite computar similitudes coseno de forma puramente vectorial.
+- **Vecinos Similares Precomputados:** Se indexan en memoria los $K=30$ vecinos más cercanos de cada película (`NeighborsIndex`). Las consultas de películas similares (`/api/movies/{id}/similar`) se resuelven en $O(1)$ sin cálculos matriciales en el camino crítico.
+- **Perfil de Usuario Centrado en la Media Personal:**
+  Para cada usuario con historial, se calcula su calificación media $\bar{r}_u$. Se pondera cada película vista como $w_{u,i} = r_{u,i} - \bar{r}_u$, descartando valores no positivos para evitar recomendar géneros o directores de películas desaprobadas. El vector de perfil del usuario se normaliza en $L_2$:
+  $$\vec{p}_u = \text{normalize}\left(\sum_{i \in \text{vistas}(u), w_{u,i} > 0} w_{u,i} \cdot \vec{v}_i\right)$$
+- **Scoring Vectorizado por Lotes:** La puntuación de todas las películas del catálogo se calcula en lotes matriciales (`B_users x N_movies`), excluyendo estrictamente los ítems ya calificados por el usuario.
+- **Popularidad Bayesiana (IMDb Weighted Rating) para Cold Start:** Para usuarios sin historial suficiente y películas aisladas sin vecinos afines, se utiliza un ranking bayesiano con regularización hacia la media global del catálogo ($C \approx 6.0$, $m = 25.0$ votos mínimos):
+  $$WR = \frac{v}{v + m} R + \frac{m}{v + m} C$$
+- **Explicabilidad Estructurada:** Cada recomendación incluye trazabilidad determinística: se identifica la película del historial del usuario que mayor producto punto aportó al score, junto con los géneros, directores y miembros del reparto compartidos.
+
+### 2. Ciclo de Vida, Idempotencia y Warm Start
+
+- **Consumo de Eventos de Ciclo de Vida:** El servicio escucha `data.clean` en RabbitMQ sobre el exchange `system.events` (cola exclusiva `lifecycle.recommender`).
+- **Estados de Transición:** `waiting` $\rightarrow$ `building` $\rightarrow$ `ready` (o `failed` con reintentos acotados y backoff exponencial).
+- **Publicación Canónica:** Al finalizar el indexado, publica `lifecycle.recommender.ready` con versión de datos, conteos e intervalos de construcción.
+- **Warm Start en Memoria (P12):** En arranques en frío o reinicios (`docker compose down` y `up`), la construcción completa de los 4 índices (contenido, vecinos, popularidad y recomendaciones personalizadas para 2.001 usuarios) toma solo **8.4 segundos** con un consumo de memoria inferior a 200 MiB. Ante eventos con la misma versión de datos (`data_version`), el servicio es idempotente: no reconstruye y reemite el evento de listo. Esto permitió omitir la persistencia en volúmenes de disco sin penalizar los tiempos de arranque.
+- **Desbloqueo Reactivo en Frontend:** La interfaz de usuario bloquea las secciones de recomendación con esqueletos y avisos informativos durante la curación, desbloqueándose automáticamente en tiempo real mediante el sondeo adaptativo de `/api/status` (`recommender_ready: true`) sin requerir recargar la página.
+
+### 3. Evaluación Offline (Protocolo Leave-One-Out)
+
+Se implementó un protocolo experimental reproducible (`scripts/` / `recommender-service/evaluate.py`) con semilla fija (42) sobre 2.001 usuarios con historial en el dataset real (19.130 películas):
+
+| Estrategia / Algoritmo | HitRate@10 | NDCG@10 | Explicabilidad | Cobertura / Rol |
+| :--- | :---: | :---: | :---: | :---: |
+| **A+ Contenido (TF-IDF)** | **0.0010** | **0.0004** | **Estructurada y Completa** (género, director, cast) | Personalización individual basada en afinidad temática |
+| **Popularidad Bayesiana** | 0.0045 | 0.0019 | Fija / Genérica ("Popular en DCIC-Flix") | Baseline global y resolución de cold start |
+| **Azar Uniforme (Random)** | 0.0005 | 0.0001 | Nula | Control aleatorio sin señal |
+
+*Hallazgo documentado:* La extrema dispersión de la matriz usuario-película (~0.15% de densidad real con un catálogo extenso de 19.130 ítems) hace que una lista de grandes éxitos populares concentre aciertos probabilísticos en el protocolo leave-one-out global. Sin embargo, el enfoque A+ provee personalización profunda por afinidad de nicho y explicaciones transparentes que satisfacen los requerimientos de la plataforma.
+
+### 4. Benchmarking y Latencia Extremo a Extremo
+
+Medido mediante `scripts/measure_recommender_latency.py` contra el puerto público `8080` (recorriendo Browser $\rightarrow$ Nginx Frontend $\rightarrow$ API Gateway $\rightarrow$ Recommender Service), con conexión persistente HTTP/1.1 y descarte de 15 peticiones de calentamiento:
+
+| Métrica / Endpoint | Muestras | Min (ms) | p50 (ms) | p95 (ms) | p99 (ms) | Max (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `/api/users/{id}/recommendations` | 100 | 4.49 | 5.66 | 7.31 | 8.10 | 9.20 |
+| `/api/movies/{id}/similar` | 100 | 4.47 | 6.15 | 8.19 | 8.80 | 8.83 |
+| **Global (Ambos endpoints)** | **200** | **4.47** | **5.93** | **7.87** | **8.80** | **9.20** |
+
+- **SLA cumplido:** $p99 = 8.80\text{ ms} \ll 100\text{ ms}$ (umbral máximo permitido).
+
+### 5. Límites Conocidos y Posibles Mejoras
+
+- **Límite actual (P13):** Las reseñas enviadas por un usuario con posterioridad a la construcción del índice no se incorporan inmediatamente a su perfil ni excluyen automáticamente la película vista hasta el siguiente ciclo de curación / reconstrucción.
+- **Mejoras catalogadas para futuras etapas:**
+  - *Refresco reactivo por usuario:* Recalcular en segundo plano el vector de perfil de un solo usuario al recibir el evento de interacción de E4 (`user.interaction.created`).
+  - *Review soup:* Indexar el texto curado de las reseñas como bloque textual adicional dentro del vector TF-IDF de cada película.
+  - *Filtrado Colaborativo (SVD/ALS propio):* Hibridar las puntuaciones de similitud de contenido con factorización matricial si se detecta mayor densidad de reseñas.
+
+---
+
 ## 📁 Estructura del Repositorio
 
 ```

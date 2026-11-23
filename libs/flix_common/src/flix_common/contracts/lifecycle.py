@@ -67,6 +67,9 @@ class RecommenderReadyPayload(BaseModel):
 
     index_size: int
     indexing_duration_s: float
+    total_movies: int | None = None
+    total_users: int | None = None
+    data_version: str | None = None
 
 
 class RecommenderReadyEvent(BaseMessage):

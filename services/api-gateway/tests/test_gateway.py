@@ -503,3 +503,141 @@ def test_proxy_user_service_connection_error():
     finally:
         app.dependency_overrides.clear()
 
+
+# ---------------------------------------------------------------------------
+# Tests para rutas proxy de recomendaciones (E5 Commit 9)
+# ---------------------------------------------------------------------------
+SAMPLE_RECOMMENDATIONS_JSON = [
+    {
+        "movie": {
+            "id": "m1",
+            "title": "Inception",
+            "year": 2010,
+            "genres": ["Action", "Sci-Fi"],
+            "poster": "http://img.com/p.jpg",
+            "imdb_rating": 8.8,
+        },
+        "score": 0.85,
+        "strategy": "content",
+        "reason": {
+            "strategy": "content",
+            "source_movie_id": "m_source",
+            "source_movie_title": "Source Movie",
+            "shared_genres": ["Action"],
+            "shared_directors": ["Christopher Nolan"],
+            "shared_cast": [],
+        },
+    }
+]
+
+
+def test_gateway_recommendations_success():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_resp = httpx.Response(200, json=SAMPLE_RECOMMENDATIONS_JSON)
+    mock_client.get.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_1234/recommendations?limit=5")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert len(data) == 1
+        assert data[0]["movie"]["title"] == "Inception"
+        assert data[0]["strategy"] == "content"
+        assert data[0]["reason"]["shared_directors"] == ["Christopher Nolan"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gateway_recommendations_503_translation():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_resp = httpx.Response(503, json={"detail": "recommender_not_ready"})
+    mock_client.get.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_1234/recommendations")
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        data = response.json()
+        assert data["detail"]["code"] == "RECOMMENDER_NOT_READY"
+        assert "aún no está listo" in data["detail"]["message"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gateway_recommendations_404_forwarded():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_resp = httpx.Response(404, json={"detail": "Usuario 'usr_999' no encontrado"})
+    mock_client.get.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_999/recommendations")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert "no encontrado" in response.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gateway_recommendations_timeout_504():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.get.side_effect = httpx.TimeoutException("Timeout")
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_1234/recommendations")
+        assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
+        assert "Tiempo de espera agotado" in response.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gateway_recommendations_connection_error_502():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.get.side_effect = httpx.RequestError("Connection refused")
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_1234/recommendations")
+        assert response.status_code == status.HTTP_502_BAD_GATEWAY
+        assert "Fallo de conexión hacia recommender-service" in response.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gateway_user_id_invalid_format_422():
+    response = client.get("/api/users/invalid%20user$/recommendations")
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+
+def test_gateway_similar_movies_success():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_resp = httpx.Response(200, json=SAMPLE_RECOMMENDATIONS_JSON)
+    mock_client.get.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/movies/m_1234/similar?limit=3")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert len(data) == 1
+        assert data[0]["movie"]["id"] == "m1"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gateway_similar_movies_503_translation():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_resp = httpx.Response(503, json={"detail": "recommender_not_ready"})
+    mock_client.get.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/movies/m_1234/similar")
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        data = response.json()
+        assert data["detail"]["code"] == "RECOMMENDER_NOT_READY"
+    finally:
+        app.dependency_overrides.clear()
+
+

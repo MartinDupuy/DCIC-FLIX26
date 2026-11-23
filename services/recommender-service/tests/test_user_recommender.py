@@ -1,0 +1,153 @@
+from content_index import ContentIndex
+from domain import Movie, Review
+from popularity import PopularityIndex
+from user_recommender import UserRecommenderIndex
+
+
+def test_user_profile_mean_centering_and_exclusion() -> None:
+    movies = [
+        Movie(
+            id="m_nolan_sci",
+            title="Inception",
+            genres=["Sci-Fi", "Action"],
+            directors=["Christopher Nolan"],
+        ),
+        Movie(
+            id="m_comedy",
+            title="Old Comedy",
+            genres=["Comedy"],
+            directors=["Director C"],
+        ),
+        Movie(
+            id="m_drama_disliked",
+            title="Boring Drama",
+            genres=["Drama"],
+            directors=["Director D"],
+        ),
+        # Película candidata a recomendar (Sci-Fi Nolan)
+        Movie(
+            id="m_interstellar",
+            title="Interstellar",
+            genres=["Sci-Fi", "Adventure"],
+            directors=["Christopher Nolan"],
+        ),
+        # Película candidata de comedia
+        Movie(
+            id="m_another_comedy",
+            title="Another Comedy",
+            genres=["Comedy"],
+            directors=["Director C"],
+        ),
+    ]
+
+    reviews = [
+        # u1 le encantó Nolan Sci-Fi (10), regular la comedia (5), odió el drama (1)
+        # Media = (10 + 5 + 1) / 3 = 5.33
+        # Solo m_nolan_sci tiene peso centrado > 0 (10 - 5.33 = 4.67)
+        Review(id="r1", movie_id="m_nolan_sci", user_id="u1", rating=10.0),
+        Review(id="r2", movie_id="m_comedy", user_id="u1", rating=5.0),
+        Review(id="r3", movie_id="m_drama_disliked", user_id="u1", rating=1.0),
+    ]
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=10.0)
+    user_idx = UserRecommenderIndex(content_idx, pop_idx, reviews, top_n=5)
+
+    recs = user_idx.get_recommendations("u1", limit=5)
+    rec_ids = [r.movie_id for r in recs]
+
+    # 1. Las películas ya vistas NUNCA deben aparecer en recomendaciones
+    assert "m_nolan_sci" not in rec_ids
+    assert "m_comedy" not in rec_ids
+    assert "m_drama_disliked" not in rec_ids
+
+    # 2. La primera recomendación debe ser m_interstellar (afín a la única calificada > media)
+    assert recs[0].movie_id == "m_interstellar"
+    assert recs[0].strategy == "content"
+    assert recs[0].source_movie_id == "m_nolan_sci"
+    assert recs[0].source_movie_title == "Inception"
+    assert "Sci-Fi" in recs[0].shared_genres
+    assert "Christopher Nolan" in recs[0].shared_directors
+
+
+def test_user_with_single_review_fallback() -> None:
+    movies = [
+        Movie(id="m1", title="First Film", genres=["Animation", "Family"]),
+        Movie(id="m2", title="Similar Family Film", genres=["Animation", "Family"]),
+        Movie(id="m3", title="Horror Film", genres=["Horror"]),
+    ]
+    # Usuario con 1 sola reseña positiva (5.0). Rating centrado daría 0, fallback usa peso 1.0
+    reviews = [
+        Review(id="r1", movie_id="m1", user_id="u_single", rating=5.0),
+    ]
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=10.0)
+    user_idx = UserRecommenderIndex(content_idx, pop_idx, reviews, top_n=3)
+
+    recs = user_idx.get_recommendations("u_single", limit=2)
+    assert len(recs) >= 1
+    assert recs[0].movie_id == "m2"
+    assert recs[0].strategy == "content"
+    assert recs[0].source_movie_id == "m1"
+    assert "Animation" in recs[0].shared_genres
+
+
+def test_cold_start_unknown_user_and_only_negative_user() -> None:
+    movies = [
+        Movie(id="m1", title="Hit 1", imdb_rating=8.5, imdb_votes=1000),
+        Movie(id="m2", title="Hit 2", imdb_rating=8.0, imdb_votes=800),
+        Movie(id="m3", title="Low Rated", imdb_rating=2.0, imdb_votes=10),
+    ]
+    reviews = [
+        # Usuario que solo calificó con 1.0
+        Review(id="r1", movie_id="m3", user_id="u_unhappy", rating=1.0),
+    ]
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=100.0)
+    user_idx = UserRecommenderIndex(content_idx, pop_idx, reviews, top_n=2)
+
+    # 1. Usuario desconocido (no registrado en known_user_ids): devuelve None
+    assert user_idx.get_recommendations("u_non_existent", limit=2) is None
+    assert user_idx.get_recommendations_enriched("u_non_existent", limit=2) is None
+
+    # 2. Usuario conocido pero sin historial (cold start): devuelve populares
+    user_idx.register_user("u_cold_start")
+    cold_recs = user_idx.get_recommendations("u_cold_start", limit=2)
+    assert cold_recs is not None
+    assert len(cold_recs) == 2
+    assert cold_recs[0].strategy == "popular"
+    assert cold_recs[0].source_movie_id is None
+    assert cold_recs[0].movie_id == "m1"
+
+    # 3. Usuario unhappy: no tiene ratings positivos para armar perfil, cae a popular
+    unhappy_recs = user_idx.get_recommendations("u_unhappy", limit=2)
+    assert unhappy_recs is not None
+    assert len(unhappy_recs) == 2
+    assert unhappy_recs[0].strategy == "popular"
+
+
+def test_get_recommendations_enriched_format() -> None:
+    movies = [
+        Movie(id="m1", title="Source Film", genres=["Drama"]),
+        Movie(id="m2", title="Recommended Drama", genres=["Drama"]),
+    ]
+    reviews = [
+        Review(id="r1", movie_id="m1", user_id="u_rich", rating=5.0),
+    ]
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=10.0)
+    user_idx = UserRecommenderIndex(content_idx, pop_idx, reviews, top_n=2)
+
+    rich = user_idx.get_recommendations_enriched("u_rich", limit=1)
+    assert len(rich) == 1
+    item = rich[0]
+
+    assert item["movie"].id == "m2"
+    assert item["strategy"] == "content"
+    assert "reason" in item
+    assert item["reason"]["source_movie_id"] == "m1"
+    assert item["reason"]["source_movie_title"] == "Source Film"
+    assert item["reason"]["shared_genres"] == ["Drama"]

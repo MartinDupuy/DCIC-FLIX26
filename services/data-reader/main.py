@@ -89,6 +89,10 @@ MOVIE_SUMMARY_PROJECTION = {
     "rated": 1,
     "num_mflix_comments": 1,
     "imdb.rating": 1,
+    "imdb.votes": 1,
+    "directors": 1,
+    "cast": 1,
+    "plot": 1,
 }
 
 # Cache en memoria para géneros (TTL de 60s con doble chequeo y reloj inyectable)
@@ -405,11 +409,25 @@ def _build_movies_query(filter_params: MovieFilter) -> dict[str, Any]:
 
 
 def _format_movie_summary(doc: dict[str, Any]) -> MovieSummary | None:
-    """Extrae y formatea campos para MovieSummary con proyección de imdb_rating."""
+    """Extrae y formatea campos para MovieSummary con proyección de imdb_rating y imdb_votes."""
     normalize_id(doc)
     imdb_obj = doc.get("imdb")
     if isinstance(imdb_obj, dict):
-        doc["imdb_rating"] = imdb_obj.get("rating")
+        raw_r = imdb_obj.get("rating")
+        try:
+            has_rating = raw_r is not None and str(raw_r).strip()
+            doc["imdb_rating"] = float(raw_r) if has_rating else None
+        except (ValueError, TypeError):
+            doc["imdb_rating"] = None
+
+        raw_v = imdb_obj.get("votes")
+        if isinstance(raw_v, str):
+            raw_v = raw_v.replace(",", "").strip()
+        try:
+            has_votes = raw_v is not None and str(raw_v).strip()
+            doc["imdb_votes"] = int(raw_v) if has_votes else None
+        except (ValueError, TypeError):
+            doc["imdb_votes"] = None
 
     try:
         return MovieSummary.model_validate(doc)

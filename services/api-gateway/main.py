@@ -6,7 +6,8 @@ from enum import Enum
 from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Response, status
+from flix_common.contracts.recommender import RecommendationItem
 from flix_common.contracts.state import SystemPhase
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
@@ -359,6 +360,125 @@ async def create_interaction(
 ) -> Response:
     return await forward_user_request(
         client, "POST", "/interactions", json_body=interaction_data
+    )
+
+
+# ---------------------------------------------------------------------------
+# Rutas hacia recommender-service (E5 §6.2, Commits 7 y 9)
+# ---------------------------------------------------------------------------
+RECOMMENDER_TIMEOUT = 3.0  # §6.2 latencia objetivo < 100ms, timeout corto
+
+
+async def forward_recommender_request(
+    client: httpx.AsyncClient,
+    path: str,
+    params: dict[str, Any] | None = None,
+) -> list[RecommendationItem]:
+    """Reenvía peticiones de consulta hacia recommender-service."""
+    url = f"{RECOMMENDER_URL.rstrip('/')}{path}"
+    try:
+        resp = await client.get(url, params=params, timeout=RECOMMENDER_TIMEOUT)
+    except httpx.TimeoutException:
+        logger.error(f"Timeout al comunicarse con recommender-service en {url}")
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Tiempo de espera agotado al consultar recommender-service",
+        )
+    except (httpx.RequestError, OSError) as e:
+        logger.error(f"Fallo de conexión hacia recommender-service ({url}): {e}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Fallo de conexión hacia recommender-service: {e}",
+        )
+
+    # Traducción del 503 del recomendador a un código estable para el frontend
+    if resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "RECOMMENDER_NOT_READY",
+                "message": "El servicio de recomendaciones aún no está listo.",
+            },
+        )
+
+    if resp.status_code == status.HTTP_404_NOT_FOUND:
+        err_detail = "Recurso no encontrado en recommender-service"
+        try:
+            err_detail = resp.json().get("detail", err_detail)
+        except Exception:
+            pass
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err_detail)
+
+    if resp.status_code != status.HTTP_200_OK:
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail=f"Error en recommender-service: {resp.text}",
+        )
+
+    try:
+        data = resp.json()
+        return [RecommendationItem.model_validate(item) for item in data]
+    except Exception as e:
+        logger.error(f"Error parseando respuesta de recommender-service: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Respuesta inválida desde recommender-service: {e}",
+        )
+
+
+@app.get(
+    "/api/users/{user_id}/recommendations",
+    response_model=list[RecommendationItem],
+)
+async def get_user_recommendations(
+    user_id: Annotated[
+        str,
+        Path(
+            min_length=1,
+            max_length=64,
+            pattern=r"^[a-zA-Z0-9_\-]+$",
+            description="Identificador del usuario",
+        ),
+    ],
+    client: HttpClientDep,
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="Cantidad máxima de recomendaciones a devolver",
+    ),
+) -> list[RecommendationItem]:
+    params = {"limit": limit}
+    return await forward_recommender_request(
+        client, f"/users/{user_id}/recommendations", params=params
+    )
+
+
+@app.get(
+    "/api/movies/{movie_id}/similar",
+    response_model=list[RecommendationItem],
+)
+async def get_similar_movies(
+    movie_id: Annotated[
+        str,
+        Path(
+            min_length=1,
+            max_length=64,
+            pattern=r"^[a-zA-Z0-9_\-]+$",
+            description="Identificador de la película",
+        ),
+    ],
+    client: HttpClientDep,
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=30,
+        description="Cantidad máxima de películas similares a devolver",
+    ),
+) -> list[RecommendationItem]:
+    params = {"limit": limit}
+    return await forward_recommender_request(
+        client, f"/movies/{movie_id}/similar", params=params
     )
 
 

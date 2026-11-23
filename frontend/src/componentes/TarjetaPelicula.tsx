@@ -2,14 +2,19 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState, type FocusEvent, type PointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Poster } from './Poster';
-import type { PeliculaResumen } from '../tipos';
+import type { MotivoRecomendacion, PeliculaResumen } from '../tipos';
 
 interface TarjetaPeliculaProps {
   pelicula: PeliculaResumen;
   prioridad?: boolean;
+  motivo?: MotivoRecomendacion;
 }
 
-export function TarjetaPelicula({ pelicula, prioridad = false }: TarjetaPeliculaProps) {
+export function TarjetaPelicula({
+  pelicula,
+  prioridad = false,
+  motivo,
+}: TarjetaPeliculaProps) {
   const [activa, setActiva] = useState(false);
   const temporizador = useRef<number | undefined>(undefined);
 
@@ -52,6 +57,30 @@ export function TarjetaPelicula({ pelicula, prioridad = false }: TarjetaPelicula
       >
         <Poster src={pelicula.poster} titulo={pelicula.title} prioridad={prioridad} />
       </Link>
+
+      {/* Motivo visible persistente bajo la tarjeta */}
+      {motivo && (
+        <div className="mt-1.5 flex flex-col gap-0.5">
+          {motivo.strategy === 'content' ? (
+            <div className="flex items-center gap-1 text-[11px] font-medium text-accent">
+              <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+              <span className="truncate">
+                {motivo.source_movie_title
+                  ? `Por ver "${motivo.source_movie_title}"`
+                  : motivo.shared_genres && motivo.shared_genres.length > 0
+                  ? `Afinidad: ${motivo.shared_genres.slice(0, 2).join(', ')}`
+                  : 'Recomendada por contenido'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 text-[11px] font-medium text-fg-subtle">
+              <span className="size-1.5 shrink-0 rounded-full bg-fg-subtle" aria-hidden="true" />
+              <span className="truncate">Popular del catálogo</span>
+            </div>
+          )}
+        </div>
+      )}
+
       <AnimatePresence>
         {activa && (
           <motion.div
@@ -65,6 +94,36 @@ export function TarjetaPelicula({ pelicula, prioridad = false }: TarjetaPelicula
               {pelicula.title || 'Sin título'}
             </p>
             {metaTexto && <p className="mt-1 truncate text-xs text-fg-muted">{metaTexto}</p>}
+
+            {/* Detalle ampliado del motivo en hover */}
+            {motivo && (
+              <div className="mt-2 border-t border-line pt-2 text-[11px]">
+                {motivo.strategy === 'content' ? (
+                  <div className="space-y-0.5 text-fg-muted">
+                    {motivo.source_movie_title && (
+                      <p className="truncate">
+                        <span className="font-semibold text-accent">Origen:</span> {motivo.source_movie_title}
+                      </p>
+                    )}
+                    {motivo.shared_genres && motivo.shared_genres.length > 0 && (
+                      <p className="truncate">
+                        <span className="font-semibold text-fg-subtle">Géneros:</span> {motivo.shared_genres.join(', ')}
+                      </p>
+                    )}
+                    {motivo.shared_directors && motivo.shared_directors.length > 0 && (
+                      <p className="truncate">
+                        <span className="font-semibold text-fg-subtle">Dirección:</span> {motivo.shared_directors.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] italic text-fg-subtle">
+                    Película popular seleccionada por calificación ponderada global.
+                  </p>
+                )}
+              </div>
+            )}
+
             <Link
               to={`/pelicula/${pelicula.id}`}
               className="mt-3 inline-flex rounded-sm bg-fg px-3 py-1.5 text-xs font-semibold text-bg transition-colors duration-150 hover:bg-fg/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"

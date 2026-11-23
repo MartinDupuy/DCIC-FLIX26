@@ -6,6 +6,7 @@ import type {
   PaginaOffset,
   PeliculaDetalle,
   PeliculaResumen,
+  RecomendacionItem,
   Resena,
   UsuarioResumen,
 } from '../tipos';
@@ -148,4 +149,22 @@ export async function enviarInteraccion(
   payload: InteraccionPayload
 ): Promise<InteraccionRespuesta> {
   return fetchPostJson<InteraccionRespuesta>('/api/interactions', payload);
+}
+
+export async function obtenerRecomendacionesUsuario(
+  userId: string,
+  limit = 10
+): Promise<RecomendacionItem[]> {
+  return fetchJson<RecomendacionItem[]>(
+    `/api/users/${encodeURIComponent(userId)}/recommendations?limit=${limit}`
+  );
+}
+
+export async function obtenerPeliculasSimilares(
+  movieId: string,
+  limit = 10
+): Promise<RecomendacionItem[]> {
+  return fetchJson<RecomendacionItem[]>(
+    `/api/movies/${encodeURIComponent(movieId)}/similar?limit=${limit}`
+  );
 }
