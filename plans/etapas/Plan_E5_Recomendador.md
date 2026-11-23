@@ -209,7 +209,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Cambio de usuario actualiza la lista.
   - Usuario sin historial ve populares y no se presenta como personalizada.
 
-### Commit 11. `feat(frontend): películas similares en la ficha` [ ]
+### Commit 11. `feat(frontend): películas similares en la ficha` [X]
 - **Alcance:** sección "Películas similares" en la ficha con los mismos estados que el commit 10 (componente de espera reutilizado) y atributos compartidos como motivo.
 - **Comprobación:**
   - `tsc` y build sin errores.
