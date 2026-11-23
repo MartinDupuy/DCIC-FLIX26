@@ -16,6 +16,7 @@ from flix_common.health import HealthCheckResponse, HealthStatus, create_health_
 from flix_common.logger import setup_logger
 from flix_common.rabbitmq import check_rabbitmq_health
 from flix_common.secrets import load_secret, load_secret_optional
+from publisher import RecommenderEventPublisher
 from state import RecommenderState, RecommenderStatus
 
 SERVICE_NAME = "recommender-service"
@@ -35,23 +36,32 @@ recommender_state = RecommenderState()
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info(f"Iniciando {SERVICE_NAME}...")
 
-    # 1. Iniciar consumidor de ciclo de vida en segundo plano
+    # 1. Iniciar publicador de eventos RabbitMQ
+    publisher = RecommenderEventPublisher()
+    recommender_state.publisher = publisher
+    app.state.publisher = publisher
+
+    # 2. Iniciar consumidor de ciclo de vida en segundo plano
     consumer = RecommenderLifecycleConsumer(state=recommender_state)
     consumer_task = asyncio.create_task(consumer.run())
     app.state.consumer = consumer
     app.state.consumer_task = consumer_task
 
-    # 2. Verificar estado de curación para Warm Start (§4.B)
+    # 3. Verificar estado de curación para Warm Start (§4.B)
     async def check_curation_on_startup() -> None:
         try:
             token = load_secret_optional("recommender_token") or os.getenv("DATA_READER_TOKEN")
             client = DataReaderClient(base_url=DATA_READER_URL, token=token, timeout=5.0)
             curation_state = await asyncio.to_thread(client.get_curation_state)
             if curation_state and curation_state.get("completed") is True:
+                data_version = curation_state.get("data_version") or "v1"
                 logger.info(
                     "Warm start: datos saneados en data-reader. Disparando carga..."
                 )
-                await recommender_state.trigger_indexing(trigger_source="warm_start")
+                await recommender_state.trigger_indexing(
+                    trigger_source="warm_start",
+                    data_version=data_version,
+                )
             else:
                 logger.info(
                     "Cold start: datos aún no saneados. Esperando señal lifecycle.data.ready..."
@@ -73,6 +83,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             consumer_task.cancel()
             await asyncio.gather(consumer_task, return_exceptions=True)
         await consumer.close()
+        await publisher.close()
         logger.info(f"{SERVICE_NAME} finalizado ordenadamente.")
 
 

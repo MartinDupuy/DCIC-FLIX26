@@ -178,7 +178,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Tests: las rutas solo leen estructuras precomputadas (las funciones de entrenamiento y similitud se reemplazan por otras que fallan si se invocan), 503, 404, cold start de usuario y de película.
   - Consultas desde dentro de la red con datos reales.
 
-### Commit 8. `feat(recommender): evento de recomendador listo` [ ]
+### Commit 8. `feat(recommender): evento de recomendador listo` [X]
 - **Alcance:**
   - Publica `recommender.ready` con cantidad de películas y usuarios indexados, versión de datos y segundos de construcción.
   - Un nuevo `data.clean` con la misma versión de datos no reconstruye: vuelve a emitir el evento de listo.

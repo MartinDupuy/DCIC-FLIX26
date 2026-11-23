@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from consumer import RecommenderLifecycleConsumer
@@ -102,3 +102,79 @@ async def test_consumer_cleaning_done_dispatch() -> None:
         trigger_source=f"event:{RK_CLEANING_DONE}",
         data_version=None,
     )
+
+
+@pytest.mark.anyio
+async def test_recommender_ready_event_published() -> None:
+    dummy_loader = DummyLoader()
+    mock_publisher = AsyncMock()
+    state = RecommenderState(loader=dummy_loader, publisher=mock_publisher)
+
+    success = await state.trigger_indexing(
+        trigger_source="event:data.ready",
+        data_version="v2.5",
+    )
+    assert success is True
+    assert state.status == RecommenderStatus.READY
+    mock_publisher.publish_ready.assert_awaited_once()
+
+    call_kwargs = mock_publisher.publish_ready.call_args.kwargs
+    assert call_kwargs["total_movies"] == 1
+    assert call_kwargs["total_users"] == 1
+    assert call_kwargs["data_version"] == "v2.5"
+    assert call_kwargs["indexing_duration_s"] >= 0.0
+
+
+@pytest.mark.anyio
+async def test_idempotency_does_not_rebuild_same_data_version() -> None:
+    dummy_loader = DummyLoader()
+    mock_publisher = AsyncMock()
+    state = RecommenderState(loader=dummy_loader, publisher=mock_publisher)
+
+    # 1. Primera construcción
+    await state.trigger_indexing(trigger_source="event:data.ready", data_version="v1.0")
+    assert dummy_loader.calls == 1
+    assert mock_publisher.publish_ready.await_count == 1
+
+    # 2. Llegada de un nuevo evento con la MISMA versión de datos
+    await state.trigger_indexing(trigger_source="event:data.clean", data_version="v1.0")
+    # NO debe reconstruir (calls sigue siendo 1)
+    assert dummy_loader.calls == 1
+    # Pero SÍ vuelve a emitir el evento recommender.ready
+    assert mock_publisher.publish_ready.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_rebuild_when_data_version_changes() -> None:
+    dummy_loader = DummyLoader()
+    mock_publisher = AsyncMock()
+    state = RecommenderState(loader=dummy_loader, publisher=mock_publisher)
+
+    # 1. Versión v1.0
+    await state.trigger_indexing(trigger_source="event:data.ready", data_version="v1.0")
+    assert dummy_loader.calls == 1
+
+    # 2. Versión v2.0 (cambió la versión): sí reconstruye
+    await state.trigger_indexing(trigger_source="event:data.clean", data_version="v2.0")
+    assert dummy_loader.calls == 2
+    assert state.data_version == "v2.0"
+
+
+@pytest.mark.anyio
+async def test_state_failed_after_exhausting_retries() -> None:
+    class FailingLoader:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def load_all(self) -> tuple[list[Movie], list[Review]]:
+            self.calls += 1
+            raise RuntimeError("Fallo irrecuperable en data-reader")
+
+    failing_loader = FailingLoader()
+    state = RecommenderState(loader=failing_loader, max_retries=2)
+
+    success = await state.trigger_indexing(trigger_source="unit_test")
+    assert success is False
+    assert state.status == RecommenderStatus.FAILED
+    assert failing_loader.calls == 2
+

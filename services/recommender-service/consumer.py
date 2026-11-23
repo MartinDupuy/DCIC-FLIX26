@@ -65,11 +65,9 @@ class RecommenderLifecycleConsumer:
 
         if event_type in (RK_DATA_READY, RK_CLEANING_DONE):
             data_version = data.get("payload", {}).get("data_version")
-            asyncio.create_task(
-                self.state.trigger_indexing(
-                    trigger_source=f"event:{event_type}",
-                    data_version=data_version,
-                )
+            await self.state.trigger_indexing(
+                trigger_source=f"event:{event_type}",
+                data_version=data_version,
             )
 
     async def run(self) -> None:
