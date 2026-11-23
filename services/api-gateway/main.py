@@ -288,6 +288,80 @@ async def get_genres(client: HttpClientDep) -> Response:
     return await forward_catalog_request(client, "/genres")
 
 
+# ---------------------------------------------------------------------------
+# Proxy de usuarios e interacciones (/api/users*, /api/interactions) (§7.3, §7.4)
+# ---------------------------------------------------------------------------
+async def forward_user_request(
+    client: httpx.AsyncClient,
+    method: str,
+    path: str,
+    params: dict[str, Any] | None = None,
+    json_body: Any = None,
+) -> Response:
+    """Reenvía peticiones HTTP de forma segura hacia user-service."""
+    url = f"{USER_URL.rstrip('/')}{path}"
+    try:
+        resp = await client.request(method, url, params=params, json=json_body)
+        return Response(
+            content=resp.content,
+            status_code=resp.status_code,
+            media_type=resp.headers.get("content-type", "application/json"),
+        )
+    except httpx.TimeoutException:
+        logger.error(f"Timeout al comunicarse con user-service en {url}")
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Tiempo de espera agotado al consultar user-service",
+        )
+    except (httpx.RequestError, OSError) as e:
+        logger.error(f"Fallo de conexión hacia user-service ({url}): {e}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Fallo de conexión hacia user-service: {e}",
+        )
+
+
+@app.get("/api/users")
+async def get_users(
+    client: HttpClientDep,
+    q: str | None = Query(default=None, description="Búsqueda por prefijo de user_id o nombre"),
+    page: int = Query(default=1, ge=1, description="Número de página"),
+    page_size: int = Query(default=50, ge=1, le=500, description="Tamaño de página"),
+) -> Response:
+    params: dict[str, Any] = {"page": page, "page_size": page_size}
+    if q is not None:
+        params["q"] = q
+    return await forward_user_request(client, "GET", "/users", params=params)
+
+
+@app.get("/api/users/{user_id}")
+async def get_user_by_id(user_id: str, client: HttpClientDep) -> Response:
+    return await forward_user_request(client, "GET", f"/users/{user_id}")
+
+
+@app.get("/api/users/{user_id}/reviews")
+async def get_user_reviews(
+    user_id: str,
+    client: HttpClientDep,
+    page: int = Query(default=1, ge=1, description="Número de página"),
+    page_size: int = Query(default=50, ge=1, le=500, description="Tamaño de página"),
+) -> Response:
+    params: dict[str, Any] = {"page": page, "page_size": page_size}
+    return await forward_user_request(
+        client, "GET", f"/users/{user_id}/reviews", params=params
+    )
+
+
+@app.post("/api/interactions")
+async def create_interaction(
+    interaction_data: dict[str, Any],
+    client: HttpClientDep,
+) -> Response:
+    return await forward_user_request(
+        client, "POST", "/interactions", json_body=interaction_data
+    )
+
+
 @app.get("/")
 def root():
     return {"service": SERVICE_NAME, "status": "running"}

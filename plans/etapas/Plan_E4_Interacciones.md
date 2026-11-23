@@ -150,7 +150,7 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - Con Mongo detenido el mensaje reintenta y se persiste al volver.
   - `data-writer` sigue siendo el único con rol `readWrite`.
 
-### C5. `feat(gateway): endpoints de usuarios e interacciones`
+### C5. `feat(gateway): endpoints de usuarios e interacciones` [x]
 - **Archivos:** rutas del gateway, límite de tamaño de cuerpo.
 - **Contenido:** proxy de `/api/users*` y `/api/interactions` hacia `user-service`, con propagación fiel de los códigos de error.
 - **Comprobación:**
