@@ -37,6 +37,7 @@ RawYear = int | str | None
 RawRuntime = int | str | None
 RawGenres = list[str] | str | None
 RawRating = int | float | str | None
+RawVotes = int | str | None
 RawDate = datetime | str | None
 
 T = TypeVar("T")
@@ -176,6 +177,7 @@ class MovieSummary(BaseModel):
     rated: str | None = None
     num_mflix_comments: int | None = None
     imdb_rating: RawRating = None
+    imdb_votes: RawVotes = None
 
 
 class MovieDetail(MovieSummary):

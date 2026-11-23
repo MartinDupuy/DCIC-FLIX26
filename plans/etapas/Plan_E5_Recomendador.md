@@ -111,7 +111,7 @@ Cada decisión se plantea y se aprueba en el commit que la necesita, salvo P2, P
 
 Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff check` en verde y `docker compose up --build` sin errores. Los tests unitarios usan datos sintéticos pequeños y un lector falso, sin depender de Docker.
 
-### Commit 1. `feat(recommender): carga de datos y disparo del indexado` [ ]
+### Commit 1. `feat(recommender): carga de datos y disparo del indexado` [X]
 - **Alcance:**
   - Cliente de lectura masiva y paginada de películas y reseñas por `data-reader`, con modelos de dominio en memoria.
   - Estados `waiting` y `building`, visibles en `details` de `/health`. `ready` y `failed` se agregan en los commits que los producen.
@@ -122,7 +122,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Arranque en frío: `healthy` en `waiting` durante la curación y carga al llegar `data.clean`, con conteos que coinciden con los de la base saneada.
   - Warm start: carga inmediata sin esperar evento.
 
-### Commit 2. `feat(recommender): índice de contenido tf-idf` [ ]
+### Commit 2. `feat(recommender): índice de contenido tf-idf` [X]
 - **Alcance:**
   - Normalización de la metadata, vectorizador por bloques de campo con pesos y matriz dispersa normalizada indexada por película.
   - Tolerancia a campos ausentes.

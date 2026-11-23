@@ -55,6 +55,8 @@ class Movie:
                     imdb_rating = None
             if raw_votes is not None:
                 try:
+                    if isinstance(raw_votes, str):
+                        raw_votes = raw_votes.replace(",", "").strip()
                     imdb_votes = int(raw_votes)
                 except (ValueError, TypeError):
                     imdb_votes = None
@@ -68,6 +70,8 @@ class Movie:
             raw_votes = data.get("imdb_votes")
             if raw_votes is not None:
                 try:
+                    if isinstance(raw_votes, str):
+                        raw_votes = raw_votes.replace(",", "").strip()
                     imdb_votes = int(raw_votes)
                 except (ValueError, TypeError):
                     imdb_votes = None

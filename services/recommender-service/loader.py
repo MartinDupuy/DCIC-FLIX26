@@ -68,8 +68,10 @@ class DataLoader:
             )
 
             batch: list[dict[str, Any]] = []
+            total_pages = 0
             if isinstance(resp, dict):
                 batch = resp.get("items", [])
+                total_pages = int(resp.get("total_pages") or 0)
             elif isinstance(resp, list):
                 batch = resp
 
@@ -80,7 +82,9 @@ class DataLoader:
                 if isinstance(item, dict):
                     movies.append(Movie.from_dict(item))
 
-            if len(batch) < self.page_size:
+            if total_pages > 0 and page >= total_pages:
+                break
+            if total_pages == 0 and len(batch) < self.page_size:
                 break
             page += 1
 
