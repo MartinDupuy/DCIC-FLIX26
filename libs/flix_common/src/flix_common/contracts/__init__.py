@@ -96,6 +96,11 @@ from flix_common.contracts.llm import (
     LlmImputationResponse,
     ReviewForImputation,
 )
+from flix_common.contracts.recommender import (
+    MovieCard,
+    RecommendationItem,
+    RecommendationReason,
+)
 from flix_common.contracts.state import (
     PROGRESS_MILESTONES,
     SystemPhase,
@@ -195,6 +200,10 @@ __all__ = [
     "LlmImputationResponse",
     "LlmBatchError",
     "LlmBatchErrorResponse",
+    # recommender
+    "MovieCard",
+    "RecommendationReason",
+    "RecommendationItem",
     # state
     "PROGRESS_MILESTONES",
     "SystemPhase",

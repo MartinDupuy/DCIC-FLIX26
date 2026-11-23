@@ -99,6 +99,10 @@ class RecommenderState:
                     reviews,
                 )
                 self.user_recommender_index = user_recommender_index
+                self.status = RecommenderStatus.READY
+                logger.info(
+                    "Índices de recomendación construidos exitosamente. Estado: 'ready'."
+                )
                 return True
             except Exception as e:
                 logger.error(f"Error crítico durante la carga de datos: {e}")

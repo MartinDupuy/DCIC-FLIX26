@@ -55,12 +55,18 @@ class UserRecommenderIndex:
         reviews: list[Review],
         top_n: int = DEFAULT_TOP_N_RECOMMENDATIONS,
         batch_size: int = DEFAULT_USER_BATCH_SIZE,
+        known_user_ids: set[str] | None = None,
     ) -> None:
         self.content_index = content_index
         self.popularity_index = popularity_index
         self.reviews = reviews
         self.top_n = top_n
         self.batch_size = batch_size
+        self.known_user_ids: set[str] = (
+            set(known_user_ids)
+            if known_user_ids is not None
+            else {r.user_id for r in reviews}
+        )
 
         self.user_recommendations: dict[str, list[UserRecommendationItem]] = {}
         self.user_count: int = 0
@@ -68,6 +74,14 @@ class UserRecommenderIndex:
 
         if content_index.matrix is not None and reviews:
             self._build_index()
+
+    def is_known_user(self, user_id: str) -> bool:
+        """Determina si el usuario está registrado o tiene historial en el sistema."""
+        return user_id in self.known_user_ids
+
+    def register_user(self, user_id: str) -> None:
+        """Registra un usuario en el conjunto de usuarios conocidos (cold start)."""
+        self.known_user_ids.add(user_id)
 
     def _build_index(self) -> None:
         start_t = time.perf_counter()
@@ -251,12 +265,18 @@ class UserRecommenderIndex:
         self,
         user_id: str,
         limit: int = 10,
-    ) -> list[UserRecommendationItem]:
-        """Obtiene las recomendaciones para un usuario o fallback popular en cold start."""
+    ) -> list[UserRecommendationItem] | None:
+        """Obtiene las recomendaciones para un usuario o fallback popular en cold start.
+
+        Devuelve None si el usuario es desconocido (no está en known_user_ids).
+        """
+        if not self.is_known_user(user_id):
+            return None
+
         if user_id in self.user_recommendations:
             return self.user_recommendations[user_id][:limit]
 
-        # Cold start: usuario sin historial o no indexado
+        # Cold start: usuario conocido sin historial positivo o sin historial
         popular_items = self.popularity_index.get_top_popular(limit=limit)
         return [
             UserRecommendationItem(
@@ -271,11 +291,16 @@ class UserRecommenderIndex:
         self,
         user_id: str,
         limit: int = 10,
-    ) -> list[dict[str, Any]]:
-        """Devuelve las recomendaciones enriquecidas con metadata de película y explicación."""
-        items = self.get_recommendations(user_id=user_id, limit=limit)
-        results: list[dict[str, Any]] = []
+    ) -> list[dict[str, Any]] | None:
+        """Devuelve las recomendaciones enriquecidas con metadata de película y explicación.
 
+        Devuelve None si el usuario es desconocido.
+        """
+        items = self.get_recommendations(user_id=user_id, limit=limit)
+        if items is None:
+            return None
+
+        results: list[dict[str, Any]] = []
         for item in items:
             movie = self.content_index.get_movie(item.movie_id)
             if movie is None:

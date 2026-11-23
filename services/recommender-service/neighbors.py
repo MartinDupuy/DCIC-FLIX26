@@ -132,14 +132,36 @@ class NeighborsIndex:
         movie_id: str,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        """Devuelve los vecinos más similares enriquecidos con la metadata de la película."""
+        """Devuelve los vecinos más similares enriquecidos con la metadata y motivo."""
+        source_movie = self.content_index.get_movie(movie_id)
+        if source_movie is None:
+            return []
+
         pairs = self.get_similar_ids(movie_id, limit=limit)
         results: list[dict[str, Any]] = []
         for n_id, score in pairs:
-            movie = self.content_index.get_movie(n_id)
-            if movie is not None:
+            neighbor_movie = self.content_index.get_movie(n_id)
+            if neighbor_movie is not None:
+                shared_genres = sorted(
+                    list(set(source_movie.genres) & set(neighbor_movie.genres))
+                )
+                shared_directors = sorted(
+                    list(set(source_movie.directors) & set(neighbor_movie.directors))
+                )
+                shared_cast = sorted(
+                    list(set(source_movie.cast) & set(neighbor_movie.cast))
+                )
                 results.append({
-                    "movie": movie,
+                    "movie": neighbor_movie,
                     "score": score,
+                    "strategy": "content",
+                    "reason": {
+                        "strategy": "content",
+                        "source_movie_id": source_movie.id,
+                        "source_movie_title": source_movie.title,
+                        "shared_genres": shared_genres,
+                        "shared_directors": shared_directors,
+                        "shared_cast": shared_cast,
+                    },
                 })
         return results

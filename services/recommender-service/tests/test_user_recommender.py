@@ -108,15 +108,22 @@ def test_cold_start_unknown_user_and_only_negative_user() -> None:
     pop_idx = PopularityIndex(movies, min_votes=100.0)
     user_idx = UserRecommenderIndex(content_idx, pop_idx, reviews, top_n=2)
 
-    # 1. Usuario desconocido (sin historial alguno)
-    cold_recs = user_idx.get_recommendations("u_non_existent", limit=2)
+    # 1. Usuario desconocido (no registrado en known_user_ids): devuelve None
+    assert user_idx.get_recommendations("u_non_existent", limit=2) is None
+    assert user_idx.get_recommendations_enriched("u_non_existent", limit=2) is None
+
+    # 2. Usuario conocido pero sin historial (cold start): devuelve populares
+    user_idx.register_user("u_cold_start")
+    cold_recs = user_idx.get_recommendations("u_cold_start", limit=2)
+    assert cold_recs is not None
     assert len(cold_recs) == 2
     assert cold_recs[0].strategy == "popular"
     assert cold_recs[0].source_movie_id is None
     assert cold_recs[0].movie_id == "m1"
 
-    # 2. Usuario unhappy: no tiene ratings positivos para armar perfil, cae a popular
+    # 3. Usuario unhappy: no tiene ratings positivos para armar perfil, cae a popular
     unhappy_recs = user_idx.get_recommendations("u_unhappy", limit=2)
+    assert unhappy_recs is not None
     assert len(unhappy_recs) == 2
     assert unhappy_recs[0].strategy == "popular"
 

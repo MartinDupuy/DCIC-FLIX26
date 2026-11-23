@@ -34,7 +34,7 @@ async def test_recommender_state_initial_and_trigger() -> None:
 
     success = await state.trigger_indexing(trigger_source="unit_test")
     assert success is True
-    assert state.status == RecommenderStatus.BUILDING
+    assert state.status == RecommenderStatus.READY
     assert state.movies_count == 1
     assert state.reviews_count == 1
     assert dummy_loader.calls == 1

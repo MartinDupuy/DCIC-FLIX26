@@ -5,13 +5,18 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from consumer import RecommenderLifecycleConsumer
-from fastapi import FastAPI, Response, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from flix_common.client import DataReaderClient
+from flix_common.contracts.recommender import (
+    MovieCard,
+    RecommendationItem,
+    RecommendationReason,
+)
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.rabbitmq import check_rabbitmq_health
 from flix_common.secrets import load_secret, load_secret_optional
-from state import RecommenderState
+from state import RecommenderState, RecommenderStatus
 
 SERVICE_NAME = "recommender-service"
 RABBITMQ_USER = "recommender_service"
@@ -111,6 +116,140 @@ def health(response: Response) -> HealthCheckResponse:
             "rabbitmq": rabbit_status,
         },
     )
+
+
+@app.get("/users/{user_id}/recommendations", response_model=list[RecommendationItem])
+def get_user_recommendations(
+    user_id: str,
+    request: Request,
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="Cantidad máxima de recomendaciones a devolver",
+    ),
+) -> list[RecommendationItem]:
+    """Retorna las recomendaciones para un usuario o fallback popular en cold start."""
+    state: RecommenderState = getattr(
+        request.app.state, "recommender_state", recommender_state
+    )
+
+    if state.status != RecommenderStatus.READY or state.user_recommender_index is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="recommender_not_ready",
+        )
+
+    enriched_items = state.user_recommender_index.get_recommendations_enriched(
+        user_id=user_id,
+        limit=limit,
+    )
+    if enriched_items is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Usuario '{user_id}' no encontrado",
+        )
+
+    response_items: list[RecommendationItem] = []
+    for item in enriched_items:
+        m = item["movie"]
+        card = MovieCard(
+            id=m.id,
+            title=m.title,
+            year=m.year,
+            genres=m.genres,
+            poster=m.poster,
+            imdb_rating=m.imdb_rating,
+        )
+        r_dict = item.get("reason", {})
+        reason = RecommendationReason(
+            strategy=item["strategy"],
+            source_movie_id=r_dict.get("source_movie_id"),
+            source_movie_title=r_dict.get("source_movie_title"),
+            shared_genres=r_dict.get("shared_genres", []),
+            shared_directors=r_dict.get("shared_directors", []),
+            shared_cast=r_dict.get("shared_cast", []),
+        )
+        response_items.append(
+            RecommendationItem(
+                movie=card,
+                score=item["score"],
+                strategy=item["strategy"],
+                reason=reason,
+            )
+        )
+
+    return response_items
+
+
+@app.get("/movies/{movie_id}/similar", response_model=list[RecommendationItem])
+def get_similar_movies(
+    movie_id: str,
+    request: Request,
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=30,
+        description="Cantidad máxima de películas similares a devolver",
+    ),
+) -> list[RecommendationItem]:
+    """Retorna las películas más afines precomputadas o lista vacía si no tiene vecinas."""
+    state: RecommenderState = getattr(
+        request.app.state, "recommender_state", recommender_state
+    )
+
+    if (
+        state.status != RecommenderStatus.READY
+        or state.content_index is None
+        or state.neighbors_index is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="recommender_not_ready",
+        )
+
+    source_movie = state.content_index.get_movie(movie_id)
+    if source_movie is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Película '{movie_id}' no encontrada",
+        )
+
+    similar_items = state.neighbors_index.get_similar_movies(
+        movie_id=movie_id,
+        limit=limit,
+    )
+
+    response_items: list[RecommendationItem] = []
+    for item in similar_items:
+        m = item["movie"]
+        card = MovieCard(
+            id=m.id,
+            title=m.title,
+            year=m.year,
+            genres=m.genres,
+            poster=m.poster,
+            imdb_rating=m.imdb_rating,
+        )
+        r_dict = item.get("reason", {})
+        reason = RecommendationReason(
+            strategy=item.get("strategy", "content"),
+            source_movie_id=r_dict.get("source_movie_id"),
+            source_movie_title=r_dict.get("source_movie_title"),
+            shared_genres=r_dict.get("shared_genres", []),
+            shared_directors=r_dict.get("shared_directors", []),
+            shared_cast=r_dict.get("shared_cast", []),
+        )
+        response_items.append(
+            RecommendationItem(
+                movie=card,
+                score=item["score"],
+                strategy=item.get("strategy", "content"),
+                reason=reason,
+            )
+        )
+
+    return response_items
 
 
 @app.get("/")

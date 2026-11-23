@@ -168,7 +168,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Tests de las métricas con casos calculados a mano.
   - Corrida real reproducible: dos ejecuciones dan la misma salida.
 
-### Commit 7. `feat(recommender): api de consulta` [ ]
+### Commit 7. `feat(recommender): api de consulta` [X]
 - **Alcance:**
   - Endpoints de recomendaciones y similares con tarjetas embebidas, `strategy` y `reason`.
   - Respuesta 503 con código estable mientras el índice no esté listo, 404 para usuario o película desconocidos y validación de `limit`.
