@@ -189,7 +189,7 @@ Todos en la rama `feat/recomendador`. Cada uno termina con `pytest` y `ruff chec
   - Warm start (`down` y `up` sin `-v`): operativo dentro del umbral acordado.
   - Reinicio solo del recomendador con el sistema ya saneado: reconstruye por el estado de curación y no queda esperando un evento que no llegará.
 
-### Commit 9. `feat(gateway): rutas de recomendaciones` [ ]
+### Commit 9. `feat(gateway): rutas de recomendaciones` [X]
 - **Alcance:** rutas en el gateway con timeout corto, validación del formato de `user_id`, tipos Pydantic de la respuesta y traducción del 503 del recomendador a un código estable para el frontend.
 - **Decisiones a cerrar:** P14 (rutas del gateway).
 - **Comprobación:**
