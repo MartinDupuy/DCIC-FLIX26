@@ -167,7 +167,7 @@ Todos en `feat/interacciones`. Los nombres de archivos son orientativos hasta co
   - La búsqueda no descarga la lista completa.
   - Responsivo en móvil.
 
-### C7. `feat(frontend): valoración, estado de envío e historial`
+### C7. `feat(frontend): valoración, estado de envío e historial` [x]
 - **Archivos:** formulario de valoración en la ficha, vista de historial del usuario, hook de estado del sistema.
 - **Contenido:** estrellas más comentario en una sola acción, validación en cliente alineada con E4-P6, bloqueo con mensaje explicativo mientras el estado no sea `ready` y desbloqueo sin recargar, estado "procesando" y reconciliación (E4-P7), historial del usuario activo.
 - **Decisiones que implementa:** E4-P7.

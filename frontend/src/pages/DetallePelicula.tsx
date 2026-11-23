@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { obtenerDetallePelicula, obtenerResenasPelicula } from '../api/cliente';
 import { EsqueletoTarjeta } from '../componentes/EsqueletoTarjeta';
+import { FormularioValoracion } from '../componentes/FormularioValoracion';
 import { Poster } from '../componentes/Poster';
+import type { Resena } from '../tipos';
 
 export default function DetallePelicula() {
   const { id } = useParams<{ id: string }>();
@@ -11,6 +13,7 @@ export default function DetallePelicula() {
   const [criterioOrden, setCriterioOrden] = useState<
     'date_desc' | 'date_asc' | 'rating_desc' | 'rating_asc'
   >('date_desc');
+  const [reviewProcesando, setReviewProcesando] = useState<Resena | null>(null);
 
   const [sortBy, sortDir] = criterioOrden.split('_') as [
     'date' | 'rating',
@@ -28,16 +31,38 @@ export default function DetallePelicula() {
     enabled: Boolean(id),
   });
 
-  // Consulta de críticas paginadas
+  // Consulta de críticas paginadas con sondeo adaptativo si hay reseña procesando (E4-P7)
   const {
     data: resenasData,
     isLoading: cargandoResenas,
     isError: errorResenas,
+    refetch: refetchResenas,
   } = useQuery({
     queryKey: ['resenas', id, paginaResenas, sortBy, sortDir],
-    queryFn: () => obtenerResenasPelicula(id!, paginaResenas, 10, sortBy, sortDir),
+    queryFn: async () => {
+      const res = await obtenerResenasPelicula(id!, paginaResenas, 10, sortBy, sortDir);
+      // Reconciliación E4-P7: si la reseña procesando ya aparece en la lista, limpiarla
+      if (reviewProcesando) {
+        const encontrada = res.items.some(
+          (item) => item.user_id === reviewProcesando.user_id
+        );
+        if (encontrada) {
+          setReviewProcesando(null);
+        }
+      }
+      return res;
+    },
     enabled: Boolean(id && pelicula),
+    refetchInterval: reviewProcesando ? 1500 : false,
   });
+
+  const handleReviewEnviada = (nuevaReview: Resena) => {
+    setReviewProcesando(nuevaReview);
+    // Disparar refetch inmediato y programado
+    setTimeout(() => {
+      refetchResenas();
+    }, 1500);
+  };
 
   if (cargandoPelicula) {
     return (
@@ -190,6 +215,12 @@ export default function DetallePelicula() {
       {/* Sección de críticas y reseñas */}
       <section className="px-gutter pt-14" aria-label="Críticas y reseñas">
         <div className="border-t border-line pt-8">
+          {/* Formulario unificado de valoración (§7.4, E4-P6, E4-P7) */}
+          <FormularioValoracion
+            movieId={id!}
+            onReviewEnviada={handleReviewEnviada}
+          />
+
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="flex items-center gap-2 text-2xl font-bold text-fg">
               <span aria-hidden="true" className="h-6 w-1 bg-accent" />
@@ -220,6 +251,32 @@ export default function DetallePelicula() {
 
           {/* Listado de reseñas */}
           <div className="mt-6 space-y-4">
+            {/* Reseña optimista en estado procesando (E4-P7) */}
+            {reviewProcesando && (
+              <article className="rounded-sm border-2 border-accent/40 bg-surface/90 p-4 shadow-md transition-all">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm text-fg">
+                      {reviewProcesando.user_name || 'Tú'}
+                    </span>
+                    <span className="rounded-sm bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent-fg">
+                      ★ {reviewProcesando.rating} / 5
+                    </span>
+                    <span className="flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider animate-pulse">
+                      <span className="size-1.5 rounded-full bg-white animate-ping" />
+                      Procesando...
+                    </span>
+                  </div>
+                  <time className="text-xs text-fg-subtle">Recién enviado</time>
+                </div>
+                {reviewProcesando.comment && (
+                  <p className="mt-2 text-sm text-fg leading-relaxed">
+                    {reviewProcesando.comment}
+                  </p>
+                )}
+              </article>
+            )}
+
             {cargandoResenas ? (
               <div className="space-y-3">
                 <div className="h-20 w-full rounded-sm bg-surface animate-pulse" />
