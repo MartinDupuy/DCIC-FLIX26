@@ -9,8 +9,17 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from auth import require_llm_token
+from catalog_client import CatalogClient
+from chat_orchestrator import ChatOrchestrator, ChatServiceError
 from consumer import LlmConsumer
 from fastapi import Depends, FastAPI, HTTPException, Response, status
+from flix_common.contracts.chat import (
+    ROUTE_CHAT,
+    ChatErrorCode,
+    ChatErrorResponse,
+    ChatRequest,
+    ChatResponse,
+)
 from flix_common.contracts.translation import (
     ROUTE_TRANSLATE,
     TranslateRequest,
@@ -53,15 +62,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     encoded_pass = urllib.parse.quote_plus(rabbit_pass)
     amqp_url = f"amqp://{RABBITMQ_USER}:{encoded_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
 
-    # 2. Inicializar GeminiProvider, Translator y LlmConsumer
+    # 2. Inicializar GeminiProvider, Translator, CatalogClient, ChatOrchestrator y LlmConsumer
     api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
     provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
     translator = Translator(provider=provider)
+    catalog_client = CatalogClient()
+    chat_orchestrator = ChatOrchestrator(
+        provider=provider,
+        catalog_client=catalog_client,
+    )
     consumer = LlmConsumer(connection_url=amqp_url, provider=provider)
 
     app.state.consumer = consumer
     app.state.provider = provider
     app.state.translator = translator
+    app.state.catalog_client = catalog_client
+    app.state.chat_orchestrator = chat_orchestrator
 
     # 3. Lanzar tarea asíncrona del consumidor en segundo plano
     consumer_task = asyncio.create_task(consumer.run())
@@ -187,6 +203,67 @@ async def translate(
         raise HTTPException(
             status_code=tse.status_code,
             detail={"error": tse.code.value, "detail": tse.detail},
+            headers=headers or None,
+        )
+
+
+@app.post(
+    ROUTE_CHAT,
+    response_model=ChatResponse,
+    responses={
+        401: {"model": ChatErrorResponse},
+        429: {"model": ChatErrorResponse},
+        502: {"model": ChatErrorResponse},
+        503: {"model": ChatErrorResponse},
+    },
+)
+async def chat(
+    request: ChatRequest,
+    caller: str = Depends(require_llm_token),
+) -> ChatResponse:
+    """Endpoint interno del asistente conversacional cinéfilo protegido por token (E6b)."""
+    current_key = os.getenv("LLM_API_KEY")
+    if current_key is None:
+        current_key = LLM_API_KEY or ""
+    api_key_set = bool(current_key and current_key.strip())
+    if not api_key_set:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": ChatErrorCode.LLM_NOT_CONFIGURED.value,
+                "detail": (
+                    "LLM_API_KEY no configurada. "
+                    "El asistente conversacional está deshabilitado."
+                ),
+            },
+        )
+
+    orchestrator: ChatOrchestrator | None = getattr(app.state, "chat_orchestrator", None)
+    if orchestrator is None:
+        provider: GeminiProvider | None = getattr(app.state, "provider", None)
+        if provider is None:
+            api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
+            provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+            app.state.provider = provider
+        catalog_client: CatalogClient | None = getattr(app.state, "catalog_client", None)
+        if catalog_client is None:
+            catalog_client = CatalogClient()
+            app.state.catalog_client = catalog_client
+        orchestrator = ChatOrchestrator(
+            provider=provider,
+            catalog_client=catalog_client,
+        )
+        app.state.chat_orchestrator = orchestrator
+
+    try:
+        return await orchestrator.handle_chat(request)
+    except ChatServiceError as cse:
+        headers = {}
+        if cse.retry_after:
+            headers["Retry-After"] = str(cse.retry_after)
+        raise HTTPException(
+            status_code=cse.status_code,
+            detail={"error": cse.code.value, "detail": cse.detail},
             headers=headers or None,
         )
 
