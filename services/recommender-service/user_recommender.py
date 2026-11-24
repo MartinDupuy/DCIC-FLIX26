@@ -6,9 +6,17 @@ import numpy as np
 from content_index import ContentIndex
 from domain import Movie, Review
 from flix_common.logger import setup_logger
+from fusion import (
+    DEFAULT_RRF_K,
+    DEFAULT_W_CONTENT,
+    DEFAULT_W_POPULARITY,
+    DEFAULT_W_SVD,
+    compute_rrf_single_user,
+)
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from sklearn.preprocessing import normalize
+from svd_model import SVDCollaborativeModel
 
 logger = setup_logger("recommender-service.user_recommender")
 
@@ -56,6 +64,11 @@ class UserRecommenderIndex:
         top_n: int = DEFAULT_TOP_N_RECOMMENDATIONS,
         batch_size: int = DEFAULT_USER_BATCH_SIZE,
         known_user_ids: set[str] | None = None,
+        w_content: float = DEFAULT_W_CONTENT,
+        w_popularity: float = DEFAULT_W_POPULARITY,
+        svd_model: SVDCollaborativeModel | None = None,
+        w_svd: float = DEFAULT_W_SVD,
+        rrf_k: int = DEFAULT_RRF_K,
     ) -> None:
         self.content_index = content_index
         self.popularity_index = popularity_index
@@ -67,6 +80,11 @@ class UserRecommenderIndex:
             if known_user_ids is not None
             else {r.user_id for r in reviews}
         )
+        self.w_content = w_content
+        self.w_popularity = w_popularity
+        self.svd_model = svd_model
+        self.w_svd = w_svd
+        self.rrf_k = rrf_k
 
         self.user_recommendations: dict[str, list[UserRecommendationItem]] = {}
         self.user_count: int = 0
@@ -94,9 +112,13 @@ class UserRecommenderIndex:
         matrix_t = matrix.T.tocsc()
         n_movies = matrix.shape[0]
 
-        # 1. Agrupar reseñas por usuario
+        # 1. Agrupar reseñas por usuario (separando matriz de vistas totales)
         user_history: dict[str, list[tuple[str, float]]] = {}
+        all_user_seen: dict[str, set[str]] = {}
+        user_full_reviews: dict[str, list[Review]] = {}
         for r in self.reviews:
+            all_user_seen.setdefault(r.user_id, set()).add(r.movie_id)
+            user_full_reviews.setdefault(r.user_id, []).append(r)
             if r.rating is not None and r.movie_id in movie_id_to_idx:
                 user_history.setdefault(r.user_id, []).append((r.movie_id, float(r.rating)))
 
@@ -153,29 +175,78 @@ class UserRecommenderIndex:
 
             for i, uid in enumerate(active_uids):
                 sim_row = batch_sim[i]
-                seen_ids = set(mid for mid, _ in user_history[uid])
+                seen_ids = all_user_seen.get(uid, set())
 
-                # Exclusión de películas ya vistas por el usuario
-                for seen_id in seen_ids:
-                    seen_idx = movie_id_to_idx.get(seen_id)
-                    if seen_idx is not None:
-                        sim_row[seen_idx] = -1.0
+                has_svd = (
+                    self.w_svd > 0.0
+                    and self.svd_model is not None
+                    and self.svd_model.is_fitted
+                )
 
-                # Selección top-N
-                valid_k = min(self.top_n, max(0, n_movies - len(seen_ids)))
-                if valid_k > 0:
-                    candidate_indices = np.argpartition(sim_row, -valid_k)[-valid_k:]
-                    candidate_scores = sim_row[candidate_indices]
-                    pos_mask = candidate_scores > 0.0
+                if self.w_popularity > 0.0 or has_svd:
+                    # Fusión RRF sobre todo el catálogo no visto (Decisiones N6 / N7)
+                    unseen_indices = [
+                        idx for idx in range(n_movies)
+                        if idx_to_movie_id[idx] not in seen_ids
+                    ]
+                    unseen_ids = [idx_to_movie_id[idx] for idx in unseen_indices]
+                    c_scores = sim_row[unseen_indices]
+                    p_scores = np.array(
+                        [self.popularity_index.scores.get(mid, 0.0) for mid in unseen_ids],
+                        dtype=np.float32,
+                    )
+                    scores_by_source = {"content": c_scores, "popularity": p_scores}
+                    weights_by_source = {
+                        "content": self.w_content,
+                        "popularity": self.w_popularity,
+                    }
 
-                    cand_pos_indices = candidate_indices[pos_mask]
-                    cand_pos_scores = candidate_scores[pos_mask]
-                    order = np.lexsort((cand_pos_indices, -cand_pos_scores))
-                    sorted_indices = cand_pos_indices[order]
-                    sorted_scores = cand_pos_scores[order]
+                    if has_svd and self.svd_model is not None:
+                        u_revs = user_full_reviews.get(uid, [])
+                        scores_by_source["svd"] = self.svd_model.score_single_user(
+                            u_revs, unseen_ids
+                        )
+                        weights_by_source["svd"] = self.w_svd
+
+                    fused_ranked = compute_rrf_single_user(
+                        unseen_movie_ids=unseen_ids,
+                        scores_by_source=scores_by_source,
+                        weights=weights_by_source,
+                        k=self.rrf_k,
+                        return_dominant_source=True,
+                    )
+                    top_fused = fused_ranked[: self.top_n]
+                    sorted_indices = np.array(
+                        [movie_id_to_idx[mid] for mid, _, _ in top_fused], dtype=np.int32
+                    )
+                    sorted_scores = np.array(
+                        [score for _, score, _ in top_fused], dtype=np.float32
+                    )
+                    sorted_sources = [dom_src for _, _, dom_src in top_fused]
                 else:
-                    sorted_indices = np.array([], dtype=np.int32)
-                    sorted_scores = np.array([], dtype=np.float32)
+                    # Exclusión de películas ya vistas por el usuario
+                    for seen_id in seen_ids:
+                        seen_idx = movie_id_to_idx.get(seen_id)
+                        if seen_idx is not None:
+                            sim_row[seen_idx] = -1.0
+
+                    # Selección top-N
+                    valid_k = min(self.top_n, max(0, n_movies - len(seen_ids)))
+                    if valid_k > 0:
+                        candidate_indices = np.argpartition(sim_row, -valid_k)[-valid_k:]
+                        candidate_scores = sim_row[candidate_indices]
+                        pos_mask = candidate_scores > 0.0
+
+                        cand_pos_indices = candidate_indices[pos_mask]
+                        cand_pos_scores = candidate_scores[pos_mask]
+                        order = np.lexsort((cand_pos_indices, -cand_pos_scores))
+                        sorted_indices = cand_pos_indices[order]
+                        sorted_scores = cand_pos_scores[order]
+                    else:
+                        sorted_indices = np.array([], dtype=np.int32)
+                        sorted_scores = np.array([], dtype=np.float32)
+
+                    sorted_sources = ["content"] * len(sorted_indices)
 
                 recs: list[UserRecommendationItem] = []
                 user_weighted = user_weighted_movies[uid]
@@ -206,27 +277,38 @@ class UserRecommenderIndex:
                     if rec_movie is None:
                         continue
 
-                    best_source_id = best_source_ids[j] if j < len(best_source_ids) else None
-                    source_movie = (
-                        self.content_index.get_movie(best_source_id)
-                        if best_source_id
-                        else None
-                    )
-                    source_title = source_movie.title if source_movie else None
+                    raw_src = sorted_sources[j] if j < len(sorted_sources) else "content"
+                    if raw_src == "svd":
+                        item_strategy = "collaborative"
+                    elif raw_src in ("popularity", "popular"):
+                        item_strategy = "popular"
+                    else:
+                        item_strategy = "content"
 
+                    best_source_id = None
+                    source_title = None
                     sh_genres: list[str] = []
                     sh_directors: list[str] = []
                     sh_cast: list[str] = []
-                    if source_movie:
-                        sh_genres, sh_directors, sh_cast = _compute_shared_attributes(
-                            source_movie, rec_movie
+
+                    if item_strategy == "content":
+                        best_source_id = best_source_ids[j] if j < len(best_source_ids) else None
+                        source_movie = (
+                            self.content_index.get_movie(best_source_id)
+                            if best_source_id
+                            else None
                         )
+                        source_title = source_movie.title if source_movie else None
+                        if source_movie:
+                            sh_genres, sh_directors, sh_cast = _compute_shared_attributes(
+                                source_movie, rec_movie
+                            )
 
                     recs.append(
                         UserRecommendationItem(
                             movie_id=rec_id,
                             score=rec_score,
-                            strategy="content",
+                            strategy=item_strategy,
                             source_movie_id=best_source_id,
                             source_movie_title=source_title,
                             shared_genres=sh_genres,

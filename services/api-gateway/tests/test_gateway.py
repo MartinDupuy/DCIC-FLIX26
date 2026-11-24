@@ -549,6 +549,47 @@ def test_gateway_recommendations_success():
         app.dependency_overrides.clear()
 
 
+def test_gateway_recommendations_strategy_types():
+    """Verifica que el gateway acepte y serialice los tipos de motivo de recomendación."""
+    sample_items = [
+        {
+            "movie": {"id": "m1", "title": "Film A"},
+            "score": 0.9,
+            "strategy": "collaborative",
+            "reason": {"strategy": "collaborative"},
+        },
+        {
+            "movie": {"id": "m2", "title": "Film B"},
+            "score": 0.8,
+            "strategy": "popular",
+            "reason": {"strategy": "popular"},
+        },
+        {
+            "movie": {"id": "m3", "title": "Film C"},
+            "score": 0.7,
+            "strategy": "unknown_future_type",
+            "reason": {"strategy": "unknown_future_type"},
+        },
+    ]
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.get.return_value = httpx.Response(200, json=sample_items)
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/users/usr_42/recommendations")
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert len(data) == 3
+        assert data[0]["strategy"] == "collaborative"
+        assert data[0]["reason"]["strategy"] == "collaborative"
+        assert data[1]["strategy"] == "popular"
+        assert data[1]["reason"]["strategy"] == "popular"
+        assert data[2]["strategy"] == "unknown_future_type"
+        assert data[2]["reason"]["strategy"] == "unknown_future_type"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_gateway_recommendations_503_translation():
     mock_client = AsyncMock(spec=httpx.AsyncClient)
     mock_resp = httpx.Response(503, json={"detail": "recommender_not_ready"})

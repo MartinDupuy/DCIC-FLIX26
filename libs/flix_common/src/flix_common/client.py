@@ -268,13 +268,18 @@ class DataReaderClient:
     def get_audit_details(
         self,
         params: AuditDetailsParams | None = None,
+        query_params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        query_params = params.model_dump(exclude_none=True) if params else {}
+        q_params: dict[str, Any] = {}
+        if params:
+            q_params.update(params.model_dump(exclude_none=True))
+        if query_params:
+            q_params.update(query_params)
         return (
             self._request(
                 "GET",
                 ROUTE_AUDIT_DETAILS,
-                query_params=query_params,
+                query_params=q_params,
             )
             or {}
         )

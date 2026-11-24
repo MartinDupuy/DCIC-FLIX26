@@ -1,6 +1,6 @@
 import numpy as np
 from content_index import ContentIndex
-from domain import Movie
+from domain import Movie, Review
 
 
 def test_content_index_basic_and_normalization() -> None:
@@ -124,3 +124,95 @@ def test_content_index_empty_movies_list() -> None:
     assert index.vocab_size == 0
     assert index.get_vector("any") is None
     assert index.get_movie("any") is None
+
+
+def test_review_soup_w_reviews_zero_identity() -> None:
+    """Verifica que w_reviews=0.0 reproduzca exactamente el estado adoptado en C4 (A+ puro)."""
+    movies = [
+        Movie(id="m1", title="Film A", genres=["Drama"], plot="Deep emotional story"),
+        Movie(id="m2", title="Film B", genres=["Action"], plot="Explosive thrill ride"),
+    ]
+    reviews = [
+        Review(id="r1", movie_id="m1", user_id="u1", comment="Masterpiece storytelling"),
+        Review(id="r2", movie_id="m2", user_id="u2", comment="Thrilling and loud"),
+    ]
+
+    index_pure = ContentIndex(movies)
+    index_zero_weight = ContentIndex(movies, reviews=reviews, w_reviews=0.0)
+
+    assert index_pure.matrix is not None and index_zero_weight.matrix is not None
+    assert index_pure.matrix.shape == index_zero_weight.matrix.shape
+    # Igualdad bit a bit de las matrices
+    diff = np.abs((index_pure.matrix - index_zero_weight.matrix).toarray())
+    assert np.max(diff) == 0.0
+    assert index_zero_weight.vec_reviews is None
+
+
+def test_review_soup_no_data_leakage_vocabulary() -> None:
+    """Verifica que el vocabulario de review soup no contenga términos retenidos (N3/N8)."""
+    movies = [
+        Movie(id="m1", title="Film 1", genres=["Sci-Fi"]),
+        Movie(id="m2", title="Film 2", genres=["Drama"]),
+        Movie(id="m3", title="Film 3", genres=["Comedy"]),
+    ]
+    # Reseña de entrenamiento con término específico (en 1 de 3 películas, <= max_df=0.5)
+    train_reviews = [
+        Review(
+            id="r1",
+            movie_id="m1",
+            user_id="u1",
+            comment="cyberpunk futuristic visual universe",
+        ),
+        Review(id="r2", movie_id="m2", user_id="u2", comment="dramatic melancholy journey"),
+    ]
+    # Reseña de test que NUNCA debe entrar al índice
+    test_held_out_review = Review(
+        id="r_test",
+        movie_id="m1",
+        user_id="u_eval",
+        comment="uniquetokenleakage9999 exclusive test term",
+    )
+
+    index = ContentIndex(movies, reviews=train_reviews, w_reviews=0.5)
+    assert index.vec_reviews is not None
+    vocab = index.vec_reviews.vocabulary_
+
+    # Término de entrenamiento debe estar presente
+    assert "cyberpunk" in vocab
+    # Término exclusivo de la reseña de test retenida NUNCA debe estar en el vocabulario
+    assert "uniquetokenleakage9999" not in vocab
+    assert test_held_out_review.comment not in index.vec_reviews.vocabulary_
+
+
+def test_review_soup_movie_without_reviews_fixed_denominator() -> None:
+    """Verifica el denominador fijo N8 para películas sin reseñas.
+
+    v = [w_meta * v_meta || w_reviews * v_rev] / sqrt(w_meta^2 + w_reviews^2)
+    Para una película sin reseñas, v_rev = 0, y su norma debe ser w_meta / sqrt(w_meta^2 + w_rev^2).
+    """
+    movies = [
+        Movie(id="m_with_rev", title="Reviewed Movie", genres=["Comedy"]),
+        Movie(id="m_without_rev", title="Unreviewed Movie", genres=["Comedy"]),
+    ]
+    reviews = [
+        Review(id="r1", movie_id="m_with_rev", user_id="u1", comment="hilarious laugh out loud"),
+        Review(id="r2", movie_id="m_with_rev", user_id="u2", comment="hilarious comedy fun"),
+    ]
+
+    w_meta = 1.0
+    w_reviews = 0.5
+    expected_scale_meta = w_meta / np.sqrt(w_meta**2 + w_reviews**2)  # 1.0 / sqrt(1.25) ≈ 0.894427
+
+    index = ContentIndex(movies, reviews=reviews, w_reviews=w_reviews, w_meta=w_meta)
+    assert index.matrix is not None
+
+    # Película sin reseñas
+    v_unreviewed = index.matrix[1].toarray()[0]
+    norm_unreviewed = float(np.linalg.norm(v_unreviewed))
+    assert np.isclose(norm_unreviewed, expected_scale_meta, atol=1e-5)
+
+    # Película con reseñas (norma completa == 1.0 si ambos bloques tienen texto)
+    v_reviewed = index.matrix[0].toarray()[0]
+    norm_reviewed = float(np.linalg.norm(v_reviewed))
+    assert np.isclose(norm_reviewed, 1.0, atol=1e-5)
+

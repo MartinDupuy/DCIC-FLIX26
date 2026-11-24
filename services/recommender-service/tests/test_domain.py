@@ -55,6 +55,7 @@ def test_review_from_dict_serialization() -> None:
         "user_id": 42,
         "rating": "4.5",
         "date": "2026-11-23T10:00:00Z",
+        "comment": "Gran película",
     }
     review = Review.from_dict(data)
     assert isinstance(review.id, str)
@@ -64,3 +65,9 @@ def test_review_from_dict_serialization() -> None:
     assert isinstance(review.user_id, str)
     assert review.user_id == "42"
     assert review.rating == 4.5
+    assert review.comment == "Gran película"
+    assert review.is_imputed is False
+
+    # Probar con flag is_imputed explícito
+    review_imputed = Review.from_dict(data, is_imputed=True)
+    assert review_imputed.is_imputed is True

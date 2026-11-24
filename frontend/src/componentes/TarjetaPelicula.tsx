@@ -72,10 +72,20 @@ export function TarjetaPelicula({
                   : 'Recomendada por contenido'}
               </span>
             </div>
-          ) : (
+          ) : motivo.strategy === 'collaborative' ? (
+            <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+              <span className="size-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+              <span className="truncate">Gusto similar a otros usuarios</span>
+            </div>
+          ) : motivo.strategy === 'popular' ? (
             <div className="flex items-center gap-1 text-[11px] font-medium text-fg-subtle">
               <span className="size-1.5 shrink-0 rounded-full bg-fg-subtle" aria-hidden="true" />
               <span className="truncate">Popular del catálogo</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 text-[11px] font-medium text-fg-subtle">
+              <span className="size-1.5 shrink-0 rounded-full bg-fg-subtle" aria-hidden="true" />
+              <span className="truncate">Sugerencia recomendada</span>
             </div>
           )}
         </div>
@@ -116,9 +126,17 @@ export function TarjetaPelicula({
                       </p>
                     )}
                   </div>
-                ) : (
+                ) : motivo.strategy === 'collaborative' ? (
+                  <p className="text-[11px] text-fg-muted">
+                    Recomendada porque usuarios con gustos afines a los tuyos disfrutaron esta película.
+                  </p>
+                ) : motivo.strategy === 'popular' ? (
                   <p className="text-[11px] italic text-fg-subtle">
                     Película popular seleccionada por calificación ponderada global.
+                  </p>
+                ) : (
+                  <p className="text-[11px] italic text-fg-subtle">
+                    Recomendación sugerida para explorar el catálogo.
                   </p>
                 )}
               </div>
