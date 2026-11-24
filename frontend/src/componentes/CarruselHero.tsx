@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useIdioma } from '../contextos/IdiomaContext';
+import { INTERVALO_HERO_MS, useRotacionAutomatica } from '../hooks/useRotacionAutomatica';
 import type { PeliculaResumen } from '../tipos';
 import { Hero } from './Hero';
 
@@ -10,8 +11,8 @@ interface CarruselHeroProps {
 
 export function CarruselHero({ peliculas }: CarruselHeroProps) {
   const { t } = useIdioma();
-  const [indice, setIndice] = useState(0);
   const [rotos, setRotos] = useState<Set<string>>(() => new Set());
+  const [pausado, setPausado] = useState(false);
 
   const manejarPosterRoto = (id: string) => {
     setRotos((prev) => {
@@ -24,17 +25,42 @@ export function CarruselHero({ peliculas }: CarruselHeroProps) {
 
   const peliculasValidas = peliculas.filter((p) => !rotos.has(p.id));
 
+  const { indice, irA } = useRotacionAutomatica({
+    total: peliculasValidas.length,
+    intervaloMs: INTERVALO_HERO_MS,
+    pausado,
+  });
+
+  useEffect(() => {
+    if (peliculasValidas.length <= 1) return;
+    const siguienteIndice = (indice + 1) % peliculasValidas.length;
+    const siguientePoster = peliculasValidas[siguienteIndice]?.poster;
+    if (siguientePoster) {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = siguientePoster;
+    }
+  }, [indice, peliculasValidas]);
+
   if (peliculasValidas.length === 0) {
     return null;
   }
 
-  const indiceValido = Math.min(indice, peliculasValidas.length - 1);
-  const peliculaActiva = peliculasValidas[indiceValido];
+  const peliculaActiva = peliculasValidas[indice];
 
   return (
     <section
       aria-roledescription="carrusel"
       aria-label={t('hero_region')}
+      aria-live={pausado ? 'polite' : 'off'}
+      onPointerEnter={() => setPausado(true)}
+      onPointerLeave={() => setPausado(false)}
+      onFocusCapture={() => setPausado(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          setPausado(false);
+        }
+      }}
       className="relative overflow-hidden"
     >
       <div className="grid grid-cols-1 grid-rows-1">
@@ -49,7 +75,7 @@ export function CarruselHero({ peliculas }: CarruselHeroProps) {
             role="group"
             aria-roledescription="diapositiva"
             aria-label={t('hero_diapositiva', {
-              actual: indiceValido + 1,
+              actual: indice + 1,
               total: peliculasValidas.length,
             })}
           >
@@ -61,21 +87,32 @@ export function CarruselHero({ peliculas }: CarruselHeroProps) {
       {peliculasValidas.length > 1 && (
         <div className="absolute bottom-6 left-gutter z-10 flex items-center gap-2">
           {peliculasValidas.map((p, i) => {
-            const activo = i === indiceValido;
+            const activo = i === indice;
             return (
               <button
                 key={p.id}
                 type="button"
-                onClick={() => setIndice(i)}
+                onClick={() => irA(i)}
                 aria-current={activo ? 'true' : undefined}
                 aria-label={t('hero_ir_a', {
                   numero: i + 1,
                   titulo: p.title || '',
                 })}
-                className={`h-1.5 rounded-full transition-all duration-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg ${
-                  activo ? 'w-8 bg-fg' : 'w-2 bg-fg/30 hover:bg-fg/60'
-                }`}
-              />
+                className="group relative h-1.5 w-8 overflow-hidden rounded-full bg-fg/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+              >
+                {activo ? (
+                  <span
+                    key={indice}
+                    style={{
+                      animationDuration: `${INTERVALO_HERO_MS}ms`,
+                      animationPlayState: pausado ? 'paused' : 'running',
+                    }}
+                    className="block h-full w-full origin-left bg-fg animate-hero-progreso motion-reduce:animate-none"
+                  />
+                ) : (
+                  <span className="block h-full w-full bg-transparent group-hover:bg-fg/40 transition-colors" />
+                )}
+              </button>
             );
           })}
         </div>
