@@ -15,6 +15,7 @@ import { useIdioma } from '../contextos/IdiomaContext';
 import { useUsuario } from '../contextos/UsuarioContext';
 import { useCentinela } from '../hooks/useCentinela';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
+import { usePeliculasHero } from '../hooks/usePeliculasHero';
 
 const GENEROS_DESTACADOS = ['Action', 'Comedy', 'Drama', 'Sci-Fi'];
 
@@ -58,13 +59,6 @@ export default function Catalogo() {
   const { data: generos = [] } = useQuery({
     queryKey: ['generos'],
     queryFn: obtenerGeneros,
-    staleTime: 60_000,
-  });
-
-  // Películas destacadas para el Hero y primer carrusel
-  const { data: destacadasData } = useQuery({
-    queryKey: ['peliculas', 'destacadas'],
-    queryFn: () => obtenerPeliculas({ page: 1, page_size: 24 }),
     staleTime: 60_000,
   });
 
@@ -125,13 +119,20 @@ export default function Catalogo() {
   const peliculasGrilla = data?.pages.flatMap((pagina) => pagina.items) ?? [];
   const totalCoincidencias = data?.pages[0]?.total ?? 0;
 
-  // Elegir película con póster para el Hero
-  const peliculaHero = destacadasData?.items.find((p) => p.poster && p.title) ?? destacadasData?.items[0];
+  const { peliculas: peliculasHero, cargando: cargandoHero } = usePeliculasHero(
+    totalCoincidencias,
+    !modoFiltrado
+  );
 
   return (
     <div className="min-h-screen pb-16">
-      {/* Hero cinematográfico (solo en modo exploración sin filtros) */}
-      {!modoFiltrado && peliculaHero && <Hero pelicula={peliculaHero} />}
+      {!modoFiltrado && (
+        cargandoHero ? (
+          <div className="min-h-[70svh] esqueleto w-full" aria-hidden="true" />
+        ) : peliculasHero.length > 0 ? (
+          <Hero pelicula={peliculasHero[0]} />
+        ) : null
+      )}
 
       {/* Barra de control: Menú de géneros y búsqueda */}
       <div className={`px-gutter ${modoFiltrado ? 'pt-8' : 'pt-4'} pb-6`}>
