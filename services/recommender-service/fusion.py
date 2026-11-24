@@ -13,6 +13,7 @@ import numpy as np
 DEFAULT_RRF_K = 60
 DEFAULT_W_CONTENT = 1.0
 DEFAULT_W_POPULARITY = 0.0  # Determinado empíricamente por evaluación N5 (Commit 4)
+DEFAULT_W_SVD = 0.0  # Determinado empíricamente por búsqueda en grilla N5 (Commit 7)
 
 
 def compute_rrf_single_user(

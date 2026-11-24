@@ -10,6 +10,7 @@ from fusion import (
     DEFAULT_RRF_K,
     DEFAULT_W_CONTENT,
     DEFAULT_W_POPULARITY,
+    DEFAULT_W_SVD,
     compute_rrf_single_user,
 )
 from popularity import PopularityIndex
@@ -66,7 +67,7 @@ class UserRecommenderIndex:
         w_content: float = DEFAULT_W_CONTENT,
         w_popularity: float = DEFAULT_W_POPULARITY,
         svd_model: SVDCollaborativeModel | None = None,
-        w_svd: float = 0.0,
+        w_svd: float = DEFAULT_W_SVD,
         rrf_k: int = DEFAULT_RRF_K,
     ) -> None:
         self.content_index = content_index

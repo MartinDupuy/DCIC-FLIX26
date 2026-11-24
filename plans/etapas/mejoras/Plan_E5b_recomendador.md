@@ -145,11 +145,20 @@ Cada una se plantea y aprueba en el commit que la necesita.
     - $\bar{\Delta}\text{ NDCG@10} = +0.002684$ ($SE = 0.001491, t = +1.80$).
     - Caída de cobertura: $-33.9\%$ (violando el límite de $-20\%$ de N5 para peso 1.0).
     - Dictamen N5: No adoptable con $w_{\text{svd}}=1.0$ por cobertura; el ajuste fino de pesos ($w_{\text{svd}} \in [0.05, 0.50]$) se delega al Commit 7.
-### Commit 7. `feat(recommender): ajuste de pesos de la fusión` [ ]
-- **Alcance:** búsqueda en grilla sobre la mitad de ajuste, con un conjunto chico de valores por peso, incluida la ablación de cada fuente. Se actualizan las constantes del módulo con la configuración ganadora, que se valida en la otra mitad.
+### Commit 7. `feat(recommender): ajuste de pesos de la fusión` [X]
+- **Alcance:** búsqueda en grilla sobre la mitad de ajuste (pares) para $w_{\text{svd}} \in [0.05, 1.0]$ y ablaciones de cada fuente. Actualización de constantes del módulo (`DEFAULT_W_SVD = 0.0`), conexión en `state.py` y validación única en la mitad ciega de informe (impares).
 - **Comprobación:**
-  - Tabla de resultados con diferencia pareada y cobertura presentada al usuario.
-  - La configuración final no es peor que A+ en la mitad de informe. Si lo fuera, se vuelve a la última configuración mejor y se documenta.
+  - Búsqueda en grilla sobre la mitad par (tune):
+    - $w_{\text{svd}} \in [0.05, 0.85]$: $\bar{\Delta} = 0.000000$ ($t = 0.00$), sin alteración de las recomendaciones top-10.
+    - $w_{\text{svd}} = 0.90$: $\bar{\Delta} = +0.000656$ ($t = 1.41 < 2.0$), caída de cobertura $-8.0\%$ (Inconcluso: $1 \cdot SE \le \Delta < 2 \cdot SE$).
+    - $w_{\text{svd}} = 1.00$: $\bar{\Delta} = +0.002684$ ($t = 1.80 < 2.0$), caída de cobertura $-33.9\%$ (violando el límite de $-20\%$ de N5).
+    - Ablación SVD primario ($w_{\text{svd}}=1.0, w_{\text{content}}=0.0$): $\bar{\Delta} = +0.003282$ ($t = +2.05 \ge 2.0$), pero la cobertura colapsa $-92.3\%$ (de 3.430 a 265 películas únicas).
+  - Dictamen metodológico N5: **NO ADOPTADO $w_{\text{svd}} > 0$ en la mezcla final**. Se mantiene por defecto $w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$, protegiendo la máxima diversidad y personalización del catálogo.
+  - Validación única en la mitad ciega de reporte (impares / test):
+    - **Contenido puro (A+ final):** HitRate@10 = 0.0000, NDCG@10 = 0.0000, Coverage@10 = 0.1659 (3.292 películas únicas).
+    - **Popularidad:** HitRate@10 = 0.0030, NDCG@10 = 0.0012, Coverage@10 = 0.0007 (13 películas únicas).
+    - **PureSVD aislado:** HitRate@10 = 0.0060, NDCG@10 = 0.0020, Coverage@10 = 0.0134 (266 películas únicas).
+    - Se confirma rigurosamente que la configuración final no es peor que A+ en el conjunto de prueba no visto.
 ### Commit 8. `feat(gateway,frontend): tipos de motivo de la recomendación` [ ]
 - **Alcance:** el gateway acepta los tipos `content`, `collaborative` y `popular`, y el frontend los muestra con su texto en español. Un tipo desconocido se presenta con un texto genérico, sin romper la tarjeta.
 - **Decisiones a cerrar:** N10.

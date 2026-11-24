@@ -10,6 +10,7 @@ from flix_common.logger import setup_logger
 from loader import DataLoader
 from neighbors import NeighborsIndex
 from popularity import PopularityIndex
+from svd_model import SVDCollaborativeModel
 from user_recommender import UserRecommenderIndex
 
 logger = setup_logger("recommender-service.state")
@@ -44,6 +45,7 @@ class RecommenderState:
         self.content_index: ContentIndex | None = None
         self.neighbors_index: NeighborsIndex | None = None
         self.popularity_index: PopularityIndex | None = None
+        self.svd_model: SVDCollaborativeModel | None = None
         self.user_recommender_index: UserRecommenderIndex | None = None
         self.data_version: str | None = None
         self.last_loaded_at: datetime | None = None
@@ -127,12 +129,25 @@ class RecommenderState:
                     popularity_index = await asyncio.to_thread(PopularityIndex, movies)
                     self.popularity_index = popularity_index
 
+                    # Precálculo del modelo colaborativo PureSVD (Commit 6 / Commit 7)
+                    def _fit_svd() -> SVDCollaborativeModel:
+                        m = SVDCollaborativeModel(
+                            variant="binarized", n_factors=10, random_state=42
+                        )
+                        m.fit(movies, reviews)
+                        return m
+
+                    svd_model = await asyncio.to_thread(_fit_svd)
+                    self.svd_model = svd_model
+
                     # Precálculo de recomendaciones personalizadas por usuario con explicaciones
                     user_recommender_index = await asyncio.to_thread(
-                        UserRecommenderIndex,
-                        content_index,
-                        popularity_index,
-                        reviews,
+                        lambda: UserRecommenderIndex(
+                            content_index,
+                            popularity_index,
+                            reviews,
+                            svd_model=svd_model,
+                        )
                     )
                     self.user_recommender_index = user_recommender_index
                     self.users_count = user_recommender_index.user_count
