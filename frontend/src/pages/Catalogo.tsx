@@ -8,7 +8,7 @@ import {
 import { EsqueletoTarjeta } from '../componentes/EsqueletoTarjeta';
 import { Fila } from '../componentes/Fila';
 import { FilaRecomendaciones } from '../componentes/FilaRecomendaciones';
-import { Hero } from '../componentes/Hero';
+import { CarruselHero } from '../componentes/CarruselHero';
 import { MenuGeneros } from '../componentes/MenuGeneros';
 import { TarjetaPelicula } from '../componentes/TarjetaPelicula';
 import { useIdioma } from '../contextos/IdiomaContext';
@@ -130,7 +130,7 @@ export default function Catalogo() {
         cargandoHero ? (
           <div className="min-h-[70svh] esqueleto w-full" aria-hidden="true" />
         ) : peliculasHero.length > 0 ? (
-          <Hero pelicula={peliculasHero[0]} />
+          <CarruselHero peliculas={peliculasHero} />
         ) : null
       )}
 

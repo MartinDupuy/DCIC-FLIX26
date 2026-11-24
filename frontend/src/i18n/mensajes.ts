@@ -122,6 +122,9 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     usuario_no_encontrado: 'No se encontraron usuarios',
     resena_singular: 'reseña',
     resena_plural: 'reseñas',
+    hero_region: 'Películas destacadas',
+    hero_diapositiva: '{actual} de {total}',
+    hero_ir_a: 'Ir a la diapositiva {numero}: {titulo}',
   },
   en: {
     // Navigation & structure
@@ -243,6 +246,9 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     usuario_no_encontrado: 'No users found',
     resena_singular: 'review',
     resena_plural: 'reviews',
+    hero_region: 'Featured movies',
+    hero_diapositiva: '{actual} of {total}',
+    hero_ir_a: 'Go to slide {numero}: {titulo}',
   },
   pt: {
     // Navegação
@@ -365,6 +371,9 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     usuario_no_encontrado: 'Nenhum usuário encontrado',
     resena_singular: 'avaliação',
     resena_plural: 'avaliações',
+    hero_region: 'Filmes em destaque',
+    hero_diapositiva: '{actual} de {total}',
+    hero_ir_a: 'Ir para o slide {numero}: {titulo}',
   },
   fr: {
     // Navigation
@@ -487,6 +496,9 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     usuario_no_encontrado: 'Aucun utilisateur trouvé',
     resena_singular: 'critique',
     resena_plural: 'critiques',
+    hero_region: 'Films en vedette',
+    hero_diapositiva: '{actual} sur {total}',
+    hero_ir_a: 'Aller à la diapositive {numero} : {titulo}',
   },
   de: {
     // Navigation
@@ -609,6 +621,9 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     usuario_no_encontrado: 'Keine Benutzer gefunden',
     resena_singular: 'Bewertung',
     resena_plural: 'Bewertungen',
+    hero_region: 'Empfohlene Filme',
+    hero_diapositiva: '{actual} von {total}',
+    hero_ir_a: 'Zu Folie {numero} gehen: {titulo}',
   },
   it: {
     // Navigazione
@@ -731,6 +746,9 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     usuario_no_encontrado: 'Nessun utente trovato',
     resena_singular: 'recensione',
     resena_plural: 'recensioni',
+    hero_region: 'Film in primo piano',
+    hero_diapositiva: '{actual} di {total}',
+    hero_ir_a: 'Vai alla diapositiva {numero}: {titulo}',
   },
 };
 
