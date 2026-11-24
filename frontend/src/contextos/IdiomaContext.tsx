@@ -20,7 +20,7 @@ interface IdiomaContextType {
   setIdioma: (codigo: IdiomaCodigo) => void;
   idiomasDisponibles: IdiomaInfo[];
   idiomaActualInfo: IdiomaInfo;
-  t: (clave: string) => string;
+  t: (clave: string, params?: Record<string, string | number>) => string;
   traducirGenero: (genero: string) => string;
   traducirListaGeneros: (generos: string[] | string | null | undefined) => string;
 }
@@ -57,7 +57,8 @@ export function IdiomaProvider({ children }: { children: React.ReactNode }): Rea
         setIdioma,
         idiomasDisponibles: IDIOMAS_DISPONIBLES,
         idiomaActualInfo,
-        t: (clave: string) => t(clave, idioma),
+        t: (clave: string, params?: Record<string, string | number>) =>
+          t(clave, idioma, params),
         traducirGenero: (g: string) => traducirGenero(g, idioma),
         traducirListaGeneros: (gl) => traducirListaGeneros(gl, idioma),
       }}

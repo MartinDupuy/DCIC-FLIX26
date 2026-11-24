@@ -1,4 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { useIdioma } from '../contextos/IdiomaContext';
 
 interface MenuGenerosProps {
   generos: string[];
@@ -10,10 +11,12 @@ const itemClase =
   'flex cursor-pointer items-center justify-between gap-6 rounded-sm px-3 py-2 text-sm text-fg-muted outline-none data-[highlighted]:bg-surface-hover data-[highlighted]:text-fg data-[state=checked]:font-semibold data-[state=checked]:text-fg';
 
 export function MenuGeneros({ generos, seleccionado, onSeleccionar }: MenuGenerosProps) {
+  const { t, traducirGenero } = useIdioma();
+
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger className="inline-flex items-center gap-2 rounded-sm border border-line bg-surface px-3 py-2 text-sm font-medium text-fg transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg data-[state=open]:bg-surface-hover">
-        {seleccionado ?? 'Todos los géneros'}
+        {seleccionado ? traducirGenero(seleccionado) : t('todos_los_generos')}
         <svg
           viewBox="0 0 24 24"
           className="size-4"
@@ -36,14 +39,14 @@ export function MenuGeneros({ generos, seleccionado, onSeleccionar }: MenuGenero
             onValueChange={(valor) => onSeleccionar(valor === '' ? null : valor)}
           >
             <DropdownMenu.RadioItem value="" className={itemClase}>
-              Todos los géneros
+              {t('todos_los_generos')}
               <DropdownMenu.ItemIndicator>
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
               </DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>
             {generos.map((genero) => (
               <DropdownMenu.RadioItem key={genero} value={genero} className={itemClase}>
-                {genero}
+                {traducirGenero(genero)}
                 <DropdownMenu.ItemIndicator>
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
                 </DropdownMenu.ItemIndicator>

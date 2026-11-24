@@ -11,6 +11,7 @@ import { FilaRecomendaciones } from '../componentes/FilaRecomendaciones';
 import { Hero } from '../componentes/Hero';
 import { MenuGeneros } from '../componentes/MenuGeneros';
 import { TarjetaPelicula } from '../componentes/TarjetaPelicula';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { useUsuario } from '../contextos/UsuarioContext';
 import { useCentinela } from '../hooks/useCentinela';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
@@ -18,6 +19,7 @@ import { useEstadoSistema } from '../hooks/useEstadoSistema';
 const GENEROS_DESTACADOS = ['Action', 'Comedy', 'Drama', 'Sci-Fi'];
 
 export default function Catalogo() {
+  const { t, traducirGenero } = useIdioma();
   const [generoSeleccionado, setGeneroSeleccionado] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState('');
   const [busquedaDebounced, setBusquedaDebounced] = useState('');
@@ -150,7 +152,7 @@ export default function Catalogo() {
                 }}
                 className="text-xs font-semibold text-fg-muted hover:text-fg underline underline-offset-4 transition-colors"
               >
-                Limpiar filtros
+                {t('limpiar_filtros')}
               </button>
             )}
           </div>
@@ -160,8 +162,8 @@ export default function Catalogo() {
               type="search"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar por título..."
-              aria-label="Buscar película por título"
+              placeholder={t('buscar_placeholder')}
+              aria-label={t('buscar_placeholder')}
               maxLength={100}
               className="w-full rounded-sm border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-subtle outline-none transition-colors duration-150 focus:border-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
             />
@@ -195,13 +197,13 @@ export default function Catalogo() {
       {!modoFiltrado && (
         <div className="space-y-4">
           {accionData && accionData.items.length > 0 && (
-            <Fila titulo="Acción" peliculas={accionData.items} prioridad />
+            <Fila titulo={traducirGenero('Action')} peliculas={accionData.items} prioridad />
           )}
           {comediaData && comediaData.items.length > 0 && (
-            <Fila titulo="Comedia" peliculas={comediaData.items} />
+            <Fila titulo={traducirGenero('Comedy')} peliculas={comediaData.items} />
           )}
           {scifiData && scifiData.items.length > 0 && (
-            <Fila titulo="Ciencia Ficción" peliculas={scifiData.items} />
+            <Fila titulo={traducirGenero('Sci-Fi')} peliculas={scifiData.items} />
           )}
         </div>
       )}
@@ -211,8 +213,8 @@ export default function Catalogo() {
         <h2 className="mb-4 flex items-center gap-2 text-xl font-semibold text-fg">
           <span aria-hidden="true" className="h-5 w-1 bg-accent" />
           {modoFiltrado
-            ? `Resultados (${totalCoincidencias})`
-            : 'Explorar todo el catálogo'}
+            ? `${t('resultados_busqueda')} (${totalCoincidencias})`
+            : t('explorar_catalogo')}
         </h2>
 
         {isLoading ? (
@@ -223,13 +225,13 @@ export default function Catalogo() {
           </div>
         ) : isError ? (
           <div className="rounded-md border border-line bg-surface p-6 text-center text-fg-muted">
-            <p className="text-base font-semibold text-fg">No se pudo cargar el catálogo</p>
+            <p className="text-base font-semibold text-fg">{t('error_catalogo')}</p>
             <p className="mt-1 text-sm">{error instanceof Error ? error.message : 'Error desconocido'}</p>
           </div>
         ) : peliculasGrilla.length === 0 ? (
           <div className="rounded-md border border-line bg-surface p-8 text-center text-fg-muted">
-            <p className="text-base font-semibold text-fg">No se encontraron películas</p>
-            <p className="mt-1 text-sm">Prueba ajustando los términos de búsqueda o seleccionando otro género.</p>
+            <p className="text-base font-semibold text-fg">{t('no_se_encontraron_peliculas')}</p>
+            <p className="mt-1 text-sm">{t('no_se_encontraron_peliculas_desc')}</p>
           </div>
         ) : (
           <>

@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { obtenerUsuarios } from '../api/cliente';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { useUsuario } from '../contextos/UsuarioContext';
 import type { UsuarioResumen } from '../tipos';
 
 export function SelectorUsuario(): React.ReactElement {
   const { usuarioActivo, cargandoUsuario, setUsuarioActivo } = useUsuario();
+  const { t } = useIdioma();
   const [abierto, setAbierto] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [usuarios, setUsuarios] = useState<UsuarioResumen[]>([]);
@@ -87,7 +89,7 @@ export function SelectorUsuario(): React.ReactElement {
               type="text"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar (ej. usr_0001 o nombre)..."
+              placeholder={t('usuario_buscar_placeholder')}
               autoFocus
               className="w-full rounded border border-line bg-bg px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none"
             />
@@ -105,9 +107,9 @@ export function SelectorUsuario(): React.ReactElement {
           {/* Lista de usuarios con scroll */}
           <div className="max-h-56 overflow-y-auto divide-y divide-line/40">
             {cargandoLista ? (
-              <div className="py-4 text-center text-xs text-fg-subtle">Buscando usuarios...</div>
+              <div className="py-4 text-center text-xs text-fg-subtle">{t('usuario_buscando')}</div>
             ) : usuarios.length === 0 ? (
-              <div className="py-4 text-center text-xs text-fg-subtle">No se encontraron usuarios</div>
+              <div className="py-4 text-center text-xs text-fg-subtle">{t('usuario_no_encontrado')}</div>
             ) : (
               usuarios.map((u) => {
                 const seleccionado = usuarioActivo?.user_id === u.user_id;
@@ -129,7 +131,8 @@ export function SelectorUsuario(): React.ReactElement {
                     </div>
                     {u.reviews_count > 0 && (
                       <span className="shrink-0 rounded bg-line px-1.5 py-0.5 text-[10px] text-fg-muted font-normal">
-                        {u.reviews_count} {u.reviews_count === 1 ? 'reseña' : 'reseñas'}
+                        {u.reviews_count}{' '}
+                        {u.reviews_count === 1 ? t('resena_singular') : t('resena_plural')}
                       </span>
                     )}
                   </button>
