@@ -78,7 +78,9 @@ export function FilaRecomendaciones({
   }, [api, sincronizar]);
 
   // Determinar estrategia predominante (si todas son populares -> cold start)
-  const esPersonalizada = recomendaciones.some((r) => r.strategy === 'content');
+  const esPersonalizada = recomendaciones.some(
+    (r) => r.strategy === 'content' || r.strategy === 'collaborative'
+  );
   const nombreUsuario = usuarioActivo?.user_name || usuarioActivo?.user_id || 'ti';
 
   const tituloSeccion = esPersonalizada

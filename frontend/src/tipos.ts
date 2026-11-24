@@ -74,8 +74,10 @@ export interface InteraccionRespuesta {
   message: string;
 }
 
+export type EstrategiaRecomendacion = 'content' | 'collaborative' | 'popular' | string;
+
 export interface MotivoRecomendacion {
-  strategy: 'content' | 'popular';
+  strategy: EstrategiaRecomendacion;
   source_movie_id?: string | null;
   source_movie_title?: string | null;
   shared_genres?: string[];
@@ -86,6 +88,6 @@ export interface MotivoRecomendacion {
 export interface RecomendacionItem {
   movie: PeliculaResumen;
   score: number;
-  strategy: 'content' | 'popular';
+  strategy: EstrategiaRecomendacion;
   reason: MotivoRecomendacion;
 }

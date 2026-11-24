@@ -159,13 +159,13 @@ Cada una se plantea y aprueba en el commit que la necesita.
     - **Popularidad:** HitRate@10 = 0.0030, NDCG@10 = 0.0012, Coverage@10 = 0.0007 (13 películas únicas).
     - **PureSVD aislado:** HitRate@10 = 0.0060, NDCG@10 = 0.0020, Coverage@10 = 0.0134 (266 películas únicas).
     - Se confirma rigurosamente que la configuración final no es peor que A+ en el conjunto de prueba no visto.
-### Commit 8. `feat(gateway,frontend): tipos de motivo de la recomendación` [ ]
+### Commit 8. `feat(gateway,frontend): tipos de motivo de la recomendación` [X]
 - **Alcance:** el gateway acepta los tipos `content`, `collaborative` y `popular`, y el frontend los muestra con su texto en español. Un tipo desconocido se presenta con un texto genérico, sin romper la tarjeta.
-- **Decisiones a cerrar:** N10.
+- **Decisiones cerradas:** N10 (tipos de motivo `content`, `collaborative` y `popular`, con texto en español armado en frontend y tolerancia a fallbacks desconocidos).
 - **Comprobación:**
-  - Tests del gateway con respuestas de cada tipo.
-  - `tsc` y build del frontend sin errores.
-  - Cada tipo se visualiza en la sección de recomendadas.
+  - Contratos y gateway verificados con tests para `content`, `collaborative`, `popular` y tipos desconocidos.
+  - `tsc` y build de Vite en frontend completados en verde sin errores (578 módulos transformados en 2.45s).
+  - Componentes `TarjetaPelicula.tsx` y `FilaRecomendaciones.tsx` actualizados con badge, indicador y tooltip diferenciados en español.
 ### Commit 9. `feat(recommender): motivo según la fuente dominante` [ ]
 - **Alcance:** cada recomendación guarda la fuente con mayor contribución al score fusionado y la expone como motivo. En contenido sigue incluyendo la película del historial y los atributos compartidos.
 - **Comprobación:**

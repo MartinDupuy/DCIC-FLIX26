@@ -15,7 +15,7 @@ class MovieCard(BaseModel):
 class RecommendationReason(BaseModel):
     """Explicación estructurada del motivo de una recomendación."""
 
-    strategy: str = "content"  # "content" | "popular"
+    strategy: str = "content"  # "content" | "collaborative" | "popular"
     source_movie_id: str | None = None
     source_movie_title: str | None = None
     shared_genres: list[str] = Field(default_factory=list)
@@ -28,5 +28,5 @@ class RecommendationItem(BaseModel):
 
     movie: MovieCard
     score: float
-    strategy: str  # "content" | "popular"
+    strategy: str  # "content" | "collaborative" | "popular"
     reason: RecommendationReason
