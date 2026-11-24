@@ -80,7 +80,7 @@ export function FilaSimilares({
   return (
     <section
       aria-label="Películas similares"
-      className="group/fila relative overflow-x-clip py-6 border-t border-line/60"
+      className="group/fila relative overflow-x-clip py-6 border-t border-line/60 hover:z-20 focus-within:z-20"
     >
       <div className="mb-3 flex items-center justify-between px-gutter">
         <h2 className="flex items-center gap-2 text-xl font-semibold text-fg">

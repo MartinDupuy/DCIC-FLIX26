@@ -97,7 +97,7 @@ export function FilaRecomendaciones({
   return (
     <section
       aria-label="Recomendaciones para el usuario"
-      className="group/fila relative overflow-x-clip py-4"
+      className="group/fila relative overflow-x-clip py-4 hover:z-20 focus-within:z-20"
     >
       <div className="mb-2.5 flex items-center justify-between px-gutter">
         <h2 className="flex items-center gap-2 text-xl font-semibold text-fg">
