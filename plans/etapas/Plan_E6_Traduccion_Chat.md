@@ -307,7 +307,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Solo gateway y `llm-service` montan el secreto.
   - La suite `scripts/verify-network.sh` sigue en verde.
 
-### C2. `feat(common): contratos de traducción` [ ]
+### C2. `feat(common): contratos de traducción` [x]
 - Archivos: módulo `translation` en `flix_common` con `TranslateRequest`, `TranslateItem`, `TranslateResponse`, `TranslateItemResult`, enum de idiomas y de estado, modelo de error, constantes de ruta, más tests.
 - Decisiones: E6a-P1, P2, P4, P5, P6, C-P4, C-P5.
 - **Comprobación:** `pytest` y `ruff check` en `libs/flix_common` en verde, con tests de validación de límites y de idiomas.
