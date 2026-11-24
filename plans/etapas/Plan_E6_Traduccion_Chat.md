@@ -2,7 +2,7 @@
 
 Hito: sumar las dos funciones deseables con LLM del enunciado (§8) sobre el sistema ya funcional, en dos ramas dedicadas y con `docker compose up --build` en verde en cada commit.
 
-Este plan sigue la plantilla de la sección final del plan de desarrollo de microservicios. Las decisiones de E6a están **cerradas y aprobadas** (ver §4); las decisiones de E6b se discutirán y cerrarán previo a su inicio. Ningún archivo se entrega hasta que se apruebe.
+Este plan sigue la plantilla de la sección final del plan de desarrollo de microservicios. Las decisiones de E6a (ver Parte 1, §4) y de E6b (ver Parte 2, §4) están **cerradas y aprobadas**. Ningún archivo se entrega hasta que se apruebe.
 
 ## Reglas de trabajo
 
@@ -388,22 +388,182 @@ Responder preguntas de cine con películas que existen en el catálogo y justifi
 
 Los de la sección "Requisitos del enunciado que cubre E6" referidos a §8 chat, §3 seguridad y §9 README.
 
-## 4. Decisiones abiertas
+## 4. Decisiones cerradas del asistente cinéfilo (E6b-P1 a E6b-P12)
 
-| # | Propuesta | Alternativa |
-| --- | --- | --- |
-| E6b-P1 | Conocimiento del catálogo con pipeline de tres pasos y dos llamadas al modelo. Primero un planificador devuelve JSON (`intent`: `recommend`, `compare` o `other`; géneros, rango de años, palabras clave y títulos mencionados). Segundo, `llm-service` recupera candidatos del catálogo. Tercero, el modelo responde usando solo esos candidatos. Es independiente de que el proveedor soporte llamadas a herramientas. | Tool calling nativo con una sola conversación. Menos pasos pero depende del proveedor y es más difícil de acotar. |
-| E6b-P2 | Respuesta completa (no streaming) y estructurada: `reply` más `picks` (id de película y razón). El frontend dibuja tarjetas enlazadas a la ficha a partir de `picks`. El streaming queda como mejora fuera de alcance, porque exige desactivar el buffering en nginx y un paso de streaming en el gateway. | Streaming por SSE. |
-| E6b-P3 | Historial en el navegador (estado de React, sin persistencia). Se envían las últimas 10 intervenciones. El servidor acepta hasta 12 mensajes de hasta 800 caracteres. | Persistir conversaciones. Requiere escritura de datos nueva y no lo pide el enunciado. |
-| E6b-P4 | Recuperación vía `catalog-service`, con un endpoint interno de candidatos (géneros, `year_from`, `year_to`, calificación mínima, orden por IMDb, hasta 30) y búsqueda por título (la de prefijo de E3a) para las comparaciones. Requiere soporte de filtro por año en `data-reader` y en `catalog-service`. | Pedir páginas de 48 por género al catálogo existente y filtrar el año en `llm-service`. Evita tocar reader y catalog pero trae mucho dato y es lento. |
-| E6b-P5 | Defensa contra alucinaciones: la respuesta final debe referenciar `id` de candidatos recuperados. Los `picks` con `id` ajeno al conjunto se descartan. Si el usuario pide una película que no está en el catálogo, el asistente lo dice. Cada candidato llega al modelo con título, año, géneros, calificación y sinopsis truncada a unos 300 caracteres, hasta 15 candidatos. | Dejar el texto libre sin validar. |
-| E6b-P6 | Límites: `max_tokens` de 600, tope de 10 peticiones de chat por minuto en `llm-service` (alcance de un proyecto de una sola instancia) y cupo propio en el semáforo de C-P3. | Sin tope de tasa. |
-| E6b-P7 | Primera versión sin perfil de usuario ni recomendador: el chat se apoya solo en el catálogo. Usar el perfil activo o los similares del motor queda anotado como mejora posible. | Integrar el recomendador desde el inicio. Agrega un servicio más al flujo y no es requisito. |
-| E6b-P8 | Disponibilidad durante el arranque en frío: el chat y la traducción quedan habilitados (el enunciado restringe recomendaciones y nuevas valoraciones, no esto), con un aviso de que los resultados pueden variar mientras dura la curación. Si `services.llm` no está `healthy`, el botón queda deshabilitado (C-P7). | Bloquear el chat hasta `ready`. |
-| E6b-P9 | Interfaz: botón flotante que abre un panel lateral (hoja inferior en móvil) construido a medida con Motion, con `role="dialog"`, manejo de foco y cierre con Escape. No agrega dependencias. Incluye sugerencias iniciales con las preguntas de ejemplo del enunciado. | `@radix-ui/react-dialog`, que es modal y entorpece seguir navegando mientras se chatea. |
-| E6b-P10 | Idioma de respuesta: el del último mensaje del usuario, con títulos en su forma original. | Siempre en español. |
-| E6b-P11 | Seguridad del prompt: el texto del usuario y las sinopsis del catálogo se pasan delimitados y tratados como datos. El asistente se limita al dominio de cine y declina lo demás. Como el chat no ejecuta acciones y la salida se valida, el riesgo queda acotado. | Filtros adicionales de contenido. |
-| E6b-P12 | Fallo del proveedor: el panel muestra el error en una burbuja con botón de reintento y conserva el historial. | Vaciar la conversación. |
+Se aprueba la propuesta E6b con modificaciones puntuales. El asistente conversacional debe funcionar como una interfaz inteligente de consulta y recomendación sobre el catálogo cinematográfico, sin convertirse en un sistema autónomo ni incorporar dependencias innecesarias.
+
+### Criterio general
+La implementación prioriza:
+1. Recomendaciones fundamentadas exclusivamente en películas existentes en el catálogo.
+2. Control de alucinaciones y validación de resultados.
+3. Reutilización de los servicios existentes.
+4. Disponibilidad independiente del proceso de curación.
+5. Control del consumo del proveedor LLM.
+6. Simplicidad arquitectónica y facilidad de mantenimiento.
+
+### Resumen de decisiones
+
+| Decisión | Estado | Criterio Aprobado |
+| :--- | :---: | :--- |
+| **E6b-P1** | **Mantener con ajustes** | Pipeline de tres pasos y dos llamadas al modelo (planificador JSON + recuperación catálogo + generador final). Si `intent == other`, responder directamente sin consultar catálogo ni segunda llamada al LLM. Máx. 30 candidatos recuperados, máx. 15 en contexto final. |
+| **E6b-P2** | **Mantener** | Respuesta completa (no streaming) y estructurada: `reply` (texto) + `picks` (`movie_id` y justificación). Frontend renderiza tarjetas interactivas con enlace a ficha. |
+| **E6b-P3** | **Mantener con ajustes** | Historial solo en cliente (estado React en memoria, sin `localStorage` por defecto). Envía hasta 10 mensajes previos. Servidor acepta máx. 12 mensajes de 800 caracteres. Acción explícita "Nueva conversación" en la interfaz. |
+| **E6b-P4** | **Mantener** | Endpoint interno en `catalog-service` para candidatos (género, rango de años `year_from`/`year_to`, `min_rating`, orden IMDb/popularidad, máx. 30). Búsqueda por prefijo de E3a para títulos específicos. Soporte de rango de años en `data-reader`. |
+| **E6b-P5** | **Mantener con ajustes** | Validación determinística: `movie_id` en `picks` debe pertenecer a los candidatos recuperados en el paso 2 (descarte silencioso de alucinaciones). Si una película pedida no existe, indicarlo claramente en texto. Contexto al generador: máx. 15 candidatos priorizados con `id`, `title`, `year`, `genres`, `imdb_rating` y `overview` truncada a 300 caracteres. |
+| **E6b-P6** | **Mantener con ajustes** | Límites: `max_tokens: 600`. Rate limit en `llm-service` de 10 peticiones/min (~20 llamadas LLM/min por las 2 etapas). Cupo propio de concurrencia en semáforo C-P3 ajustado al doble consumo potencial. |
+| **E6b-P7** | **Mantener** | Primera versión sin integración con perfil de usuario ni motor de recomendación de E5. Chat fundamentado exclusivamente en el catálogo. Futura integración documentada en `README.md`. |
+| **E6b-P8** | **Mantener con ajustes** | Chat disponible durante el arranque en frío (curación de datos). Advertencia discreta en cabecera: *"El catálogo está actualizándose; los resultados pueden ser parciales"*. Deshabilitado solo si `services.llm` no está `healthy`. |
+| **E6b-P9** | **Modificar** | `@radix-ui/react-dialog` en modo no-modal (permite navegar la app mientras se chatea). Botón flotante inferior derecho con indicador de disponibilidad. Hoja inferior (bottom sheet) en móvil. Sugerencias iniciales del enunciado. Garantiza accesibilidad nativa. |
+| **E6b-P10** | **Mantener con ajustes** | Responder en el idioma del último mensaje del usuario. Títulos en versión original de catálogo. Si el idioma es ambiguo o desconocido, usar el idioma de la interfaz (o español en su defecto). |
+| **E6b-P11** | **Mantener** | Delimitación estructural estricta de entradas del usuario y sinopsis (bloques XML/markdown delimitados). Ámbito limitado al cine con rechazo cortés de otros temas. Tratamiento de entradas como datos no confiables. |
+| **E6b-P12** | **Mantener** | Error del proveedor en burbuja con botón de reintento para la última intervención. Preservación íntegra del historial en el cliente ante fallos transitorios. |
+
+### Detalle de las decisiones aprobadas
+
+#### E6b-P1 — Pipeline de conocimiento del catálogo
+**Decisión: MANTENER CON AJUSTES.**
+Mantener el pipeline de tres pasos y dos invocaciones al modelo:
+1. **Planificación:** el primer LLM interpreta el mensaje del usuario y genera un JSON estructurado con:
+   - `intent`: `recommend`, `compare` u `other`.
+   - Géneros de interés.
+   - Rango de años (`year_from`, `year_to`).
+   - Palabras clave.
+   - Títulos mencionados.
+   - Otros criterios de búsqueda necesarios.
+2. **Recuperación:** `llm-service` utiliza la información del planificador para consultar a `catalog-service` mediante endpoints internos. Se recuperan hasta 30 candidatos según los filtros especificados.
+3. **Generación:** el segundo LLM recibe el contexto de candidatos recuperados y genera la respuesta conversacional final. Se acota el contexto a un máximo de 15 candidatos priorizados para controlar el tamaño de ventana de contexto y los costos asociados.
+
+**Ajuste:**
+- Si `intent == other`, responder directamente sin consultar al catálogo ni realizar la segunda llamada al LLM, optimizando el tiempo de respuesta y el consumo de tokens.
+
+*Justificación:* Garantiza recomendaciones ancladas al catálogo real mediante validación determinística. Evita dependencia de mecanismos específicos de tool calling del proveedor. Permite reutilizar la infraestructura existente de `catalog-service` y controla el consumo de tokens limitando la cantidad de candidatos en el contexto del modelo generador.
+
+#### E6b-P2 — Formato de respuesta
+**Decisión: MANTENER.**
+- Respuesta completa (no streaming).
+- Formato estructurado: `reply` (texto explicativo de respuesta) + `picks` (lista de `movie_id` recomendadas con su justificación).
+- El frontend renderiza componentes de tarjeta interactivos con enlaces directos a la ficha de cada película referenciada en `picks`.
+
+*Justificación:* Evita complejidad adicional en el API Gateway y Nginx (configuración de buffering, SSE o WebSockets). Asegura que el frontend cuente con la información estructurada necesaria para construir elementos interactivos fiables y mantiene consistencia con el patrón de respuesta sincrónica utilizado en los demás servicios.
+
+#### E6b-P3 — Gestión del historial de conversación
+**Decisión: MANTENER CON AJUSTES.**
+- Historial administrado exclusivamente en el cliente (estado en memoria de React).
+- El cliente envía hasta 10 mensajes previos en cada solicitud.
+- El servidor acepta un máximo de 12 mensajes de hasta 800 caracteres cada uno.
+
+**Ajuste:**
+- No persistir en `localStorage` por defecto, evitando problemas de sincronización de estado o persistencia innecesaria de consultas obsoletas.
+- Proveer una acción explícita en la interfaz para "Nueva conversación", permitiendo al usuario reiniciar el contexto cuando lo desee.
+
+*Justificación:* Respeta el alcance definido en el enunciado del proyecto (§8). No requiere esquemas de persistencia adicionales ni servicios de base de datos dedicados, y acota el tamaño del payload enviado al proveedor LLM.
+
+#### E6b-P4 — Estrategia de recuperación de catálogo
+**Decisión: MANTENER.**
+- Implementar un endpoint interno en `catalog-service` específico para recuperación de candidatos con soporte para:
+  - Filtrado por géneros.
+  - Rango de años (`year_from`, `year_to`).
+  - Calificación mínima (`min_rating`).
+  - Ordenamiento por popularidad o calificación IMDb.
+  - Límite de hasta 30 candidatos.
+- Para comparaciones o referencias específicas, reutilizar la búsqueda por prefijo existente de E3a.
+- Extender `data-reader` con soporte para filtrado por rango de años sobre la colección o archivo subyacente.
+
+*Justificación:* Trasladar el filtrado a la fuente de datos reduce drásticamente el volumen de transferencia de red entre servicios. Permite reutilizar los índices existentes en MongoDB o el motor de datos subyacente y evita la sobrecarga de paginar colecciones completas en memoria dentro del `llm-service`.
+
+#### E6b-P5 — Control de alucinaciones
+**Decisión: MANTENER CON AJUSTES.**
+- Validar determinísticamente cada `movie_id` devuelto en `picks` contra la lista de IDs de candidatos efectivamente recuperados desde el catálogo en el paso 2.
+- Descartar silenciosamente de `picks` cualquier película que no pertenezca al conjunto de candidatos válidos.
+- Si una película consultada explícitamente por el usuario no se encuentra en el catálogo, el modelo debe indicarlo claramente en su respuesta textual.
+- Los candidatos provistos al modelo deben incluir: `id`, `title`, `year`, `genres`, `imdb_rating` y `overview` truncada a 300 caracteres.
+
+**Ajuste:**
+- Limitar a un máximo de 15 candidatos el contexto provisto al modelo generador (paso 3), priorizados previamente por score de relevancia o calificación IMDb.
+
+*Justificación:* Garantiza que las recomendaciones presentadas en tarjetas interactivas correspondan a registros verificables del catálogo. Minimiza el costo de tokens sin comprometer la capacidad de respuesta conversacional y proporciona retroalimentación transparente al usuario cuando un título solicitado no está disponible.
+
+#### E6b-P6 — Límites operativos y control de consumo
+**Decisión: MANTENER CON AJUSTES.**
+- `max_tokens`: 600 tokens de salida.
+- Rate limit en `llm-service`: 10 solicitudes de chat por minuto por cliente/IP.
+- Asignar un cupo específico para el asistente en el semáforo de concurrencia definido en C-P3.
+
+**Ajuste:**
+- Considerar que una solicitud de usuario puede implicar hasta dos invocaciones al modelo (planificador y generador), por lo que el rate limit de 10 peticiones/min equivale a un consumo potencial de ~20 llamadas al proveedor por minuto. Ajustar la cuota de concurrencia en consecuencia para no agotar los límites del proveedor.
+
+*Justificación:* Previene abusos accidentales o deliberados sobre la API del proveedor LLM, asegura equidad en el uso del servicio entre diferentes usuarios y protege los costos de consumo dentro de los límites esperados para un entorno académico.
+
+#### E6b-P7 — Integración con el recomendador de E5
+**Decisión: MANTENER.**
+- En su primera versión, el asistente conversacional no consulta el perfil de usuario ni los servicios del recomendador (`recommender`).
+- El chat se fundamenta exclusivamente en la búsqueda y recuperación contra el `catalog-service`.
+- Documentar en el `README.md` la posibilidad de incorporar el perfil de usuario o recomendaciones colaborativas en una iteración futura.
+
+*Justificación:* Evita acoplar el flujo conversacional a dos servicios distintos (`catalog-service` y `recommender`), reduciendo puntos potenciales de fallo. Disminuye la latencia total de respuesta de la interacción y cumple integralmente los requerimientos del enunciado sin exceder el alcance del hito.
+
+#### E6b-P8 — Disponibilidad durante el arranque en frío
+**Decisión: MANTENER CON AJUSTES.**
+- Mantener habilitado el asistente conversacional durante el proceso de curación de datos.
+- Deshabilitar el componente de interfaz si `services.llm` no reporta estado `healthy` según el endpoint de auditoría.
+
+**Ajuste:**
+- Si el catálogo se encuentra en proceso de curación, incluir una advertencia discreta en la cabecera del chat indicando: *"El catálogo está actualizándose; los resultados pueden ser parciales"*, sin bloquear la interacción.
+
+*Justificación:* Alineado con el comportamiento definido en §3 del enunciado: la restricción de disponibilidad durante la curación aplica a la generación de recomendaciones personalizadas y valoraciones, no al catálogo general ni a la asistencia conversacional. Evita una experiencia de usuario bloqueante innecesaria si el catálogo contiene datos suficientes para operar.
+
+#### E6b-P9 — Implementación del componente de interfaz
+**Decisión: MODIFICAR.**
+- Implementar el componente utilizando `@radix-ui/react-dialog` en modo no-modal, permitiendo la interacción simultánea con el resto de la aplicación mientras el panel permanece visible.
+- Botón flotante accesible en la esquina inferior derecha con indicador de disponibilidad.
+- En dispositivos móviles, renderizar como hoja inferior (bottom sheet).
+- Conservar las sugerencias iniciales con las preguntas de ejemplo especificadas en el enunciado.
+
+*Justificación:* Radix UI garantiza accesibilidad nativa (gestión correcta de foco, roles ARIA, navegación por teclado y soporte de tecla Escape) con menor riesgo de regresiones frente a una solución completamente a medida. La experiencia no-modal permite al usuario consultar el catálogo o navegar fichas mientras interactúa con el asistente.
+
+#### E6b-P10 — Idioma de respuesta
+**Decisión: MANTENER CON AJUSTES.**
+- Responder en el idioma utilizado por el usuario en su última intervención.
+- Mantener los títulos de las películas en su versión original de catálogo para preservar la consistencia con las búsquedas y las fichas.
+
+**Ajuste:**
+- Si el idioma del mensaje del usuario no puede determinarse con confianza o es ambiguo, utilizar el idioma seleccionado actualmente en la interfaz como valor predeterminado (o español en su defecto).
+
+*Justificación:* Ofrece una experiencia de usuario natural e intuitiva y evita discrepancias en la identificación de películas causadas por traducciones arbitrarias de títulos.
+
+#### E6b-P11 — Seguridad y sanitización de prompts
+**Decisión: MANTENER.**
+- Los mensajes del usuario y las descripciones del catálogo deben insertarse dentro de delimitadores estructurales estrictos en los prompts (por ejemplo, bloques XML o markdown delimitados).
+- Instruir explícitamente al modelo a limitar su ámbito al dominio cinematográfico y rechazar amablemente solicitudes no relacionadas.
+- Tratar todas las entradas externas como datos no confiables.
+
+*Justificación:* Mitiga vectores habituales de prompt injection sin introducir dependencias externas complejas. Dado que el asistente no ejecuta transacciones, modificaciones de datos ni llamadas a herramientas dinámicas, el riesgo de ejecución no deseada es mínimo.
+
+#### E6b-P12 — Manejo de errores y tolerancia a fallos
+**Decisión: MANTENER.**
+- En caso de error o indisponibilidad del proveedor LLM, el panel debe mostrar un mensaje amigable en una burbuja de conversación indicando la falla.
+- Incluir un botón de reintento para la última intervención.
+- Preservar íntegramente el historial de mensajes previo en el cliente, permitiendo al usuario reintentar o continuar cuando el servicio se restablezca.
+
+*Justificación:* Evita frustración al usuario garantizando que no se pierda el contexto de la conversación y facilita la recuperación ante fallos transitorios de red o límites de cuota temporales del proveedor.
+
+### Consideraciones arquitectónicas transversales
+
+1. **No incorporar agentes autónomos ni orquestadores complejos:** La interacción se resuelve eficazmente mediante un flujo lineal de dos pasos en el servicio backend, manteniendo predecible el comportamiento y los costos.
+2. **Separación clara de responsabilidades:**
+   - `llm-service`: orquestación de llamadas al proveedor, planificación de búsqueda y estructuración de respuestas.
+   - `catalog-service`: búsqueda, ordenamiento y provisión de datos del catálogo.
+   - `frontend`: gestión del estado de la conversación, renderizado de componentes y validación de interacción.
+3. **Validación de recomendaciones:** El sistema debe garantizar que ninguna película ausente en el catálogo sea presentada como sugerencia interactiva.
+4. **Disponibilidad independiente de la curación:** La asistencia conversacional no debe supeditarse a la finalización de los procesos de cálculo de similitud o entrenamiento de modelos de recomendación.
+5. **Control de consumo:** Limitar estrictamente los tokens de entrada y salida, así como la frecuencia de solicitudes hacia la API externa.
+
+### Instrucciones para el agente
+
+Al momento de implementar o consultar las decisiones abiertas de E6b:
+- Aplicar las decisiones **E6b-P1 a E6b-P12** según lo especificado en este documento.
+- No alterar las firmas de endpoints ni los contratos definidos en `flix_common` sin validación previa.
+- Priorizar la consistencia con la arquitectura de microservicios existente y las decisiones tomadas en E6a.
 
 ## 5. Commits
 
