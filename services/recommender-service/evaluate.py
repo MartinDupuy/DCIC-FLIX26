@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 from content_index import ContentIndex
 from domain import Movie, Review
+from fusion import compute_rrf_single_user
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from sklearn.preprocessing import normalize
@@ -370,6 +371,138 @@ def evaluate_random_model(
     )
 
 
+def evaluate_rrf_model(
+    movies: list[Movie],
+    eval_users: list[EvalUserRecord],
+    content_index: ContentIndex,
+    popularity_index: PopularityIndex,
+    w_content: float = 1.0,
+    w_popularity: float = 0.0,
+    k: int = DEFAULT_K,
+    batch_size: int = 500,
+) -> ModelEvaluationResult:
+    """Evalúa el recomendador híbrido RRF fusionando contenido y popularidad (N6)."""
+    matrix = content_index.matrix
+    if matrix is None or not eval_users:
+        return ModelEvaluationResult(
+            name=f"rrf_pop_{w_popularity}",
+            hit_rate=0.0,
+            ndcg=0.0,
+            coverage=0.0,
+            ndcg_per_user=[],
+            hits_per_user=[],
+            recommended_unique_movies=0,
+            n_users=len(eval_users),
+        )
+
+    movie_id_to_idx = content_index.movie_id_to_idx
+    idx_to_movie_id = content_index.idx_to_movie_id
+    matrix_t = matrix.T.tocsc()
+    n_movies = len(movie_id_to_idx)
+
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    recommended_movies_set: set[str] = set()
+
+    n_eval = len(eval_users)
+    for b_start in range(0, n_eval, batch_size):
+        b_end = min(b_start + batch_size, n_eval)
+        batch_slice = eval_users[b_start:b_end]
+
+        profile_rows: list[csr_matrix] = []
+        active_indices: list[int] = []
+
+        for rel_idx, rec in enumerate(batch_slice):
+            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
+            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
+
+            weighted: list[tuple[str, float]] = []
+            for r in rec.train_reviews:
+                diff = float(r.rating or 0.0) - mean_r
+                if diff > 0.0:
+                    conf = 0.5 if r.is_imputed else 1.0
+                    weighted.append((r.movie_id, diff * conf))
+
+            if not weighted:
+                for r in rec.train_reviews:
+                    if float(r.rating or 0.0) >= 3.0:
+                        conf = 0.5 if r.is_imputed else 1.0
+                        weighted.append((r.movie_id, 1.0 * conf))
+
+            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
+            for mid, w in weighted:
+                m_idx = movie_id_to_idx.get(mid)
+                if m_idx is not None:
+                    p_vec = p_vec + (matrix[m_idx] * w)
+
+            if p_vec.nnz > 0:
+                p_vec = normalize(p_vec, norm="l2", copy=False)
+                profile_rows.append(p_vec)
+                active_indices.append(rel_idx)
+
+        batch_sim = None
+        if profile_rows:
+            batch_mat = vstack(profile_rows, format="csr")
+            batch_sim = batch_mat.dot(matrix_t).toarray()
+
+        active_ptr = 0
+        for rel_idx, rec in enumerate(batch_slice):
+            train_seen_ids = set(r.movie_id for r in rec.train_reviews)
+            target_id = rec.target_movie_id
+
+            unseen_indices = [
+                idx for idx in range(n_movies)
+                if idx_to_movie_id[idx] not in train_seen_ids
+            ]
+            unseen_ids = [idx_to_movie_id[idx] for idx in unseen_indices]
+
+            if rel_idx in active_indices and batch_sim is not None:
+                sim_row = batch_sim[active_ptr]
+                active_ptr += 1
+                c_scores = sim_row[unseen_indices]
+            else:
+                c_scores = np.zeros(len(unseen_indices), dtype=np.float32)
+
+            p_scores = np.array(
+                [popularity_index.scores.get(mid, 0.0) for mid in unseen_ids],
+                dtype=np.float32,
+            )
+
+            user_weights = {"content": w_content, "popularity": w_popularity}
+            if np.all(c_scores <= 0.0) and w_content > 0.0:
+                user_weights = {"content": 0.0, "popularity": max(1.0, w_popularity)}
+
+            fused = compute_rrf_single_user(
+                unseen_movie_ids=unseen_ids,
+                scores_by_source={"content": c_scores, "popularity": p_scores},
+                weights=user_weights,
+                k=60,
+            )
+
+            user_top = [mid for mid, _ in fused[:k]]
+            for mid in user_top:
+                recommended_movies_set.add(mid)
+
+            rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+            hits.append(compute_hit_rate(rank, k))
+            ndcgs.append(compute_ndcg(rank, k))
+
+    hr_val = float(np.mean(hits)) if hits else 0.0
+    ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
+    cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+
+    return ModelEvaluationResult(
+        name=f"rrf_pop_{w_popularity}",
+        hit_rate=hr_val,
+        ndcg=ndcg_val,
+        coverage=cov_val,
+        ndcg_per_user=ndcgs,
+        hits_per_user=hits,
+        recommended_unique_movies=len(recommended_movies_set),
+        n_users=n_eval,
+    )
+
+
 def compute_paired_comparison(
     candidate: ModelEvaluationResult,
     baseline: ModelEvaluationResult,
@@ -501,10 +634,64 @@ def format_protocol_markdown(
     return "\n".join(lines)
 
 
+def run_rrf_grid_search(
+    movies: list[Movie],
+    tune_users: list[EvalUserRecord],
+    content_index: ContentIndex,
+    popularity_index: PopularityIndex,
+    k: int = DEFAULT_K,
+) -> None:
+    """Ejecuta la grilla de pesos w_pop sobre la mitad par según N6."""
+    w_pop_values = [0.0, 0.05, 0.1, 0.25, 0.5, 1.0]
+    print("\n### Grilla de Evaluación RRF (Contenido + Popularidad) sobre Mitad Par (N6)")
+    print(f"Población evaluada: {len(tune_users)} usuarios | k={k} | w_content=1.0 fijo\n")
+    print(
+        "| w_pop | HitRate@10 | NDCG@10 | Coverage@10 | Películas | "
+        "Δ NDCG (vs A+) | SE | t-stat | Δ Cov % | Dictamen N5 |"
+    )
+    print(
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |"
+    )
+
+    baseline_res = evaluate_rrf_model(
+        movies,
+        tune_users,
+        content_index,
+        popularity_index,
+        w_content=1.0,
+        w_popularity=0.0,
+        k=k,
+    )
+
+    for w_pop in w_pop_values:
+        if w_pop == 0.0:
+            res = baseline_res
+            comp = compute_paired_comparison(res, baseline_res)
+        else:
+            res = evaluate_rrf_model(
+                movies,
+                tune_users,
+                content_index,
+                popularity_index,
+                w_content=1.0,
+                w_popularity=w_pop,
+                k=k,
+            )
+            comp = compute_paired_comparison(res, baseline_res)
+
+        print(
+            f"| {w_pop:.2f} | {res.hit_rate:.4f} | {res.ndcg:.4f} | {res.coverage:.4f} | "
+            f"{res.recommended_unique_movies:,} | {comp['delta_mean']:+.6f} | "
+            f"{comp['se']:.6f} | {comp['t_stat']:+.2f} | {comp['coverage_diff_rel']*100:+.1f}% | "
+            f"{comp['verdict']} |"
+        )
+
+
 def run_evaluation(
     k: int = DEFAULT_K,
     include_report: bool = False,
     force_offline: bool = False,
+    run_rrf_grid: bool = False,
 ) -> int:
     """Ejecuta el protocolo de evaluación completo."""
     t0 = time.perf_counter()
@@ -537,6 +724,9 @@ def run_evaluation(
     # 4. Filtrar usuarios para la mitad par (ajuste / tune)
     tune_users = [rec for rec in eval_records if rec.split == "tune"]
     report_users = [rec for rec in eval_records if rec.split == "report"]
+
+    if run_rrf_grid:
+        run_rrf_grid_search(movies, tune_users, content_index, popularity_index, k=k)
 
     # 5. Evaluar modelos sobre la mitad par
     tune_results: dict[str, ModelEvaluationResult] = {
@@ -581,6 +771,11 @@ def main() -> None:
         action="store_true",
         help="Cargar datos directamente desde archivos comprimidos sin data-reader",
     )
+    parser.add_argument(
+        "--rrf-grid",
+        action="store_true",
+        help="Ejecutar grilla de evaluación RRF (Contenido + Popularidad) (N6)",
+    )
     args = parser.parse_args()
 
     sys.exit(
@@ -588,6 +783,7 @@ def main() -> None:
             k=args.k,
             include_report=args.report,
             force_offline=args.offline,
+            run_rrf_grid=args.rrf_grid,
         )
     )
 

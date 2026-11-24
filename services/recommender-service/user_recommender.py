@@ -6,6 +6,12 @@ import numpy as np
 from content_index import ContentIndex
 from domain import Movie, Review
 from flix_common.logger import setup_logger
+from fusion import (
+    DEFAULT_RRF_K,
+    DEFAULT_W_CONTENT,
+    DEFAULT_W_POPULARITY,
+    compute_rrf_single_user,
+)
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from sklearn.preprocessing import normalize
@@ -56,6 +62,9 @@ class UserRecommenderIndex:
         top_n: int = DEFAULT_TOP_N_RECOMMENDATIONS,
         batch_size: int = DEFAULT_USER_BATCH_SIZE,
         known_user_ids: set[str] | None = None,
+        w_content: float = DEFAULT_W_CONTENT,
+        w_popularity: float = DEFAULT_W_POPULARITY,
+        rrf_k: int = DEFAULT_RRF_K,
     ) -> None:
         self.content_index = content_index
         self.popularity_index = popularity_index
@@ -67,6 +76,9 @@ class UserRecommenderIndex:
             if known_user_ids is not None
             else {r.user_id for r in reviews}
         )
+        self.w_content = w_content
+        self.w_popularity = w_popularity
+        self.rrf_k = rrf_k
 
         self.user_recommendations: dict[str, list[UserRecommendationItem]] = {}
         self.user_count: int = 0
@@ -155,27 +167,51 @@ class UserRecommenderIndex:
                 sim_row = batch_sim[i]
                 seen_ids = set(mid for mid, _ in user_history[uid])
 
-                # Exclusión de películas ya vistas por el usuario
-                for seen_id in seen_ids:
-                    seen_idx = movie_id_to_idx.get(seen_id)
-                    if seen_idx is not None:
-                        sim_row[seen_idx] = -1.0
-
-                # Selección top-N
-                valid_k = min(self.top_n, max(0, n_movies - len(seen_ids)))
-                if valid_k > 0:
-                    candidate_indices = np.argpartition(sim_row, -valid_k)[-valid_k:]
-                    candidate_scores = sim_row[candidate_indices]
-                    pos_mask = candidate_scores > 0.0
-
-                    cand_pos_indices = candidate_indices[pos_mask]
-                    cand_pos_scores = candidate_scores[pos_mask]
-                    order = np.lexsort((cand_pos_indices, -cand_pos_scores))
-                    sorted_indices = cand_pos_indices[order]
-                    sorted_scores = cand_pos_scores[order]
+                if self.w_popularity > 0.0:
+                    # Fusión RRF sobre todo el catálogo no visto (Decisión N6)
+                    unseen_indices = [
+                        idx for idx in range(n_movies)
+                        if idx_to_movie_id[idx] not in seen_ids
+                    ]
+                    unseen_ids = [idx_to_movie_id[idx] for idx in unseen_indices]
+                    c_scores = sim_row[unseen_indices]
+                    p_scores = np.array(
+                        [self.popularity_index.scores.get(mid, 0.0) for mid in unseen_ids],
+                        dtype=np.float32,
+                    )
+                    fused_ranked = compute_rrf_single_user(
+                        unseen_movie_ids=unseen_ids,
+                        scores_by_source={"content": c_scores, "popularity": p_scores},
+                        weights={"content": self.w_content, "popularity": self.w_popularity},
+                        k=self.rrf_k,
+                    )
+                    top_fused = fused_ranked[: self.top_n]
+                    sorted_indices = np.array(
+                        [movie_id_to_idx[mid] for mid, _ in top_fused], dtype=np.int32
+                    )
+                    sorted_scores = np.array([score for _, score in top_fused], dtype=np.float32)
                 else:
-                    sorted_indices = np.array([], dtype=np.int32)
-                    sorted_scores = np.array([], dtype=np.float32)
+                    # Exclusión de películas ya vistas por el usuario
+                    for seen_id in seen_ids:
+                        seen_idx = movie_id_to_idx.get(seen_id)
+                        if seen_idx is not None:
+                            sim_row[seen_idx] = -1.0
+
+                    # Selección top-N
+                    valid_k = min(self.top_n, max(0, n_movies - len(seen_ids)))
+                    if valid_k > 0:
+                        candidate_indices = np.argpartition(sim_row, -valid_k)[-valid_k:]
+                        candidate_scores = sim_row[candidate_indices]
+                        pos_mask = candidate_scores > 0.0
+
+                        cand_pos_indices = candidate_indices[pos_mask]
+                        cand_pos_scores = candidate_scores[pos_mask]
+                        order = np.lexsort((cand_pos_indices, -cand_pos_scores))
+                        sorted_indices = cand_pos_indices[order]
+                        sorted_scores = cand_pos_scores[order]
+                    else:
+                        sorted_indices = np.array([], dtype=np.int32)
+                        sorted_scores = np.array([], dtype=np.float32)
 
                 recs: list[UserRecommendationItem] = []
                 user_weighted = user_weighted_movies[uid]

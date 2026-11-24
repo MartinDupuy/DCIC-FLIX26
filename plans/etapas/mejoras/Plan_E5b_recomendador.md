@@ -112,12 +112,13 @@ Cada una se plantea y aprueba en el commit que la necesita.
   - Test de las métricas con casos calculados a mano.
   - Dos corridas dan la misma salida.
   - Resultado de A+ bajo el nuevo protocolo presentado al usuario.
-### Commit 4. `feat(recommender): mezcla de popularidad por fusión de rangos` [ ]
-- **Alcance:** abstracción de fuente de score y fusión de rangos ponderada. La primera versión combina contenido y popularidad. El fallback para usuarios sin historial se mantiene.
-- **Decisiones a cerrar:** N6.
+### Commit 4. `feat(recommender): mezcla de popularidad por fusión de rangos` [X]
+- **Alcance:** abstracción de fuente de score y fusión de rangos ponderada (`fusion.py`). La primera versión combina contenido y popularidad con $k=60$ determinístico. El fallback para usuarios sin historial se mantiene.
+- **Decisiones cerradas:** N6 (RRF con rangos sobre todo el catálogo no visto y desempate estable por id de película).
 - **Comprobación:**
-  - Tests: fusión con rangos conocidos, fuente ausente, empates.
-  - Evaluación contra A+ con diferencia pareada. Si no supera el criterio de N5, el commit no se adopta y se documenta el resultado.
+  - Tests unitarios completos de cálculo manual, desempates determinísticos y tests de regresión identitaria ($w_{\text{pop}}=0$ reproduce A+, $w_{\text{content}}=0$ reproduce Popularidad).
+  - Búsqueda en grilla sobre la mitad de ajuste (pares): para $w_{\text{pop}} \in [0.05, 0.50]$ la mejora es nula ($\bar{\Delta} = 0.0$), y para $w_{\text{pop}} = 1.0$ si bien $\bar{\Delta} = +0.0016$, $t = 1.38 < 2.0$ y la cobertura cae $-39.7\%$ (violando el límite de $-20\%$ de N5).
+  - Dictamen metodológico N5: **NO ADOPTADA la mezcla de popularidad en perfiles personalizados**. Se mantiene por defecto $w_{\text{pop}} = 0.0$ (A+ puro intacto, preservando 100% de la diversidad).
 ### Commit 5. `feat(recommender): review soup en el índice de contenido` [ ]
 - **Alcance:** bloque adicional del vector de contenido con el texto concatenado de las reseñas por película, con peso propio. La evaluación construye este bloque solo con las reseñas de entrenamiento.
 - **Decisiones a cerrar:** N8.

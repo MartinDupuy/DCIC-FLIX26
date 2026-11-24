@@ -151,3 +151,54 @@ def test_get_recommendations_enriched_format() -> None:
     assert item["reason"]["source_movie_id"] == "m1"
     assert item["reason"]["source_movie_title"] == "Source Film"
     assert item["reason"]["shared_genres"] == ["Drama"]
+
+
+def test_user_recommender_rrf_popularity_blend() -> None:
+    """Verifica que UserRecommenderIndex con w_popularity > 0 aplique fusión RRF."""
+    movies = [
+        Movie(id="m_fav", title="Sci-Fi A", genres=["Sci-Fi"], imdb_rating=5.0, imdb_votes=10),
+        # m_high_pop: muy alta popularidad pero sin relación de contenido
+        Movie(id="m_high_pop", title="Hit Pop", genres=["Drama"], imdb_rating=9.5, imdb_votes=5000),
+        # m_content_match: alta relación de contenido pero menor popularidad
+        Movie(
+            id="m_content_match",
+            title="Sci-Fi B",
+            genres=["Sci-Fi"],
+            imdb_rating=6.0,
+            imdb_votes=20,
+        ),
+    ]
+    reviews = [
+        Review(id="r1", movie_id="m_fav", user_id="u_rrf", rating=5.0),
+    ]
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=1.0)
+
+    # 1. Con w_popularity = 0.0 (A+ puro): m_content_match es número 1
+    user_idx_content = UserRecommenderIndex(
+        content_idx, pop_idx, reviews, top_n=2, w_popularity=0.0
+    )
+    recs_c = user_idx_content.get_recommendations("u_rrf", limit=2)
+    assert recs_c is not None
+    assert recs_c[0].movie_id == "m_content_match"
+
+    # 2. Con w_popularity = 1.0 y w_content = 0.0: m_high_pop es número 1
+    user_idx_pop = UserRecommenderIndex(
+        content_idx, pop_idx, reviews, top_n=2, w_content=0.0, w_popularity=1.0
+    )
+    recs_p = user_idx_pop.get_recommendations("u_rrf", limit=2)
+    assert recs_p is not None
+    assert recs_p[0].movie_id == "m_high_pop"
+
+    # 3. Con blend equilibrado w_content=1.0, w_popularity=1.0: se devuelven ambas no vistas
+    user_idx_blend = UserRecommenderIndex(
+        content_idx, pop_idx, reviews, top_n=2, w_content=1.0, w_popularity=1.0
+    )
+    recs_b = user_idx_blend.get_recommendations("u_rrf", limit=2)
+    assert recs_b is not None
+    assert len(recs_b) == 2
+    rec_ids = {r.movie_id for r in recs_b}
+    assert rec_ids == {"m_high_pop", "m_content_match"}
+    assert "m_fav" not in rec_ids
+
