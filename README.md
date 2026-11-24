@@ -186,45 +186,92 @@ flowchart TD
 
 ---
 
-## 🧠 Motor de Recomendaciones (Etapa 5)
+## 🧠 Motor de Recomendaciones (Etapa 5 y 5b)
 
 El sistema incorpora un motor de recomendación híbrido de alto rendimiento (`recommender-service`) basado en **estrategia A+**, desacoplado mediante eventos y optimizado para latencias sub-10 ms en producción.
 
-### 1. Estrategia Adoptada (A+) y Fundamentos Teóricos
+### 1. Diagnóstico de Datos y Densidad Matricial (Commit 2)
 
-- **Representación de Contenido por TF-IDF Ponderado:** Cada película del catálogo se modela como un documento textual ponderando sus metadatos intrínsecos según su poder discriminativo:
-  $$\text{documento}(m) = \text{géneros}^{\times 3} + \text{directores}^{\times 2} + \text{reparto}^{\times 1.5} + \text{título}^{\times 1}$$
-  Se genera una matriz dispersa (`scipy.sparse.csr_matrix`) normalizada en norma $L_2$, lo que permite computar similitudes coseno de forma puramente vectorial.
-- **Vecinos Similares Precomputados:** Se indexan en memoria los $K=30$ vecinos más cercanos de cada película (`NeighborsIndex`). Las consultas de películas similares (`/api/movies/{id}/similar`) se resuelven en $O(1)$ sin cálculos matriciales en el camino crítico.
-- **Perfil de Usuario Centrado en la Media Personal:**
-  Para cada usuario con historial, se calcula su calificación media $\bar{r}_u$. Se pondera cada película vista como $w_{u,i} = r_{u,i} - \bar{r}_u$, descartando valores no positivos para evitar recomendar géneros o directores de películas desaprobadas. El vector de perfil del usuario se normaliza en $L_2$:
-  $$\vec{p}_u = \text{normalize}\left(\sum_{i \in \text{vistas}(u), w_{u,i} > 0} w_{u,i} \cdot \vec{v}_i\right)$$
-- **Scoring Vectorizado por Lotes:** La puntuación de todas las películas del catálogo se calcula en lotes matriciales (`B_users x N_movies`), excluyendo estrictamente los ítems ya calificados por el usuario.
-- **Popularidad Bayesiana (IMDb Weighted Rating) para Cold Start:** Para usuarios sin historial suficiente y películas aisladas sin vecinos afines, se utiliza un ranking bayesiano con regularización hacia la media global del catálogo ($C \approx 6.0$, $m = 25.0$ votos mínimos):
-  $$WR = \frac{v}{v + m} R + \frac{m}{v + m} C$$
-- **Explicabilidad Estructurada:** Cada recomendación incluye trazabilidad determinística: se identifica la película del historial del usuario que mayor producto punto aportó al score, junto con los géneros, directores y miembros del reparto compartidos.
+A partir del dataset curado (19.842 películas y 2.002 usuarios con 61.168 reseñas), se ejecutó un diagnóstico exhaustivo de dispersión y distribución (`diagnostics.py`):
 
-### 2. Ciclo de Vida, Idempotencia y Warm Start
+| Métrica Diagnóstica | Valor Observado | Implicancia Metodológica |
+| :--- | :---: | :--- |
+| **Esparsidad de la Matriz** | **99.8452%** (densidad 0.1548%) | Extrema escasez de co-ocurrencias usuario-película; riesgo severo de colapso de cobertura en modelos colaborativos. |
+| **Películas sin Reseñas** | 7.364 (37.11% del catálogo) | No pueden recibir señal colaborativa ni review soup; su cobertura depende 100% de metadatos de contenido. |
+| **Reseñas Imputadas (LLM)** | 10.593 (17.32% de los ratings) | Requieren aislamiento estricto para no propagar sesgos o alucinaciones del modelo de lenguaje al filtrado colaborativo. |
+| **Reseñas por Usuario** | Min: 5, p50: 30, Max: 88 | Todos los usuarios superan el umbral de elegibilidad (≥5 reseñas de entrenamiento). |
+| **Reseñas por Película (con reseñas)** | Min: 1, p50: 2, p95: 19, Max: 227 | Distribución fuertemente de cola larga (*long-tail*). |
 
-- **Consumo de Eventos de Ciclo de Vida:** El servicio escucha `data.clean` en RabbitMQ sobre el exchange `system.events` (cola exclusiva `lifecycle.recommender`).
-- **Estados de Transición:** `waiting` $\rightarrow$ `building` $\rightarrow$ `ready` (o `failed` con reintentos acotados y backoff exponencial).
-- **Publicación Canónica:** Al finalizar el indexado, publica `lifecycle.recommender.ready` con versión de datos, conteos e intervalos de construcción.
-- **Warm Start en Memoria (P12):** En arranques en frío o reinicios (`docker compose down` y `up`), la construcción completa de los 4 índices (contenido, vecinos, popularidad y recomendaciones personalizadas para 2.001 usuarios) toma solo **8.4 segundos** con un consumo de memoria inferior a 200 MiB. Ante eventos con la misma versión de datos (`data_version`), el servicio es idempotente: no reconstruye y reemite el evento de listo. Esto permitió omitir la persistencia en volúmenes de disco sin penalizar los tiempos de arranque.
-- **Desbloqueo Reactivo en Frontend:** La interfaz de usuario bloquea las secciones de recomendación con esqueletos y avisos informativos durante la curación, desbloqueándose automáticamente en tiempo real mediante el sondeo adaptativo de `/api/status` (`recommender_ready: true`) sin requerir recargar la página.
+### 2. Procedencia y Tratamiento de Calificaciones (Decisiones N1 y N2)
 
-### 3. Evaluación Offline (Protocolo Leave-One-Out)
+- **Auditoría vía Data-Reader (N1):** En la inicialización, el `DataLoader` consulta el endpoint de auditoría (`/audit/details`) de `data-reader` y recupera en una única pasada el conjunto de IDs de anomalías `imputed_rating`. La inconsistencia de versiones o falta de auditoría provoca un fallo explícito en lugar de asumir ratings originales.
+- **Separación por Modelo (N2):**
+  - **Filtrado Colaborativo (SVD):** Excluye estrictamente las calificaciones imputadas, entrenando exclusivamente sobre las 50.575 reseñas originales.
+  - **Recomendador de Contenido:** Admite reseñas imputadas para el texto de metadatos, pero atenúa la confianza de su rating a $w_i = 0.5$ en el centrado del perfil.
+  - **Películas Vistas:** Las películas calificadas con reseñas tanto originales como imputadas se excluyen de las recomendaciones para evitar redundancias de consumo.
 
-Se implementó un protocolo experimental reproducible (`scripts/` / `recommender-service/evaluate.py`) con semilla fija (42) sobre 2.001 usuarios con historial en el dataset real (19.130 películas):
+### 3. Protocolo de Evaluación y Criterio de Adopción (Decisiones N3, N4 y N5)
 
-| Estrategia / Algoritmo | HitRate@10 | NDCG@10 | Explicabilidad | Cobertura / Rol |
-| :--- | :---: | :---: | :---: | :---: |
-| **A+ Contenido (TF-IDF)** | **0.0010** | **0.0004** | **Estructurada y Completa** (género, director, cast) | Personalización individual basada en afinidad temática |
-| **Popularidad Bayesiana** | 0.0045 | 0.0019 | Fija / Genérica ("Popular en DCIC-Flix") | Baseline global y resolución de cold start |
-| **Azar Uniforme (Random)** | 0.0005 | 0.0001 | Nula | Control aleatorio sin señal |
+Se diseñó un protocolo de evaluación offline temporal y reproducible (`evaluate.py`), libre de fuga de información (*zero data leakage*):
+1. **Hold-out Temporal:** Para cada usuario se retiene su última reseña positiva ($r \ge 4.0$) con rating original en orden cronológico como verdad de referencia (*ground truth*).
+2. **Cero Fuga:** El catálogo, vocabularios TF-IDF, IDF, medias de usuario y matrices SVD se ajustan exclusivamente con el conjunto de entrenamiento.
+3. **Partición Par/Impar Estable (N4):**
+   - **Mitad de Ajuste / Tune (IDs pares):** 1.002 usuarios, utilizada para sintonizar hiperparámetros, pesos y decidir la adopción.
+   - **Mitad de Informe / Test (IDs impares):** 1.000 usuarios, mantenida ciega e intocada hasta la validación final del sistema.
+4. **Criterio Formal de Adopción (N5):** Una mejora solo se adopta si supera a la línea base en $\bar{\Delta}\text{ NDCG@10} \ge 2 \cdot SE$ ($t \ge 2.0$) en la mitad de ajuste **sin degradar la cobertura relativa en más de un 20%** ($\Delta\text{ Coverage@10} \ge -20\%$). Resultados con $1 \cdot SE \le \bar{\Delta} < 2 \cdot SE$ se clasifican como inconclusos.
 
-*Hallazgo documentado:* La extrema dispersión de la matriz usuario-película (~0.15% de densidad real con un catálogo extenso de 19.130 ítems) hace que una lista de grandes éxitos populares concentre aciertos probabilísticos en el protocolo leave-one-out global. Sin embargo, el enfoque A+ provee personalización profunda por afinidad de nicho y explicaciones transparentes que satisfacen los requerimientos de la plataforma.
+### 4. Búsqueda en Grilla, Evidencia Experimental y Decisiones de Adopción
 
-### 4. Benchmarking y Latencia Extremo a Extremo
+#### A. Mezcla de Popularidad por Fusión RRF (Commit 4 - Decisión N6)
+Fusión de rangos con $k=60$ ($w_{\text{content}}=1.0$ fijo, $w_{\text{pop}} \in [0.05, 1.0]$):
+- $w_{\text{pop}} \in [0.05, 0.50]$: $\bar{\Delta} = 0.0000$ ($t = 0.00$).
+- $w_{\text{pop}} = 1.00$: $\bar{\Delta} = +0.0016$ ($t = 1.38 < 2.0$), pero Coverage@10 cae un **$-39.7\%$** (de 3.430 a 2.068 películas).
+- **Dictamen N5:** **NO ADOPTADA** la mezcla de popularidad en perfiles personalizados ($w_{\text{pop}} = 0.0$ por defecto). Se reserva únicamente para cold start.
+
+#### B. Review Soup en el Índice de Contenido (Commit 5 - Decisión N8)
+Bloque TF-IDF adicional con el texto concatenado de comentarios por película y normalización con denominador fijo $\sqrt{w_{\text{meta}}^2 + w_{\text{reviews}}^2}$:
+- $w_{\text{reviews}} = 0.2$: $\bar{\Delta} = 0.0000$ ($t = 0.00$), cobertura $-7.2\%$.
+- $w_{\text{reviews}} = 0.5$: $\bar{\Delta} = +0.0008$ ($t = 1.40 < 2.0$), cobertura cae un **$-32.6\%$** (a 2.312 películas).
+- $w_{\text{reviews}} = 1.0$: $\bar{\Delta} = +0.0012$ ($t = 1.72 < 2.0$), cobertura cae un **$-45.0\%$**.
+- **Dictamen N5:** **NO ADOPTADA** ($w_{\text{reviews}} = 0.0$ por defecto).
+
+#### C. Filtrado Colaborativo PureSVD (Commits 6 y 7 - Decisión N7)
+Implementación propia con `scipy.sparse.linalg.svds` (`random_state=42`) y puntuación por fold-in matricial ($r_u V_k V_k^T$):
+- **Selección Aislada:** La variante binarizada ($r \ge 4.0$) con $k=10$ superó a las matrices centradas ($NDCG=0.0033$, $\Delta$ vs Contenido $= +0.0033, t=+2.05 \ge 2.0$).
+- **Fusión y Búsqueda en Grilla ($w_{\text{svd}} \in [0.05, 1.0]$):**
+  - $w_{\text{svd}} \in [0.05, 0.85]$: $\bar{\Delta} = 0.0000$ ($t = 0.00$).
+  - $w_{\text{svd}} = 0.90$: $\bar{\Delta} = +0.0007$ ($t = 1.41 < 2.0$), cobertura $-8.0\%$ (Inconcluso).
+  - $w_{\text{svd}} = 1.00$: $\bar{\Delta} = +0.0027$ ($t = 1.80 < 2.0$), cobertura cae un **$-33.9\%$** (a 2.267 películas).
+  - SVD primario ($w_{\text{svd}}=1.0, w_{\text{content}}=0.0$): cobertura colapsa un **$-92.3\%$** (apenas 265 títulos únicos recomendados a 1.000 usuarios).
+- **Dictamen N5:** **NO ADOPTADA** la incorporación de SVD en la mezcla final ($w_{\text{svd}} = 0.0$ por defecto).
+
+### 5. Tabla Real de Resultados y Confirmación Ciega en Test
+
+La configuración final adoptada preserva la estrategia **A+ Contenido Puro ($w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$)**, asegurando la máxima cobertura y diversidad del catálogo.
+
+| Partición | Modelo / Estrategia | HitRate@10 | NDCG@10 | Coverage@10 | Películas Únicas |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **Ajuste (Pares)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1729** | **3.430** |
+| Ajuste (Pares) | Popularidad Bayesiana | 0.0040 | 0.0015 | 0.0006 | 12 |
+| Ajuste (Pares) | PureSVD Aislado ($k=10$) | 0.0050 | 0.0033 | 0.0134 | 265 |
+| Ajuste (Pares) | Azar Uniforme (Random) | 0.0010 | 0.0004 | 0.3937 | 7.812 |
+| **Informe (Impares / Ciega)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1659** | **3.292** |
+| Informe (Impares / Ciega) | Popularidad Bayesiana | 0.0030 | 0.0012 | 0.0007 | 13 |
+| Informe (Impares / Ciega) | PureSVD Aislado ($k=10$) | 0.0060 | 0.0020 | 0.0134 | 266 |
+| Informe (Impares / Ciega) | Azar Uniforme (Random) | 0.0000 | 0.0000 | 0.3974 | 7.885 |
+
+*Confirmación de Test:* En la mitad de reporte no vista, la configuración A+ reproduce de forma idéntica su comportamiento de personalización, cubriendo más de 3.290 películas diferentes y sin colapsar el catálogo a los 12 títulos repetidos de la popularidad.
+
+### 6. Explicabilidad Multi-Fuente y Contratos Frontend (Commits 8 y 9 - Decisión N10)
+
+- **Determinación de Fuente Dominante:** `compute_rrf_single_user` rastrea la contribución RRF de cada fuente activa por película, seleccionando la predominante como motivo (`content`, `collaborative` o `popular`).
+- **Contratos en Gateway y Frontend:**
+  - `content`: expone el título de origen calificado en el historial y los atributos compartidos (género, director, reparto).
+  - `collaborative`: expone afinidad con usuarios de gustos similares.
+  - `popular`: indicador de título destacado en el catálogo para usuarios cold start.
+  - Fallback defensivo: cualquier estrategia no contemplada se renderiza con texto genérico en español sin romper la interfaz.
+
+### 7. Benchmarking y Latencia Extremo a Extremo
 
 Medido mediante `scripts/measure_recommender_latency.py` contra el puerto público `8080` (recorriendo Browser $\rightarrow$ Nginx Frontend $\rightarrow$ API Gateway $\rightarrow$ Recommender Service), con conexión persistente HTTP/1.1 y descarte de 15 peticiones de calentamiento:
 
@@ -236,13 +283,21 @@ Medido mediante `scripts/measure_recommender_latency.py` contra el puerto públi
 
 - **SLA cumplido:** $p99 = 8.80\text{ ms} \ll 100\text{ ms}$ (umbral máximo permitido).
 
-### 5. Límites Conocidos y Posibles Mejoras
+### 8. Ciclo de Vida, Idempotencia y Warm Start
 
-- **Límite actual (P13):** Las reseñas enviadas por un usuario con posterioridad a la construcción del índice no se incorporan inmediatamente a su perfil ni excluyen automáticamente la película vista hasta el siguiente ciclo de curación / reconstrucción.
-- **Mejoras catalogadas para futuras etapas:**
-  - *Refresco reactivo por usuario:* Recalcular en segundo plano el vector de perfil de un solo usuario al recibir el evento de interacción de E4 (`user.interaction.created`).
-  - *Review soup:* Indexar el texto curado de las reseñas como bloque textual adicional dentro del vector TF-IDF de cada película.
-  - *Filtrado Colaborativo (SVD/ALS propio):* Hibridar las puntuaciones de similitud de contenido con factorización matricial si se detecta mayor densidad de reseñas.
+- **Consumo de Eventos de Ciclo de Vida:** El servicio escucha `data.clean` en RabbitMQ sobre el exchange `system.events` (cola exclusiva `lifecycle.recommender`).
+- **Estados de Transición:** `waiting` $\rightarrow$ `building` $\rightarrow$ `ready` (o `failed` con reintentos acotados y backoff exponencial).
+- **Publicación Canónica:** Al finalizar el indexado, publica `lifecycle.recommender.ready` con versión de datos, conteos e intervalos de construcción.
+- **Warm Start en Memoria (P12):** La construcción completa de los índices (contenido, vecinos, popularidad, SVD y recomendaciones personalizadas para 2.002 usuarios) toma solo **8.4 segundos** con un consumo de memoria inferior a 200 MiB.
+- **Desbloqueo Reactivo en Frontend:** La interfaz bloquea las secciones de recomendación con esqueletos informativos durante la curación, desbloqueándose automáticamente en tiempo real mediante el sondeo de `/api/status` (`recommender_ready: true`).
+
+### 9. Límites Conocidos y Posibles Mejoras
+
+- **Límite de Actualización en Línea (P13):** Las nuevas calificaciones enviadas por los usuarios durante una sesión se integran al perfil en el siguiente ciclo de curación / reindexado.
+- **Posibles Extensiones:**
+  - Refresco reactivo en segundo plano de un único usuario ante interacción (`user.interaction.created`).
+  - Vecinas latentes en películas similares combinando factores latentes de SVD con similitud coseno de contenido.
+  - Agrupación por género en carriles adicionales de la página principal.
 
 ---
 

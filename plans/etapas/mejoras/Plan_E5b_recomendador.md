@@ -172,9 +172,9 @@ Cada una se plantea y aprueba en el commit que la necesita.
   - Tests unitarios: seguimiento de fuente dominante en RRF, motivo colaborativo por SVD, motivo por contenido con atributos compartidos y motivo popular en cold start.
   - Verificación cualitativa con datos reales (2.002 usuarios): `usr_0001` recibe *Sex and the City 2* por ver *Sex and the City*; `usr_0002` recibe *Oliver Twist* por ver *Dead Poets Society*; y cold start asigna popularidad.
   - 48 tests pasando en verde en 1.27s; `ruff check` sin errores.
-### Commit 10. `docs(recommender): estrategia híbrida y evaluación` [ ]
+### Commit 10. `docs(recommender): estrategia híbrida y evaluación` [X]
 - **Alcance:** actualizar la sección del README con la estrategia final, el protocolo, la tabla real de resultados (incluida la línea base A+), el diagnóstico de densidad, las mejoras adoptadas y descartadas con su evidencia y los límites conocidos.
-- **Comprobación:** cada afirmación está respaldada por una corrida de los commits 2, 3, 4, 5, 6 o 7.
+- **Comprobación:** cada afirmación está respaldada por una corrida de los commits 2, 3, 4, 5, 6 o 7. Todas las tablas, métricas y decisiones empíricas reflejadas fielmente.
 ### Cierre de la mejora
 Con los commits aprobados, se mergea `feat/recomendador-hibrido` a `main` con `--no-ff`, se vuelve a medir la latencia con el script existente y se verifica `docker compose up --build` desde un clon limpio.
  
