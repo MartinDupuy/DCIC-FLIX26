@@ -119,13 +119,18 @@ Cada una se plantea y aprueba en el commit que la necesita.
   - Tests unitarios completos de cálculo manual, desempates determinísticos y tests de regresión identitaria ($w_{\text{pop}}=0$ reproduce A+, $w_{\text{content}}=0$ reproduce Popularidad).
   - Búsqueda en grilla sobre la mitad de ajuste (pares): para $w_{\text{pop}} \in [0.05, 0.50]$ la mejora es nula ($\bar{\Delta} = 0.0$), y para $w_{\text{pop}} = 1.0$ si bien $\bar{\Delta} = +0.0016$, $t = 1.38 < 2.0$ y la cobertura cae $-39.7\%$ (violando el límite de $-20\%$ de N5).
   - Dictamen metodológico N5: **NO ADOPTADA la mezcla de popularidad en perfiles personalizados**. Se mantiene por defecto $w_{\text{pop}} = 0.0$ (A+ puro intacto, preservando 100% de la diversidad).
-### Commit 5. `feat(recommender): review soup en el índice de contenido` [ ]
-- **Alcance:** bloque adicional del vector de contenido con el texto concatenado de las reseñas por película, con peso propio. La evaluación construye este bloque solo con las reseñas de entrenamiento.
-- **Decisiones a cerrar:** N8.
+### Commit 5. `feat(recommender): review soup en el índice de contenido` [X]
+- **Alcance:** bloque adicional del vector de contenido con el texto concatenado de las reseñas (`comment`) por película, con TF-IDF independiente, $w_{\text{reviews}}$ propio y normalización con denominador fijo $\sqrt{w_{\text{meta}}^2 + w_{\text{reviews}}^2}$ (N8). Cero fuga de datos en evaluación (solo reseñas de entrenamiento entran al vocabulario).
+- **Decisiones cerradas:** N8 (denominador fijo, $w_{\text{reviews}}=0$ reproduce C4 bit a bit, reseñas imputadas participan con su texto, `max_df=0.5`).
 - **Comprobación:**
-  - Tests: película sin reseñas, reseña vacía, el bloque respeta la partición.
-  - Evaluación contra el estado del commit 4 y medición del tiempo de construcción.
-  - Revisión manual de las similares de cinco películas, porque el protocolo no las mide.
+  - Tests unitarios: igualdad bit a bit con $w_{\text{reviews}}=0$, ausencia estricta de términos de test en el vocabulario, escala proporcional en películas sin reseñas y tolerancia a comentarios vacíos.
+  - Tiempo de construcción: 1.02s sin sopa vs 1.43s con sopa (overhead mínimo de ~0.4s para 19.842 películas).
+  - Revisión cualitativa de 5 películas similares: preserva coherencia temática (e.g. *Narnia* asocia *Prince Caspian*, *Percy Jackson*, *Alice in Wonderland*) sin degradar a vocabulario de polaridad.
+  - Evaluación cuantitativa en la mitad par (tune):
+    - $w_{\text{reviews}} = 0.2$: $\bar{\Delta} = 0.000000$ ($SE=0.0$), cobertura $-7.2\%$.
+    - $w_{\text{reviews}} = 0.5$: $\bar{\Delta} = +0.000762$, $t = 1.40 < 2.0$, cobertura cae $-32.6\%$ (de 3.430 a 2.312 películas, violando N5).
+    - $w_{\text{reviews}} = 1.0$: $\bar{\Delta} = +0.001174$, $t = 1.72 < 2.0$, cobertura cae $-45.0\%$ (violando N5).
+  - Dictamen metodológico N5: **NO ADOPTADO $w_{\text{reviews}} > 0$ en perfiles de usuario**. Se mantiene por defecto $w_{\text{reviews}} = 0.0$ (estado adoptado en C4 intacto).
 ### Commit 6. `feat(recommender): svd puro como fuente colaborativa` [ ]
 - **Alcance:**
   - Factorización con `svds` de la matriz con ratings originales, puntuación por fold-in en lotes de usuarios y nueva fuente en la fusión. Sin historial original, la fuente se omite.

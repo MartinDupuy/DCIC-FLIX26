@@ -687,11 +687,63 @@ def run_rrf_grid_search(
         )
 
 
+def run_review_soup_grid_search(
+    movies: list[Movie],
+    train_reviews: list[Review],
+    tune_users: list[EvalUserRecord],
+    k: int = DEFAULT_K,
+) -> dict[float, ModelEvaluationResult]:
+    """Ejecuta la grilla de pesos w_reviews sobre la mitad par según N8."""
+    w_rev_values = [0.0, 0.2, 0.5, 1.0]
+    print("\n### Grilla de Evaluación Review Soup (Decisión N8) sobre Mitad Par")
+    print(f"Población evaluada: {len(tune_users)} usuarios | k={k} | w_meta=1.0 fijo\n")
+    print(
+        "| w_reviews | HitRate@10 | NDCG@10 | Coverage@10 | Películas | "
+        "Δ NDCG (vs Baseline) | SE | t-stat | Δ Cov % | Tiempo Build | Dictamen N5 |"
+    )
+    print(
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |"
+    )
+
+    results: dict[float, ModelEvaluationResult] = {}
+    baseline_res: ModelEvaluationResult | None = None
+
+    for w_rev in w_rev_values:
+        t0_b = time.perf_counter()
+        c_index = ContentIndex(
+            movies=movies,
+            reviews=train_reviews,
+            w_reviews=w_rev,
+            w_meta=1.0,
+        )
+        build_time = time.perf_counter() - t0_b
+
+        res = evaluate_content_model(movies, tune_users, c_index, k=k)
+        results[w_rev] = res
+
+        if w_rev == 0.0:
+            baseline_res = res
+            comp = compute_paired_comparison(res, baseline_res)
+        else:
+            assert baseline_res is not None
+            comp = compute_paired_comparison(res, baseline_res)
+
+        print(
+            f"| {w_rev:.1f} | {res.hit_rate:.4f} | {res.ndcg:.4f} | {res.coverage:.4f} | "
+            f"{res.recommended_unique_movies:,} | {comp['delta_mean']:+.6f} | "
+            f"{comp['se']:.6f} | {comp['t_stat']:+.2f} | {comp['coverage_diff_rel']*100:+.1f}% | "
+            f"{build_time:.2f}s | {comp['verdict']} |"
+        )
+
+    return results
+
+
 def run_evaluation(
     k: int = DEFAULT_K,
     include_report: bool = False,
     force_offline: bool = False,
     run_rrf_grid: bool = False,
+    run_soup_grid: bool = False,
 ) -> int:
     """Ejecuta el protocolo de evaluación completo."""
     t0 = time.perf_counter()
@@ -718,7 +770,7 @@ def run_evaluation(
     train_reviews, eval_records, stats = partition_dataset(movies, reviews)
 
     # 3. Construir índices EXCLUSIVAMENTE con el conjunto de entrenamiento (N3: cero fuga)
-    content_index = ContentIndex(movies)
+    content_index = ContentIndex(movies, reviews=train_reviews, w_reviews=0.0)
     popularity_index = PopularityIndex(movies)
 
     # 4. Filtrar usuarios para la mitad par (ajuste / tune)
@@ -727,6 +779,9 @@ def run_evaluation(
 
     if run_rrf_grid:
         run_rrf_grid_search(movies, tune_users, content_index, popularity_index, k=k)
+
+    if run_soup_grid:
+        run_review_soup_grid_search(movies, train_reviews, tune_users, k=k)
 
     # 5. Evaluar modelos sobre la mitad par
     tune_results: dict[str, ModelEvaluationResult] = {
@@ -776,6 +831,11 @@ def main() -> None:
         action="store_true",
         help="Ejecutar grilla de evaluación RRF (Contenido + Popularidad) (N6)",
     )
+    parser.add_argument(
+        "--soup-grid",
+        action="store_true",
+        help="Ejecutar grilla de evaluación Review Soup (N8)",
+    )
     args = parser.parse_args()
 
     sys.exit(
@@ -784,6 +844,7 @@ def main() -> None:
             include_report=args.report,
             force_offline=args.offline,
             run_rrf_grid=args.rrf_grid,
+            run_soup_grid=args.soup_grid,
         )
     )
 

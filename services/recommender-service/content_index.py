@@ -2,7 +2,7 @@ import re
 import time
 
 import numpy as np
-from domain import Movie
+from domain import Movie, Review
 from flix_common.logger import setup_logger
 from scipy.sparse import csr_matrix, hstack
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -52,15 +52,21 @@ def _prepare_plot_text(movie: Movie) -> str:
 
 
 class ContentIndex:
-    """Índice de contenido TF-IDF por bloques de metadata con pesos y normalización L2."""
+    """Índice de contenido TF-IDF por bloques de metadata y review soup (Decisión N8)."""
 
     def __init__(
         self,
         movies: list[Movie],
+        reviews: list[Review] | None = None,
         weights: dict[str, float] | None = None,
+        w_reviews: float = 0.0,
+        w_meta: float = 1.0,
     ) -> None:
         self.weights = weights or DEFAULT_WEIGHTS.copy()
         self.movies = movies
+        self.reviews = reviews or []
+        self.w_reviews = float(w_reviews)
+        self.w_meta = float(w_meta)
         self.movie_id_to_idx: dict[str, int] = {}
         self.idx_to_movie_id: dict[int, str] = {}
         self.movies_by_id: dict[str, Movie] = {}
@@ -73,6 +79,7 @@ class ContentIndex:
         self.matrix: csr_matrix | None = None
         self.vocab_size: int = 0
         self.build_duration_s: float = 0.0
+        self.vec_reviews: TfidfVectorizer | None = None
 
         if movies:
             self._build_index()
@@ -127,17 +134,55 @@ class ContentIndex:
             scaled_blocks.append(mat_plot.multiply(w_plot))
 
         if scaled_blocks:
-            combined = hstack(scaled_blocks, format="csr")
-            self.matrix = normalize(combined, norm="l2", copy=False)
+            combined_meta = hstack(scaled_blocks, format="csr")
+            mat_meta = normalize(combined_meta, norm="l2", copy=False)
         else:
-            self.matrix = csr_matrix((n_movies, 0), dtype=np.float32)
+            mat_meta = csr_matrix((n_movies, 0), dtype=np.float32)
 
-        self.vocab_size = (
+        vocab_meta = (
             len(getattr(vec_genres, "vocabulary_", {}))
             + len(getattr(vec_directors, "vocabulary_", {}))
             + len(getattr(vec_cast, "vocabulary_", {}))
             + len(getattr(vec_plot, "vocabulary_", {}))
         )
+
+        # 2. Bloque de Review Soup (Decisión N8)
+        if self.w_reviews > 0.0 and self.reviews:
+            reviews_by_movie: dict[str, list[str]] = {}
+            for r in self.reviews:
+                if r.comment and r.comment.strip():
+                    reviews_by_movie.setdefault(r.movie_id, []).append(r.comment.strip())
+
+            reviews_corpus = [
+                " ".join(reviews_by_movie.get(m.id, [])) for m in self.movies
+            ]
+
+            min_df_rev = 2 if n_movies >= 10 else 1
+            vec_reviews = TfidfVectorizer(
+                stop_words="english",
+                max_features=5000,
+                min_df=min_df_rev,
+                max_df=0.5,
+            )
+            mat_rev_raw = safe_fit_transform(vec_reviews, reviews_corpus)
+            mat_rev = normalize(mat_rev_raw, norm="l2", copy=False)
+            self.vec_reviews = vec_reviews
+
+            # Normalización con denominador fijo según especificación N8:
+            # v = [w_meta * v_meta || w_reviews * v_rev] / sqrt(w_meta^2 + w_reviews^2)
+            denom = float(np.sqrt(self.w_meta**2 + self.w_reviews**2))
+            scale_meta = float(self.w_meta) / denom
+            scale_rev = float(self.w_reviews) / denom
+
+            mat_meta_scaled = mat_meta.multiply(scale_meta)
+            mat_rev_scaled = mat_rev.multiply(scale_rev)
+            self.matrix = hstack([mat_meta_scaled, mat_rev_scaled], format="csr")
+            self.vocab_size = vocab_meta + len(getattr(vec_reviews, "vocabulary_", {}))
+        else:
+            # w_reviews == 0.0 reproduce idénticamente C4 (A+ puro)
+            self.matrix = mat_meta
+            self.vec_reviews = None
+            self.vocab_size = vocab_meta
         self.build_duration_s = time.perf_counter() - start_t
 
         logger.info(
