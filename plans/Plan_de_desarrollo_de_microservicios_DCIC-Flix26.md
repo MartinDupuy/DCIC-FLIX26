@@ -13,6 +13,7 @@ Se heredan las del plan del esqueleto y se agregan las que siguen.
 - **Cada commit deja `docker compose up --build` en verde.** Ninguna etapa requiere pasos manuales para inicializar el sistema (ni migraciones, ni colas, ni endpoints que haya que tocar a mano).
 - **Cada decisión se consensúa con el equipo antes de implementarse** y debe alinearse con el enunciado. Las decisiones abiertas de cada etapa se plantean, se aprueban y recién ahí se entregan los archivos.
 - **Cada funcionalidad nueva va en una rama dedicada** (`feat/<nombre>`; `docs/<nombre>` para documentación), con un commit por punto del plan, sin squash, y merge a `main` con `--no-ff` o pull request. Al mergear, `docker compose up --build` debe seguir arrancando desde un clon limpio.
+- **Cada fix o mejora sobre una funcionalidad va en una rama dedicada.** (`fix/<nombre>`) la rama debe de preceder de la funcionalidad a la cual se modifica, no de main.
 - **Credenciales y claves nunca hardcodeadas.** Las de Mongo y RabbitMQ las genera `secrets-init` y se leen desde `/run/secrets`. `LLM_API_KEY` entra por `.env` solo a `llm-service`.
 - **La API key nunca llega al navegador ni a otro servicio que no sea `llm-service`.** El frontend solo habla con el gateway.
 - **Ciclo por commit:** (1) decisiones abiertas, (2) aprobación, (3) archivos completos, (4) punto de comprobación corrido por el equipo, (5) aprobación y mensaje de commit. No se avanza sin aprobación.

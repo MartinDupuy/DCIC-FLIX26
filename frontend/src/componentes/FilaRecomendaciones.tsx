@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { EsqueletoTarjeta } from './EsqueletoTarjeta';
 import { EstadoEsperaRecomendador } from './EstadoEsperaRecomendador';
 import { TarjetaPelicula } from './TarjetaPelicula';
+import { useIdioma } from '../contextos/IdiomaContext';
 import type { RecomendacionItem, UsuarioResumen } from '../tipos';
 
 interface FilaRecomendacionesProps {
@@ -62,6 +63,8 @@ export function FilaRecomendaciones({
   const [puedeRetroceder, setPuedeRetroceder] = useState(false);
   const [puedeAvanzar, setPuedeAvanzar] = useState(true);
 
+  const { t } = useIdioma();
+
   const sincronizar = useCallback(() => {
     if (!api) return;
     setPuedeRetroceder(api.canScrollPrev());
@@ -84,12 +87,12 @@ export function FilaRecomendaciones({
   const nombreUsuario = usuarioActivo?.user_name || usuarioActivo?.user_id || 'ti';
 
   const tituloSeccion = esPersonalizada
-    ? `Recomendadas para vos, ${nombreUsuario}`
-    : 'Populares del catálogo';
+    ? t('rec_para_vos', { nombre: nombreUsuario })
+    : t('rec_populares');
 
   const badgeTexto = esPersonalizada
-    ? 'Personalizado'
-    : 'Sin historial previo';
+    ? t('rec_badge_personalizado')
+    : t('rec_badge_sin_historial');
 
   return (
     <section
@@ -117,7 +120,7 @@ export function FilaRecomendaciones({
       <div className="px-gutter">
         {/* 1. Estado de espera: recomendador aún no listo durante curación */}
         {esperandoRecomendador ? (
-          <EstadoEsperaRecomendador tituloSeccion="Recomendadas para vos" />
+          <EstadoEsperaRecomendador tituloSeccion={t('rec_para_ti_generico')} />
         ) : cargando ? (
           /* 2. Estado de carga: esqueletos */
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
@@ -129,7 +132,7 @@ export function FilaRecomendaciones({
           /* 3. Estado de error */
           <div className="rounded-md border border-line bg-surface p-5 text-center text-fg-muted">
             <p className="text-sm font-semibold text-fg">
-              No se pudieron cargar las recomendaciones
+              {t('rec_error_titulo')}
             </p>
             <p className="mt-1 text-xs text-fg-subtle">
               {error.message || 'Error de conexión con el servicio.'}
@@ -140,7 +143,7 @@ export function FilaRecomendaciones({
                 onClick={onReintentar}
                 className="mt-3 inline-flex rounded-sm bg-surface-hover px-3 py-1.5 text-xs font-semibold text-fg hover:bg-line transition-colors"
               >
-                Reintentar
+                {t('rec_reintentar')}
               </button>
             )}
           </div>

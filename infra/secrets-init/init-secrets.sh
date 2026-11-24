@@ -22,6 +22,7 @@ catalog_token
 recommender_token
 user_service_token
 cleaning_agent_token
+llm_service_token
 "
 
 for secret in $SECRETS; do
@@ -78,7 +79,11 @@ distribute "/secrets/user" \
     user_service_token
 
 distribute "/secrets/llm" \
-    llm_service_password
+    llm_service_password \
+    llm_service_token
+
+distribute "/secrets/gateway" \
+    llm_service_token
 
 distribute "/secrets/cleaning" \
     cleaning_agent_password \

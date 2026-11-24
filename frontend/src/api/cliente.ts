@@ -6,8 +6,10 @@ import type {
   PaginaOffset,
   PeliculaDetalle,
   PeliculaResumen,
+  PeticionTraduccion,
   RecomendacionItem,
   Resena,
+  RespuestaTraduccion,
   UsuarioResumen,
 } from '../tipos';
 
@@ -167,4 +169,10 @@ export async function obtenerPeliculasSimilares(
   return fetchJson<RecomendacionItem[]>(
     `/api/movies/${encodeURIComponent(movieId)}/similar?limit=${limit}`
   );
+}
+
+export async function traducirTextos(
+  peticion: PeticionTraduccion
+): Promise<RespuestaTraduccion> {
+  return fetchPostJson<RespuestaTraduccion>('/api/translate', peticion);
 }

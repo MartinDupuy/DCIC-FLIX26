@@ -91,6 +91,26 @@ from flix_common.contracts import (
     UserInteractionPayload,
     UserSummary,
 )
+from flix_common.contracts.translation import (
+    DEFAULT_LANGUAGE,
+    LLM_BATCH_MAX_CHARS,
+    LLM_BATCH_MAX_ITEMS,
+    MAX_ITEM_TEXT_LENGTH,
+    MAX_PROTECTED_TERM_LENGTH,
+    MAX_PROTECTED_TERMS,
+    MAX_TOTAL_TEXT_LENGTH,
+    MAX_TRANSLATE_ITEMS,
+    ROUTE_API_TRANSLATE,
+    ROUTE_TRANSLATE,
+    SupportedLanguage,
+    TranslateItem,
+    TranslateItemResult,
+    TranslateRequest,
+    TranslateResponse,
+    TranslationErrorCode,
+    TranslationErrorResponse,
+    TranslationItemStatus,
+)
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.messaging import (
@@ -249,4 +269,23 @@ __all__ = [
     # rabbitmq
     "check_rabbitmq_health",
     "check_rabbitmq_health_async",
+    # translation
+    "DEFAULT_LANGUAGE",
+    "LLM_BATCH_MAX_CHARS",
+    "LLM_BATCH_MAX_ITEMS",
+    "MAX_ITEM_TEXT_LENGTH",
+    "MAX_PROTECTED_TERM_LENGTH",
+    "MAX_PROTECTED_TERMS",
+    "MAX_TOTAL_TEXT_LENGTH",
+    "MAX_TRANSLATE_ITEMS",
+    "ROUTE_API_TRANSLATE",
+    "ROUTE_TRANSLATE",
+    "SupportedLanguage",
+    "TranslateItem",
+    "TranslateItemResult",
+    "TranslateRequest",
+    "TranslateResponse",
+    "TranslationErrorCode",
+    "TranslationErrorResponse",
+    "TranslationItemStatus",
 ]

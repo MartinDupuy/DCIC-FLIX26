@@ -1,12 +1,16 @@
 import React from 'react';
+import { useIdioma } from '../contextos/IdiomaContext';
 
 interface EstadoEsperaRecomendadorProps {
   tituloSeccion?: string;
 }
 
 export function EstadoEsperaRecomendador({
-  tituloSeccion = 'Recomendaciones',
+  tituloSeccion,
 }: EstadoEsperaRecomendadorProps): React.ReactElement {
+  const { t } = useIdioma();
+  const titulo = tituloSeccion || t('rec_para_ti_generico');
+
   return (
     <div className="rounded-md border border-line bg-surface/60 p-6 text-center text-fg-muted transition-all">
       <div className="flex flex-col items-center justify-center gap-3">
@@ -35,11 +39,10 @@ export function EstadoEsperaRecomendador({
         </div>
         <div>
           <p className="text-sm font-semibold text-fg">
-            {tituloSeccion} en preparación
+            {titulo} {t('rec_en_preparacion')}
           </p>
           <p className="mt-1 text-xs text-fg-subtle max-w-md mx-auto">
-            El recomendador está procesando el catálogo en segundo plano. Esta
-            sección se habilitará automáticamente sin recargar la página.
+            {t('rec_en_preparacion_desc')}
           </p>
         </div>
       </div>

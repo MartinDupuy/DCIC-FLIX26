@@ -298,7 +298,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
 
 ## 5. Commits
 
-### C1. `feat(infra): token de servicio para llm-service` [ ]
+### C1. `feat(infra): token de servicio para llm-service` [x]
 - Archivos (a confirmar leyendo `infra/secrets-init` y `docker-compose.yml`): `secrets-init` genera el secreto nuevo de forma idempotente, y el compose lo monta de solo lectura en `api-gateway` y `llm-service`.
 - Decisiones: C-P2.
 - **Comprobación:**
@@ -307,12 +307,12 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Solo gateway y `llm-service` montan el secreto.
   - La suite `scripts/verify-network.sh` sigue en verde.
 
-### C2. `feat(common): contratos de traducción` [ ]
+### C2. `feat(common): contratos de traducción` [x]
 - Archivos: módulo `translation` en `flix_common` con `TranslateRequest`, `TranslateItem`, `TranslateResponse`, `TranslateItemResult`, enum de idiomas y de estado, modelo de error, constantes de ruta, más tests.
 - Decisiones: E6a-P1, P2, P4, P5, P6, C-P4, C-P5.
 - **Comprobación:** `pytest` y `ruff check` en `libs/flix_common` en verde, con tests de validación de límites y de idiomas.
 
-### C3. `feat(llm): endpoint de traducción` [ ]
+### C3. `feat(llm): endpoint de traducción` [x]
 - Archivos: extracción del cliente genérico del proveedor, módulo de prompts, traductor con lotes, validaciones y reintento, caché LRU, semáforo de concurrencia, ruta `POST /translate` con verificación del token, tests con proveedor simulado.
 - Decisiones: C-P1, C-P3, E6a-P3, P6, P7, P9.
 - **Comprobación:**
@@ -321,7 +321,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Sin `LLM_API_KEY`, `POST /translate` responde `llm_not_configured` y el servicio no se cae.
   - Una petición sin token recibe 401.
 
-### C4. `feat(gateway): proxy de traducción` [ ]
+### C4. `feat(gateway): proxy de traducción` [x]
 - Archivos: ruta `POST /api/translate` con modelos tipados, límite de tamaño de cuerpo, timeout, envío del token y propagación de los códigos de error.
 - Decisiones: C-P2, C-P4.
 - **Comprobación:**
@@ -329,7 +329,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Un fallo simulado del proveedor llega como 503 con código y sin trazas internas.
   - El gateway no tiene `LLM_API_KEY` en su entorno ni conexión a RabbitMQ.
 
-### C5. `feat(frontend): selector de idioma y traducción de la ficha` [ ]
+### C5. `feat(frontend): selector de idioma y traducción de la ficha` [x]
 - Archivos (nombres a confirmar contra el frontend real): cliente de traducción y hook con TanStack Query, selector de idioma, integración en la ficha para sinopsis, trama y reseñas, botón "Ver original", aviso de fallo, estado deshabilitado según `services.llm`.
 - Decisiones: E6a-P1, P2, P5, P8, C-P7.
 - **Comprobación:**
@@ -339,7 +339,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Con `llm-service` no saludable el selector queda deshabilitado.
   - La traducción funciona durante el arranque en frío.
 
-### C6. `test(llm): flujo de traducción y aislamiento de la clave` [ ]
+### C6. `test(llm): flujo de traducción y aislamiento de la clave` [x]
 - Archivos: `scripts/test_translation_flow.py` (misma forma que `test_catalog_flow.py`) y verificaciones de aislamiento de la clave. Se decide al leer `scripts/verify_network.py` si se extiende ese script o se agrega uno propio.
 - **Comprobación:**
   - Flujo de traducción de punta a punta en verde.

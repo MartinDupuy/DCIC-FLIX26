@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState, type FocusEvent, type PointerEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Poster } from './Poster';
+import { useIdioma } from '../contextos/IdiomaContext';
 import type { MotivoRecomendacion, PeliculaResumen } from '../tipos';
 
 interface TarjetaPeliculaProps {
@@ -15,6 +16,7 @@ export function TarjetaPelicula({
   prioridad = false,
   motivo,
 }: TarjetaPeliculaProps) {
+  const { t, traducirListaGeneros } = useIdioma();
   const [activa, setActiva] = useState(false);
   const temporizador = useRef<number | undefined>(undefined);
 
@@ -32,11 +34,9 @@ export function TarjetaPelicula({
     if (!evento.currentTarget.contains(evento.relatedTarget)) salir();
   };
 
-  const generosTexto = Array.isArray(pelicula.genres)
-    ? pelicula.genres.slice(0, 2).join(', ')
-    : typeof pelicula.genres === 'string'
-    ? pelicula.genres
-    : '';
+  const generosTexto = traducirListaGeneros(
+    Array.isArray(pelicula.genres) ? pelicula.genres.slice(0, 2) : pelicula.genres
+  );
 
   const metaTexto = [pelicula.year, generosTexto].filter(Boolean).join(' | ');
 
@@ -66,26 +66,26 @@ export function TarjetaPelicula({
               <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
               <span className="truncate">
                 {motivo.source_movie_title
-                  ? `Por ver "${motivo.source_movie_title}"`
+                  ? t('motivo_por_ver', { titulo: motivo.source_movie_title })
                   : motivo.shared_genres && motivo.shared_genres.length > 0
-                  ? `Afinidad: ${motivo.shared_genres.slice(0, 2).join(', ')}`
-                  : 'Recomendada por contenido'}
+                  ? `${t('motivo_afinidad')} ${traducirListaGeneros(motivo.shared_genres.slice(0, 2))}`
+                  : t('motivo_contenido')}
               </span>
             </div>
           ) : motivo.strategy === 'collaborative' ? (
             <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
               <span className="size-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
-              <span className="truncate">Gusto similar a otros usuarios</span>
+              <span className="truncate">{t('motivo_colaborativo')}</span>
             </div>
           ) : motivo.strategy === 'popular' ? (
             <div className="flex items-center gap-1 text-[11px] font-medium text-fg-subtle">
               <span className="size-1.5 shrink-0 rounded-full bg-fg-subtle" aria-hidden="true" />
-              <span className="truncate">Popular del catálogo</span>
+              <span className="truncate">{t('motivo_popular')}</span>
             </div>
           ) : (
             <div className="flex items-center gap-1 text-[11px] font-medium text-fg-subtle">
               <span className="size-1.5 shrink-0 rounded-full bg-fg-subtle" aria-hidden="true" />
-              <span className="truncate">Sugerencia recomendada</span>
+              <span className="truncate">{t('motivo_sugerencia')}</span>
             </div>
           )}
         </div>
@@ -112,31 +112,34 @@ export function TarjetaPelicula({
                   <div className="space-y-0.5 text-fg-muted">
                     {motivo.source_movie_title && (
                       <p className="truncate">
-                        <span className="font-semibold text-accent">Origen:</span> {motivo.source_movie_title}
+                        <span className="font-semibold text-accent">{t('motivo_origen')}</span>{' '}
+                        {motivo.source_movie_title}
                       </p>
                     )}
                     {motivo.shared_genres && motivo.shared_genres.length > 0 && (
                       <p className="truncate">
-                        <span className="font-semibold text-fg-subtle">Géneros:</span> {motivo.shared_genres.join(', ')}
+                        <span className="font-semibold text-fg-subtle">{t('motivo_generos')}</span>{' '}
+                        {traducirListaGeneros(motivo.shared_genres)}
                       </p>
                     )}
                     {motivo.shared_directors && motivo.shared_directors.length > 0 && (
                       <p className="truncate">
-                        <span className="font-semibold text-fg-subtle">Dirección:</span> {motivo.shared_directors.join(', ')}
+                        <span className="font-semibold text-fg-subtle">{t('motivo_direccion')}</span>{' '}
+                        {motivo.shared_directors.join(', ')}
                       </p>
                     )}
                   </div>
                 ) : motivo.strategy === 'collaborative' ? (
                   <p className="text-[11px] text-fg-muted">
-                    Recomendada porque usuarios con gustos afines a los tuyos disfrutaron esta película.
+                    {t('motivo_colab_desc')}
                   </p>
                 ) : motivo.strategy === 'popular' ? (
                   <p className="text-[11px] italic text-fg-subtle">
-                    Película popular seleccionada por calificación ponderada global.
+                    {t('motivo_pop_desc')}
                   </p>
                 ) : (
                   <p className="text-[11px] italic text-fg-subtle">
-                    Recomendación sugerida para explorar el catálogo.
+                    {t('motivo_sug_desc')}
                   </p>
                 )}
               </div>
@@ -146,7 +149,7 @@ export function TarjetaPelicula({
               to={`/pelicula/${pelicula.id}`}
               className="mt-3 inline-flex rounded-sm bg-fg px-3 py-1.5 text-xs font-semibold text-bg transition-colors duration-150 hover:bg-fg/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
             >
-              Ver ficha
+              {t('btn_ver_ficha')}
             </Link>
           </motion.div>
         )}

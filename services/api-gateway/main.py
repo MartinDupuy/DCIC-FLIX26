@@ -1,16 +1,27 @@
 import os
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from flix_common.contracts.recommender import RecommendationItem
 from flix_common.contracts.state import SystemPhase
+from flix_common.contracts.translation import (
+    ROUTE_API_TRANSLATE,
+    ROUTE_TRANSLATE,
+    TranslateRequest,
+    TranslateResponse,
+    TranslationErrorCode,
+    TranslationErrorResponse,
+)
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
+from flix_common.secrets import load_secret_optional
 from pydantic import BaseModel, Field
 
 SERVICE_NAME = "api-gateway"
@@ -479,6 +490,148 @@ async def get_similar_movies(
     params = {"limit": limit}
     return await forward_recommender_request(
         client, f"/movies/{movie_id}/similar", params=params
+    )
+
+
+TRANSLATE_TIMEOUT = 30.0
+_llm_service_token: str | None = None
+
+
+def get_llm_service_token() -> str | None:
+    global _llm_service_token
+    if _llm_service_token is None:
+        _llm_service_token = load_secret_optional("llm_service_token")
+    return _llm_service_token
+
+
+@app.post(
+    ROUTE_API_TRANSLATE,
+    response_model=TranslateResponse,
+    responses={
+        status.HTTP_429_TOO_MANY_REQUESTS: {"model": TranslationErrorResponse},
+        status.HTTP_502_BAD_GATEWAY: {"model": TranslationErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": TranslationErrorResponse},
+        status.HTTP_504_GATEWAY_TIMEOUT: {"model": TranslationErrorResponse},
+    },
+)
+async def translate(
+    payload: TranslateRequest,
+    raw_request: Request,
+    client: HttpClientDep,
+) -> Any:
+    """Proxy para traducción de textos delegada a llm-service."""
+    url = f"{LLM_URL.rstrip('/')}{ROUTE_TRANSLATE}"
+    request_id = raw_request.headers.get("x-request-id") or uuid.uuid4().hex
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "X-Request-ID": request_id,
+    }
+    token = get_llm_service_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        resp = await client.post(
+            url,
+            json=payload.model_dump(),
+            headers=headers,
+            timeout=TRANSLATE_TIMEOUT,
+        )
+    except httpx.TimeoutException:
+        logger.error(f"Timeout al comunicarse con llm-service en {url}")
+        return JSONResponse(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            content=TranslationErrorResponse(
+                error=TranslationErrorCode.PROVIDER_UNAVAILABLE,
+                detail="Tiempo de espera agotado al consultar servicio de traducción",
+            ).model_dump(),
+        )
+    except (httpx.RequestError, OSError) as e:
+        logger.error(f"Fallo de conexión hacia llm-service ({url}): {e}")
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content=TranslationErrorResponse(
+                error=TranslationErrorCode.PROVIDER_UNAVAILABLE,
+                detail=f"Fallo de conexión hacia el servicio de traducción: {e}",
+            ).model_dump(),
+        )
+
+    if resp.status_code == status.HTTP_200_OK:
+        try:
+            return TranslateResponse.model_validate(resp.json())
+        except Exception as e:
+            logger.error(f"Error parseando respuesta de llm-service: {e}")
+            return JSONResponse(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                content=TranslationErrorResponse(
+                    error=TranslationErrorCode.INVALID_OUTPUT,
+                    detail="Respuesta inválida desde llm-service",
+                ).model_dump(),
+            )
+
+    resp_headers: dict[str, str] = {}
+    if "retry-after" in resp.headers:
+        resp_headers["Retry-After"] = resp.headers["retry-after"]
+
+    r_after: int | None = None
+    if "retry-after" in resp.headers:
+        try:
+            r_after = int(resp.headers["retry-after"])
+        except ValueError:
+            r_after = None
+
+    try:
+        err_json = resp.json()
+        if isinstance(err_json, dict):
+            if "error" in err_json:
+                err_content = {
+                    "error": str(err_json["error"]),
+                    "detail": str(err_json.get("detail", "Error en traducción")),
+                    "retry_after": err_json.get("retry_after", r_after),
+                }
+            elif "detail" in err_json and isinstance(err_json["detail"], dict):
+                inner = err_json["detail"]
+                err_content = {
+                    "error": str(
+                        inner.get("error", TranslationErrorCode.PROVIDER_UNAVAILABLE.value)
+                    ),
+                    "detail": str(inner.get("detail", "Error en traducción")),
+                    "retry_after": r_after,
+                }
+            elif "detail" in err_json:
+                err_code = (
+                    TranslationErrorCode.PROVIDER_RATE_LIMITED.value
+                    if resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+                    else TranslationErrorCode.PROVIDER_UNAVAILABLE.value
+                )
+                err_content = {
+                    "error": err_code,
+                    "detail": str(err_json["detail"]),
+                    "retry_after": r_after,
+                }
+            else:
+                err_content = {
+                    "error": TranslationErrorCode.PROVIDER_UNAVAILABLE.value,
+                    "detail": str(err_json),
+                    "retry_after": r_after,
+                }
+        else:
+            err_content = {
+                "error": TranslationErrorCode.PROVIDER_UNAVAILABLE.value,
+                "detail": resp.text,
+                "retry_after": r_after,
+            }
+    except Exception:
+        err_content = {
+            "error": TranslationErrorCode.PROVIDER_UNAVAILABLE.value,
+            "detail": resp.text,
+            "retry_after": r_after,
+        }
+
+    return JSONResponse(
+        status_code=resp.status_code,
+        content=err_content,
+        headers=resp_headers or None,
     )
 
 

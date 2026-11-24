@@ -8,12 +8,21 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+from auth import require_llm_token
 from consumer import LlmConsumer
-from fastapi import FastAPI, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Response, status
+from flix_common.contracts.translation import (
+    ROUTE_TRANSLATE,
+    TranslateRequest,
+    TranslateResponse,
+    TranslationErrorCode,
+    TranslationErrorResponse,
+)
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
 from provider import DEFAULT_LLM_MODEL, GeminiProvider
+from translator import TranslationServiceError, Translator
 
 SERVICE_NAME = "llm-service"
 RABBITMQ_USER = "llm_service"
@@ -44,13 +53,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     encoded_pass = urllib.parse.quote_plus(rabbit_pass)
     amqp_url = f"amqp://{RABBITMQ_USER}:{encoded_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
 
-    # 2. Inicializar GeminiProvider y LlmConsumer
+    # 2. Inicializar GeminiProvider, Translator y LlmConsumer
     api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
     provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+    translator = Translator(provider=provider)
     consumer = LlmConsumer(connection_url=amqp_url, provider=provider)
 
     app.state.consumer = consumer
     app.state.provider = provider
+    app.state.translator = translator
 
     # 3. Lanzar tarea asíncrona del consumidor en segundo plano
     consumer_task = asyncio.create_task(consumer.run())
@@ -124,3 +135,58 @@ def health(response: Response) -> HealthCheckResponse:
 @app.get("/")
 def root() -> dict[str, str]:
     return {"service": SERVICE_NAME, "status": "running"}
+
+
+@app.post(
+    ROUTE_TRANSLATE,
+    response_model=TranslateResponse,
+    responses={
+        401: {"model": TranslationErrorResponse},
+        429: {"model": TranslationErrorResponse},
+        502: {"model": TranslationErrorResponse},
+        503: {"model": TranslationErrorResponse},
+    },
+)
+async def translate(
+    request: TranslateRequest,
+    caller: str = Depends(require_llm_token),
+) -> TranslateResponse:
+    """Endpoint interno de traducción multilingüe protegido por token de servicio (E6a)."""
+    current_key = os.getenv("LLM_API_KEY")
+    if current_key is None:
+        current_key = LLM_API_KEY or ""
+    api_key_set = bool(current_key and current_key.strip())
+    if not api_key_set:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": TranslationErrorCode.LLM_NOT_CONFIGURED.value,
+                "detail": (
+                    "LLM_API_KEY no configurada. "
+                    "La funcionalidad de traducción está deshabilitada."
+                ),
+            },
+        )
+
+    translator: Translator | None = getattr(app.state, "translator", None)
+    if translator is None:
+        provider: GeminiProvider | None = getattr(app.state, "provider", None)
+        if provider is None:
+            api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
+            provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+            app.state.provider = provider
+        translator = Translator(provider=provider)
+        app.state.translator = translator
+
+    try:
+        return await translator.translate(request)
+    except TranslationServiceError as tse:
+        headers = {}
+        if tse.retry_after:
+            headers["Retry-After"] = str(tse.retry_after)
+        raise HTTPException(
+            status_code=tse.status_code,
+            detail={"error": tse.code.value, "detail": tse.detail},
+            headers=headers or None,
+        )
+

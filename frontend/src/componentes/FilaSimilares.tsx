@@ -1,5 +1,6 @@
 import useEmblaCarousel from 'embla-carousel-react';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { EsqueletoTarjeta } from './EsqueletoTarjeta';
 import { EstadoEsperaRecomendador } from './EstadoEsperaRecomendador';
 import { TarjetaPelicula } from './TarjetaPelicula';
@@ -51,6 +52,7 @@ export function FilaSimilares({
   error,
   onReintentar,
 }: FilaSimilaresProps): React.ReactElement {
+  const { t } = useIdioma();
   const [visorRef, api] = useEmblaCarousel({
     align: 'start',
     dragFree: true,
@@ -83,11 +85,11 @@ export function FilaSimilares({
       <div className="mb-3 flex items-center justify-between px-gutter">
         <h2 className="flex items-center gap-2 text-xl font-semibold text-fg">
           <span aria-hidden="true" className="h-5 w-1 bg-accent" />
-          Películas similares
+          {t('similares_titulo')}
         </h2>
         {!esperandoRecomendador && !cargando && !error && similares.length > 0 && (
           <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent">
-            Afinidad temática
+            {t('similares_afinidad')}
           </span>
         )}
       </div>
@@ -95,7 +97,7 @@ export function FilaSimilares({
       <div className="px-gutter">
         {/* 1. Estado en espera durante la curación/indexado (§7.5, Commit 11) */}
         {esperandoRecomendador ? (
-          <EstadoEsperaRecomendador tituloSeccion="Películas similares" />
+          <EstadoEsperaRecomendador tituloSeccion={t('similares_titulo')} />
         ) : cargando ? (
           /* 2. Estado de carga: esqueletos */
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
@@ -107,7 +109,7 @@ export function FilaSimilares({
           /* 3. Estado de error */
           <div className="rounded-md border border-line bg-surface p-5 text-center text-fg-muted">
             <p className="text-sm font-semibold text-fg">
-              No se pudieron cargar las películas similares
+              {t('rec_error_titulo')}
             </p>
             <p className="mt-1 text-xs text-fg-subtle">
               {error.message || 'Error de comunicación con el recomendador.'}
@@ -118,7 +120,7 @@ export function FilaSimilares({
                 onClick={onReintentar}
                 className="mt-3 inline-flex rounded-sm bg-surface-hover px-3 py-1.5 text-xs font-semibold text-fg hover:bg-line transition-colors"
               >
-                Reintentar
+                {t('rec_reintentar')}
               </button>
             )}
           </div>
@@ -126,7 +128,7 @@ export function FilaSimilares({
           /* 4. Estado vacío: película sin vecinas calculadas (cold start / aislada) */
           <div className="rounded-md border border-line bg-surface/50 p-6 text-center text-fg-muted">
             <p className="text-sm font-medium text-fg">
-              No se encontraron películas con suficiente afinidad temática en el catálogo.
+              {t('similares_vacio')}
             </p>
           </div>
         ) : (

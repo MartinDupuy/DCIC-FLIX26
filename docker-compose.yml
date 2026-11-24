@@ -18,6 +18,7 @@ services:
       - secrets_user:/secrets/user
       - secrets_llm:/secrets/llm
       - secrets_cleaning:/secrets/cleaning
+      - secrets_gateway:/secrets/gateway
       - secrets_reader:/secrets/reader
       - secrets_writer:/secrets/writer
     network_mode: none
@@ -223,7 +224,7 @@ services:
     restart: unless-stopped
     environment:
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-gemini-3.8-flash}
+      LLM_MODEL: ${LLM_MODEL:-gemini-flash-lite-latest}
     volumes:
       - secrets_llm:/run/secrets:ro
     networks:
@@ -279,6 +280,8 @@ services:
     networks:
       - edge
       - backend
+    volumes:
+      - secrets_gateway:/run/secrets:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
       interval: 10s
@@ -353,6 +356,8 @@ volumes:
     name: flix_secrets_user
   secrets_llm:
     name: flix_secrets_llm
+  secrets_gateway:
+    name: flix_secrets_gateway
   secrets_cleaning:
     name: flix_secrets_cleaning
   secrets_reader:

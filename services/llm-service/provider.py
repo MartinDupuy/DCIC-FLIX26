@@ -255,3 +255,193 @@ class GeminiProvider:
         finally:
             if should_close_client:
                 await client.aclose()
+
+    async def complete(
+        self,
+        user_prompt: str,
+        system_instruction: str | None = None,
+        temperature: float = 0.2,
+        max_output_tokens: int = 2048,
+        response_mime_type: str | None = "application/json",
+    ) -> tuple[str | None, LlmBatchError | None]:
+        """Invocación genérica y unificada al modelo LLM (C-P1)."""
+        if not self.api_key:
+            logger.warning("Solicitud rechazada: LLM_API_KEY no configurada en el proveedor.")
+            return None, LlmBatchError(
+                code="MISSING_API_KEY",
+                detail="LLM_API_KEY no configurada. No es posible invocar la API externa.",
+                retryable=False,
+            )
+
+        payload: dict[str, Any] = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [{"text": user_prompt}],
+                }
+            ],
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": max_output_tokens,
+            },
+        }
+
+        if system_instruction:
+            payload["systemInstruction"] = {
+                "parts": [{"text": system_instruction}]
+            }
+
+        if response_mime_type:
+            payload["generationConfig"]["responseMimeType"] = response_mime_type
+
+        url = f"{GEMINI_API_BASE}/{self.model}:generateContent"
+        headers = {
+            "x-goog-api-key": self.api_key,
+            "Content-Type": "application/json",
+        }
+
+        client = await self._get_client()
+        should_close_client = self._external_client is None
+
+        attempt = 0
+        try:
+            while attempt < self.max_retries:
+                attempt += 1
+                try:
+                    logger.debug(
+                        f"Invocando Gemini API complete (intento {attempt}/{self.max_retries})"
+                    )
+                    resp = await client.post(url, json=payload, headers=headers)
+
+                    if resp.status_code == 200:
+                        body: dict[str, Any] = resp.json()
+                        candidates = body.get("candidates", [])
+                        if not candidates:
+                            return None, LlmBatchError(
+                                code="EMPTY_RESPONSE",
+                                detail="La API de Gemini devolvió una lista vacía de candidatos",
+                                retryable=False,
+                            )
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        raw_text = parts[0].get("text", "") if parts else ""
+                        return raw_text, None
+
+                    if resp.status_code == 429:
+                        retry_after = resp.headers.get("Retry-After")
+                        delay: float
+                        if retry_after:
+                            try:
+                                delay = float(retry_after) if self.base_delay > 0 else 0.0
+                            except ValueError:
+                                delay = self._calculate_backoff(attempt)
+                        else:
+                            delay = self._calculate_backoff(attempt)
+
+                        logger.warning(
+                            f"Rate limit (429) de Gemini API. "
+                            f"Esperando {delay:.1f}s antes de reintentar."
+                        )
+                        if attempt < self.max_retries:
+                            await asyncio.sleep(delay)
+                            continue
+                        return None, LlmBatchError(
+                            code="RATE_LIMITED",
+                            detail=(
+                                "Cuota o límite de tasa de Gemini API excedido tras agotar "
+                                "reintentos"
+                            ),
+                            retryable=True,
+                        )
+
+                    if resp.status_code in (401, 403):
+                        logger.error(
+                            f"[INVALID_API_KEY] Clave de API rechazada (HTTP {resp.status_code})"
+                        )
+                        return None, LlmBatchError(
+                            code="INVALID_API_KEY",
+                            detail=f"Clave inválida o sin permisos (HTTP {resp.status_code})",
+                            retryable=False,
+                        )
+
+                    if resp.status_code == 404:
+                        logger.error(
+                            f"[MODEL_NOT_FOUND] Modelo '{self.model}' no disponible (HTTP 404)"
+                        )
+                        return None, LlmBatchError(
+                            code="MODEL_NOT_FOUND",
+                            detail=(
+                                f"Modelo '{self.model}' no encontrado o no disponible (HTTP 404)"
+                            ),
+                            retryable=False,
+                        )
+
+                    if 400 <= resp.status_code < 500:
+                        logger.error(f"Error de cliente HTTP {resp.status_code} desde Gemini API")
+                        return None, LlmBatchError(
+                            code="CLIENT_ERROR",
+                            detail=(
+                                f"Error HTTP {resp.status_code} de la API (no reintentable)"
+                            ),
+                            retryable=False,
+                        )
+
+                    if resp.status_code >= 500:
+                        delay = self._calculate_backoff(attempt)
+                        logger.warning(
+                            f"Fallo de servidor ({resp.status_code}) de Gemini API. "
+                            f"Reintentando en {delay:.1f}s."
+                        )
+                        if attempt < self.max_retries:
+                            await asyncio.sleep(delay)
+                            continue
+                        return None, LlmBatchError(
+                            code=LLM_ERR_UNAVAILABLE,
+                            detail=(
+                                f"Servicio Gemini API no disponible (HTTP {resp.status_code}) "
+                                "tras agotar reintentos"
+                            ),
+                            retryable=True,
+                        )
+
+                except httpx.TimeoutException as te:
+                    delay = self._calculate_backoff(attempt)
+                    logger.warning(
+                        f"Timeout de red ({te}) al consultar Gemini API. "
+                        f"Reintento {attempt}/{self.max_retries}."
+                    )
+                    if attempt < self.max_retries:
+                        await asyncio.sleep(delay)
+                        continue
+                    return None, LlmBatchError(
+                        code=LLM_ERR_TIMEOUT,
+                        detail="Timeout al conectar con la API de Gemini tras agotar reintentos",
+                        retryable=True,
+                    )
+
+                except httpx.NetworkError as ne:
+                    delay = self._calculate_backoff(attempt)
+                    logger.warning(
+                        f"Error de red ({ne}) al conectar con Gemini API. "
+                        f"Reintento {attempt}/{self.max_retries}."
+                    )
+                    if attempt < self.max_retries:
+                        await asyncio.sleep(delay)
+                        continue
+                    return None, LlmBatchError(
+                        code=LLM_ERR_UNAVAILABLE,
+                        detail=(
+                            "Fallo de conectividad de red con la API de Gemini tras agotar "
+                            "reintentos"
+                        ),
+                        retryable=True,
+                    )
+
+            return None, LlmBatchError(
+                code=LLM_ERR_UNAVAILABLE,
+                detail="Llamada a Gemini API agotó todos los reintentos permitidos",
+                retryable=True,
+            )
+
+        finally:
+            if should_close_client:
+                await client.aclose()
