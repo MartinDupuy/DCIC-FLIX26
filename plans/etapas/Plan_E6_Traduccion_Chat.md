@@ -339,7 +339,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Con `llm-service` no saludable el selector queda deshabilitado.
   - La traducción funciona durante el arranque en frío.
 
-### C6. `test(llm): flujo de traducción y aislamiento de la clave` [ ]
+### C6. `test(llm): flujo de traducción y aislamiento de la clave` [x]
 - Archivos: `scripts/test_translation_flow.py` (misma forma que `test_catalog_flow.py`) y verificaciones de aislamiento de la clave. Se decide al leer `scripts/verify_network.py` si se extiende ese script o se agrega uno propio.
 - **Comprobación:**
   - Flujo de traducción de punta a punta en verde.
