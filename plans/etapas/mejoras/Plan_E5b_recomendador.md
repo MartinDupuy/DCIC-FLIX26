@@ -100,7 +100,7 @@ Cada una se plantea y aprueba en el commit que la necesita.
 - **Comprobación:**
   - Tests de las agregaciones con datos mínimos.
   - Corrida real con resultados presentados al usuario. Es el insumo para decidir si el SVD tiene sentido antes de implementarlo.
-### Commit 3. `test(recommender): protocolo de evaluación con partición global` [ ]
+### Commit 3. `test(recommender): protocolo de evaluación con partición global` [X]
 - **Alcance:**
   - Partición que retiene la última reseña positiva por usuario (por fecha, con desempate por semilla fija), reconstruyendo todas las fuentes solo con el entrenamiento.
   - Mitades de usuarios por paridad de id: una para ajustar y otra para informar.

@@ -1,95 +1,195 @@
-import random
+"""Módulo de evaluación offline con partición temporal por usuario y mitades par/impar.
+
+Implementa las decisiones metodológicas N3, N4 y N5 (Etapa E5b):
+- Hold-out determinístico de la última reseña positiva original (rating >= 4.0, no imputada).
+- Exclusión total de las reseñas retenidas en la construcción de los índices (sin fuga de datos).
+- Mínimo de 5 reseñas de entrenamiento para que el usuario sea elegible en las métricas.
+- Mitades por paridad determinística de ID:
+  - Par ('tune'): ajuste de pesos, factores SVD y decisiones de adopción.
+  - Impar ('report'): validación final ciega no vista, evaluada una sola vez en el cierre.
+- Comparación pareada de NDCG@10 con error estándar (SE) y umbral de degradación de cobertura.
+"""
+
+import argparse
+import re
+import sys
 import time
+import zlib
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from content_index import ContentIndex
 from domain import Movie, Review
-from loader import DataLoader
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from sklearn.preprocessing import normalize
 
-EVAL_SEED = 42
 DEFAULT_K = 10
-MIN_POSITIVE_REVIEWS = 2
+MIN_TRAIN_REVIEWS = 5
 POSITIVE_RATING_THRESHOLD = 4.0
+MAX_COVERAGE_DROP_REL = -0.20  # Máxima degradación relativa admisible de Coverage@10 (N5)
+
+
+def get_user_numeric_id(user_id: str) -> int:
+    """Extrae el número de usuario de forma determinística (usr_0001 -> 1).
+
+    Si no contiene dígitos, usa zlib.crc32 para garantizar reproducibilidad
+    independiente de PYTHONHASHSEED (N4).
+    """
+    match = re.search(r"\d+", user_id)
+    if match:
+        return int(match.group())
+    return zlib.crc32(user_id.encode("utf-8"))
+
+
+def get_user_split(user_id: str) -> str:
+    """Asigna 'tune' a usuarios con número par y 'report' a impares (N4)."""
+    return "tune" if (get_user_numeric_id(user_id) % 2 == 0) else "report"
+
+
+@dataclass
+class EvalUserRecord:
+    user_id: str
+    target_movie_id: str
+    test_review: Review
+    train_reviews: list[Review]
+    split: str  # 'tune' o 'report'
+
+
+def partition_dataset(
+    movies: list[Movie],
+    reviews: list[Review],
+    min_train_reviews: int = MIN_TRAIN_REVIEWS,
+    pos_threshold: float = POSITIVE_RATING_THRESHOLD,
+) -> tuple[list[Review], list[EvalUserRecord], dict[str, int]]:
+    """Genera la partición hold-out temporal con ground truth positivo original (N3).
+
+    Garantiza:
+    1. Solo reseñas originales (is_imputed=False) y con rating >= pos_threshold se retienen.
+    2. Si hay empates en la fecha máxima, desempata con hash estable de (user_id, movie_id).
+    3. Usuarios con menos de min_train_reviews quedan en entrenamiento pero no en test.
+    4. Ninguna reseña retenida forma parte del conjunto de entrenamiento global.
+    """
+    catalog_movie_ids = {m.id for m in movies}
+    user_reviews_map: dict[str, list[Review]] = {}
+    for r in reviews:
+        if r.movie_id in catalog_movie_ids:
+            user_reviews_map.setdefault(r.user_id, []).append(r)
+
+    held_out_review_ids: set[str] = set()
+    eval_records: list[EvalUserRecord] = []
+
+    sorted_uids = sorted(user_reviews_map.keys())
+    for uid in sorted_uids:
+        u_revs = user_reviews_map[uid]
+        # Filtrar candidatas: positivas, originales y en catálogo
+        candidates = [
+            r
+            for r in u_revs
+            if float(r.rating or 0.0) >= pos_threshold and not r.is_imputed
+        ]
+        if not candidates:
+            continue
+
+        # Ordenar por fecha descendente; desempate determinístico por CRC32
+        candidates.sort(
+            key=lambda r: (
+                str(r.date or ""),
+                zlib.crc32(f"{r.user_id}:{r.movie_id}".encode("utf-8")),
+            ),
+            reverse=True,
+        )
+
+        target_review = candidates[0]
+        user_train = [r for r in u_revs if r.id != target_review.id]
+
+        if len(user_train) < min_train_reviews:
+            continue
+
+        held_out_review_ids.add(target_review.id)
+        split = get_user_split(uid)
+        eval_records.append(
+            EvalUserRecord(
+                user_id=uid,
+                target_movie_id=target_review.movie_id,
+                test_review=target_review,
+                train_reviews=user_train,
+                split=split,
+            )
+        )
+
+    # Conjunto de entrenamiento global para construir todos los índices
+    train_reviews_global = [r for r in reviews if r.id not in held_out_review_ids]
+
+    tune_count = sum(1 for rec in eval_records if rec.split == "tune")
+    report_count = sum(1 for rec in eval_records if rec.split == "report")
+
+    stats = {
+        "total_users": len(user_reviews_map),
+        "eligible_users": len(eval_records),
+        "tune_users": tune_count,
+        "report_users": report_count,
+        "held_out_reviews_count": len(held_out_review_ids),
+        "train_reviews_count": len(train_reviews_global),
+    }
+
+    return train_reviews_global, eval_records, stats
 
 
 def compute_hit_rate(rank: int | None, k: int = DEFAULT_K) -> float:
-    """Calcula HitRate@K. Devuelve 1.0 si rank <= k (1-indexed), sino 0.0."""
-    if rank is not None and 1 <= rank <= k:
-        return 1.0
-    return 0.0
+    """Calcula HitRate@K. Devuelve 1.0 si 1 <= rank <= k, sino 0.0."""
+    return 1.0 if (rank is not None and 1 <= rank <= k) else 0.0
 
 
 def compute_ndcg(rank: int | None, k: int = DEFAULT_K) -> float:
     """Calcula NDCG@K con decaimiento logarítmico: 1 / log2(rank + 1)."""
-    if rank is not None and 1 <= rank <= k:
-        return float(1.0 / np.log2(rank + 1))
-    return 0.0
+    return float(1.0 / np.log2(rank + 1)) if (rank is not None and 1 <= rank <= k) else 0.0
 
 
-def evaluate_offline(
+@dataclass
+class ModelEvaluationResult:
+    name: str
+    hit_rate: float
+    ndcg: float
+    coverage: float
+    ndcg_per_user: list[float]  # Lista alineada por usuario para cálculo pareado
+    hits_per_user: list[float]
+    recommended_unique_movies: int
+    n_users: int
+
+
+def evaluate_content_model(
     movies: list[Movie],
-    reviews: list[Review],
+    eval_users: list[EvalUserRecord],
+    content_index: ContentIndex,
     k: int = DEFAULT_K,
-    seed: int = EVAL_SEED,
-    min_pos_reviews: int = MIN_POSITIVE_REVIEWS,
-    pos_threshold: float = POSITIVE_RATING_THRESHOLD,
-) -> tuple[dict[str, dict[str, float]], int]:
-    """Ejecuta el protocolo Leave-One-Out offline para Contenido (A+), Popularidad y Aleatorio."""
-    content_index = ContentIndex(movies)
-    popularity_index = PopularityIndex(movies)
+    batch_size: int = 500,
+) -> ModelEvaluationResult:
+    """Evalúa el modelo A+ basado en contenido vectorizado."""
     matrix = content_index.matrix
-
-    if matrix is None or not movies or not reviews:
-        empty_res = {"hit_rate": 0.0, "ndcg": 0.0}
-        return {"content": empty_res, "popularity": empty_res, "random": empty_res}, 0
+    if matrix is None or not eval_users:
+        return ModelEvaluationResult(
+            name="content",
+            hit_rate=0.0,
+            ndcg=0.0,
+            coverage=0.0,
+            ndcg_per_user=[],
+            hits_per_user=[],
+            recommended_unique_movies=0,
+            n_users=len(eval_users),
+        )
 
     movie_id_to_idx = content_index.movie_id_to_idx
     idx_to_movie_id = content_index.idx_to_movie_id
     matrix_t = matrix.T.tocsc()
-    all_movie_ids = list(movie_id_to_idx.keys())
-    n_movies = len(all_movie_ids)
+    n_movies = len(movie_id_to_idx)
 
-    # 1. Agrupar reseñas válidas por usuario
-    user_reviews: dict[str, list[Review]] = {}
-    for r in reviews:
-        if r.rating is not None and r.movie_id in movie_id_to_idx:
-            user_reviews.setdefault(r.user_id, []).append(r)
-
-    # 2. Filtrar usuarios con suficientes reseñas positivas para el protocolo
-    eval_users: list[tuple[str, list[Review], Review, list[Review]]] = []
-    sorted_uids = sorted(user_reviews.keys())
-
-    for idx, uid in enumerate(sorted_uids):
-        u_revs = user_reviews[uid]
-        pos_revs = [r for r in u_revs if float(r.rating or 0.0) >= pos_threshold]
-        if len(pos_revs) < min_pos_reviews:
-            continue
-
-        # Selección determinística de la reseña test usando semilla fija por usuario
-        rng = random.Random(seed + idx)
-        sorted_pos = sorted(pos_revs, key=lambda r: (r.id, r.movie_id))
-        test_review = rng.choice(sorted_pos)
-        train_reviews = [r for r in u_revs if r.id != test_review.id]
-
-        eval_users.append((uid, u_revs, test_review, train_reviews))
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    recommended_movies_set: set[str] = set()
 
     n_eval = len(eval_users)
-    if n_eval == 0:
-        empty_res = {"hit_rate": 0.0, "ndcg": 0.0}
-        return {"content": empty_res, "popularity": empty_res, "random": empty_res}, 0
-
-    hits_content: list[float] = []
-    ndcg_content: list[float] = []
-    hits_pop: list[float] = []
-    ndcg_pop: list[float] = []
-    hits_rnd: list[float] = []
-    ndcg_rnd: list[float] = []
-
-    # 3. Evaluación por lotes para el modelo de Contenido (A+)
-    batch_size = 500
     for b_start in range(0, n_eval, batch_size):
         b_end = min(b_start + batch_size, n_eval)
         batch_slice = eval_users[b_start:b_end]
@@ -97,26 +197,30 @@ def evaluate_offline(
         profile_rows: list[csr_matrix] = []
         active_indices: list[int] = []
 
-        for rel_idx, (_, _, _, train_revs) in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in train_revs]
+        for rel_idx, rec in enumerate(batch_slice):
+            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
             mean_r = sum(ratings) / len(ratings) if ratings else 0.0
 
-            weighted = [
-                (r.movie_id, float(r.rating or 0.0) - mean_r)
-                for r in train_revs
-                if (float(r.rating or 0.0) - mean_r) > 0.0
-            ]
+            # Calificaciones centradas ponderadas por confianza (N2: w_i = 0.5 si imputada)
+            weighted: list[tuple[str, float]] = []
+            for r in rec.train_reviews:
+                diff = float(r.rating or 0.0) - mean_r
+                if diff > 0.0:
+                    conf = 0.5 if r.is_imputed else 1.0
+                    weighted.append((r.movie_id, diff * conf))
+
             if not weighted:
-                weighted = [
-                    (r.movie_id, 1.0)
-                    for r in train_revs
-                    if float(r.rating or 0.0) >= 3.0
-                ]
+                # Fallback para notas uniformes o bajas
+                for r in rec.train_reviews:
+                    if float(r.rating or 0.0) >= 3.0:
+                        conf = 0.5 if r.is_imputed else 1.0
+                        weighted.append((r.movie_id, 1.0 * conf))
 
             p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
             for mid, w in weighted:
-                m_idx = movie_id_to_idx[mid]
-                p_vec = p_vec + (matrix[m_idx] * w)
+                m_idx = movie_id_to_idx.get(mid)
+                if m_idx is not None:
+                    p_vec = p_vec + (matrix[m_idx] * w)
 
             if p_vec.nnz > 0:
                 p_vec = normalize(p_vec, norm="l2", copy=False)
@@ -129,14 +233,11 @@ def evaluate_offline(
             batch_sim = batch_mat.dot(matrix_t).toarray()
 
         active_ptr = 0
-        for rel_idx, (uid, _, test_rev, train_revs) in enumerate(batch_slice):
-            train_seen_ids = set(r.movie_id for r in train_revs)
-            target_id = test_rev.movie_id
-            user_seed = seed + b_start + rel_idx
-            user_rng = random.Random(user_seed)
+        for rel_idx, rec in enumerate(batch_slice):
+            train_seen_ids = set(r.movie_id for r in rec.train_reviews)
+            target_id = rec.target_movie_id
+            rank: int | None = None
 
-            # --- A. Modelo de Contenido ---
-            rank_content: int | None = None
             if rel_idx in active_indices and batch_sim is not None:
                 sim_row = batch_sim[active_ptr].copy()
                 active_ptr += 1
@@ -148,102 +249,348 @@ def evaluate_offline(
 
                 take_k = min(k, max(0, n_movies - len(train_seen_ids)))
                 if take_k > 0:
-                    cand = np.argpartition(sim_row, -take_k)[-take_k:]
-                    cand = cand[sim_row[cand] > 0.0]
-                    cand = cand[np.argsort(-sim_row[cand])]
-                    top_content_ids = [idx_to_movie_id[c] for c in cand[:k]]
-                    if target_id in top_content_ids:
-                        rank_content = top_content_ids.index(target_id) + 1
+                    cand_indices = np.argpartition(sim_row, -take_k)[-take_k:]
+                    cand_scores = sim_row[cand_indices]
+                    pos_mask = cand_scores > 0.0
+                    if np.any(pos_mask):
+                        c_pos_indices = cand_indices[pos_mask]
+                        c_pos_scores = cand_scores[pos_mask]
+                        sort_order = np.lexsort((c_pos_indices, -c_pos_scores))
+                        top_indices = c_pos_indices[sort_order]
+                        for rank_pos, c_idx in enumerate(top_indices, start=1):
+                            m_id = idx_to_movie_id[c_idx]
+                            recommended_movies_set.add(m_id)
+                            if m_id == target_id and rank is None:
+                                rank = rank_pos
 
-            hits_content.append(compute_hit_rate(rank_content, k=k))
-            ndcg_content.append(compute_ndcg(rank_content, k=k))
+            hits.append(compute_hit_rate(rank, k))
+            ndcgs.append(compute_ndcg(rank, k))
 
-            # --- B. Baseline Popularidad ---
-            rank_pop: int | None = None
-            pop_pairs = popularity_index.get_top_popular(limit=k, exclude_ids=train_seen_ids)
-            top_pop_ids = [mid for mid, _ in pop_pairs]
-            if target_id in top_pop_ids:
-                rank_pop = top_pop_ids.index(target_id) + 1
+    hr_val = float(np.mean(hits)) if hits else 0.0
+    ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
+    cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
 
-            hits_pop.append(compute_hit_rate(rank_pop, k=k))
-            ndcg_pop.append(compute_ndcg(rank_pop, k=k))
+    return ModelEvaluationResult(
+        name="content",
+        hit_rate=hr_val,
+        ndcg=ndcg_val,
+        coverage=cov_val,
+        ndcg_per_user=ndcgs,
+        hits_per_user=hits,
+        recommended_unique_movies=len(recommended_movies_set),
+        n_users=n_eval,
+    )
 
-            # --- C. Baseline Aleatorio ---
-            rank_rnd: int | None = None
-            unseen = [mid for mid in all_movie_ids if mid not in train_seen_ids]
-            if len(unseen) >= k:
-                sampled = user_rng.sample(unseen, k)
-                if target_id in sampled:
-                    rank_rnd = sampled.index(target_id) + 1
 
-            hits_rnd.append(compute_hit_rate(rank_rnd, k=k))
-            ndcg_rnd.append(compute_ndcg(rank_rnd, k=k))
+def evaluate_popularity_model(
+    movies: list[Movie],
+    eval_users: list[EvalUserRecord],
+    popularity_index: PopularityIndex,
+    k: int = DEFAULT_K,
+) -> ModelEvaluationResult:
+    """Evalúa el baseline de popularidad bayesiana."""
+    n_movies = len(movies)
+    top_pop_global = [m_id for m_id, _ in popularity_index.get_top_popular(limit=k + 100)]
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    recommended_movies_set: set[str] = set()
 
-    results: dict[str, dict[str, float]] = {
-        "content": {
-            "hit_rate": float(np.mean(hits_content)),
-            "ndcg": float(np.mean(ndcg_content)),
-        },
-        "popularity": {
-            "hit_rate": float(np.mean(hits_pop)),
-            "ndcg": float(np.mean(ndcg_pop)),
-        },
-        "random": {
-            "hit_rate": float(np.mean(hits_rnd)),
-            "ndcg": float(np.mean(ndcg_rnd)),
-        },
+    for rec in eval_users:
+        train_seen_ids = set(r.movie_id for r in rec.train_reviews)
+        target_id = rec.target_movie_id
+        user_top = [mid for mid in top_pop_global if mid not in train_seen_ids][:k]
+        for mid in user_top:
+            recommended_movies_set.add(mid)
+
+        rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+        hits.append(compute_hit_rate(rank, k))
+        ndcgs.append(compute_ndcg(rank, k))
+
+    hr_val = float(np.mean(hits)) if hits else 0.0
+    ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
+    cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+
+    return ModelEvaluationResult(
+        name="popularity",
+        hit_rate=hr_val,
+        ndcg=ndcg_val,
+        coverage=cov_val,
+        ndcg_per_user=ndcgs,
+        hits_per_user=hits,
+        recommended_unique_movies=len(recommended_movies_set),
+        n_users=len(eval_users),
+    )
+
+
+def evaluate_random_model(
+    movies: list[Movie],
+    eval_users: list[EvalUserRecord],
+    k: int = DEFAULT_K,
+) -> ModelEvaluationResult:
+    """Evalúa el baseline aleatorio con desempate determinístico."""
+    all_movie_ids = [m.id for m in movies]
+    n_movies = len(all_movie_ids)
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    recommended_movies_set: set[str] = set()
+
+    for rec in eval_users:
+        train_seen_ids = set(r.movie_id for r in rec.train_reviews)
+        target_id = rec.target_movie_id
+        unseen = [mid for mid in all_movie_ids if mid not in train_seen_ids]
+
+        # Muestreo determinístico por CRC32
+        seed_val = zlib.crc32(f"rnd:{rec.user_id}".encode("utf-8"))
+        rng = np.random.default_rng(seed_val)
+        if len(unseen) >= k:
+            user_top = list(rng.choice(unseen, size=k, replace=False))
+        else:
+            user_top = unseen
+
+        for mid in user_top:
+            recommended_movies_set.add(mid)
+
+        rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+        hits.append(compute_hit_rate(rank, k))
+        ndcgs.append(compute_ndcg(rank, k))
+
+    hr_val = float(np.mean(hits)) if hits else 0.0
+    ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
+    cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+
+    return ModelEvaluationResult(
+        name="random",
+        hit_rate=hr_val,
+        ndcg=ndcg_val,
+        coverage=cov_val,
+        ndcg_per_user=ndcgs,
+        hits_per_user=hits,
+        recommended_unique_movies=len(recommended_movies_set),
+        n_users=len(eval_users),
+    )
+
+
+def compute_paired_comparison(
+    candidate: ModelEvaluationResult,
+    baseline: ModelEvaluationResult,
+    max_cov_drop_rel: float = MAX_COVERAGE_DROP_REL,
+) -> dict[str, Any]:
+    """Calcula la diferencia pareada de NDCG@10 con error estándar (SE) y decisión (N5)."""
+    assert len(candidate.ndcg_per_user) == len(baseline.ndcg_per_user)
+    n = len(candidate.ndcg_per_user)
+    if n == 0:
+        return {
+            "delta_mean": 0.0,
+            "se": 0.0,
+            "t_stat": 0.0,
+            "coverage_diff_rel": 0.0,
+            "verdict": "SIN DATOS",
+        }
+
+    deltas = np.array(candidate.ndcg_per_user) - np.array(baseline.ndcg_per_user)
+    delta_mean = float(np.mean(deltas))
+    delta_std = float(np.std(deltas, ddof=1)) if n > 1 else 0.0
+    se = (delta_std / np.sqrt(n)) if n > 0 else 0.0
+    t_stat = (delta_mean / se) if se > 0 else 0.0
+
+    # Cambio relativo de cobertura respecto del baseline
+    if baseline.coverage > 0:
+        cov_diff_rel = (candidate.coverage - baseline.coverage) / baseline.coverage
+    else:
+        cov_diff_rel = 0.0
+
+    # Criterio N5:
+    # >= 2 SE y cobertura >= -20% -> ADOPTABLE
+    # 1 SE <= delta < 2 SE y cobertura >= -20% -> INCONCLUSO (decisión en aprobación)
+    # delta < 1 SE o caída severa de cobertura -> DESCARTABLE
+    if cov_diff_rel < max_cov_drop_rel:
+        verdict = f"NO ADOPTABLE (Degradación de cobertura: {cov_diff_rel*100:.1f}%)"
+    elif delta_mean >= 2.0 * se and delta_mean > 0:
+        verdict = f"ADOPTABLE (Δ >= 2 SE, t={t_stat:.2f})"
+    elif delta_mean >= 1.0 * se and delta_mean > 0:
+        verdict = f"INCONCLUSO (1 SE <= Δ < 2 SE, t={t_stat:.2f})"
+    else:
+        verdict = f"NO ADOPTABLE (Sin mejora significativa, t={t_stat:.2f})"
+
+    return {
+        "delta_mean": delta_mean,
+        "delta_std": delta_std,
+        "se": se,
+        "t_stat": t_stat,
+        "coverage_diff_rel": cov_diff_rel,
+        "verdict": verdict,
     }
-    return results, n_eval
 
 
-def format_markdown_table(
-    results: dict[str, dict[str, float]],
-    n_users: int,
+def format_protocol_markdown(
+    tune_results: dict[str, ModelEvaluationResult],
+    stats: dict[str, int],
+    report_results: dict[str, ModelEvaluationResult] | None = None,
     k: int = DEFAULT_K,
 ) -> str:
-    """Genera la tabla comparativa en formato Markdown requerida por el enunciado."""
+    """Genera la tabla Markdown formal del nuevo protocolo de evaluación."""
     lines = [
-        f"### Resultados de Evaluación Offline (Protocolo Leave-One-Out @ {k})",
-        f"**Usuarios evaluados**: {n_users}",
+        f"### Resultados del Protocolo de Evaluación Offline (Hold-Out Temporal @ {k})",
         "",
-        f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Ventaja sobre Popularidad |",
-        "| :--- | :---: | :---: | :---: |",
+        (
+            f"**Población total de usuarios:** {stats['total_users']:,} | "
+            f"**Usuarios elegibles (>= 5 train):** {stats['eligible_users']:,} | "
+            f"**Reseñas retenidas (ground truth):** {stats['held_out_reviews_count']:,}"
+        ),
+        (
+            f"- **Mitad de Ajuste / Tune (IDs pares):** {stats['tune_users']:,} usuarios "
+            "(utilizada para decidir y ajustar pesos)"
+        ),
     ]
 
-    c_hr = results["content"]["hit_rate"]
-    c_ndcg = results["content"]["ndcg"]
-    p_hr = results["popularity"]["hit_rate"]
-    p_ndcg = results["popularity"]["ndcg"]
-    r_hr = results["random"]["hit_rate"]
-    r_ndcg = results["random"]["ndcg"]
+    if report_results:
+        lines.append(
+            f"- **Mitad de Reporte / Test (IDs impares):** {stats['report_users']:,} usuarios "
+            "(evaluación final no vista)"
+        )
+    else:
+        lines.append(
+            f"- **Mitad de Reporte / Test (IDs impares):** {stats['report_users']:,} usuarios "
+            "*(RESERVADA CVR - se mantiene no vista hasta Commit 7)*"
+        )
 
-    diff_hr = ((c_hr - p_hr) / p_hr * 100) if p_hr > 0 else 0.0
-    diff_str = f"+{diff_hr:.1f}%" if diff_hr >= 0 else f"{diff_hr:.1f}%"
+    lines.extend([
+        "",
+        "#### 1. Resultados en la Mitad de Ajuste (Pares / Tune)",
+        "",
+        f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | Películas Únicas |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ])
 
-    row_content = (
-        f"| **Filtrado por Contenido (A+)** | **{c_hr:.4f}** | "
-        f"**{c_ndcg:.4f}** | **{diff_str}** |"
-    )
-    lines.append(row_content)
-    lines.append(f"| Popularidad Bayesiana (Baseline) | {p_hr:.4f} | {p_ndcg:.4f} | Baseline |")
-    lines.append(f"| Selección Aleatoria (Baseline) | {r_hr:.4f} | {r_ndcg:.4f} | - |")
-    lines.append("")
+    for key in ["content", "popularity", "random"]:
+        if key in tune_results:
+            res = tune_results[key]
+            lines.append(
+                f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
+                f"{res.ndcg:.4f} | {res.coverage:.4f} | {res.recommended_unique_movies:,} |"
+            )
+
+    # Comparación pareada de Contenido vs Popularidad sobre Tune
+    if "content" in tune_results and "popularity" in tune_results:
+        c_vs_p = compute_paired_comparison(tune_results["content"], tune_results["popularity"])
+        lines.extend([
+            "",
+            "**Comparación pareada A+ (Contenido) vs Baseline (Popularidad) en Mitad Par:**",
+            f"- $\\bar{{\\Delta}}\\text{{ NDCG@10}} = {c_vs_p['delta_mean']:+.6f}$ "
+            f"($SE = {c_vs_p['se']:.6f}$, $t = {c_vs_p['t_stat']:.2f}$)",
+            f"- Cambio relativo en cobertura: {c_vs_p['coverage_diff_rel']*100:+.1f}%",
+            f"- **Dictamen N5:** `{c_vs_p['verdict']}`",
+        ])
+
+    if report_results:
+        lines.extend([
+            "",
+            "#### 2. Confirmación en la Mitad de Reporte (Impares / Test)",
+            "",
+            f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | Películas Únicas |",
+            "| :--- | :---: | :---: | :---: | :---: |",
+        ])
+        for key in ["content", "popularity", "random"]:
+            if key in report_results:
+                res = report_results[key]
+                lines.append(
+                    f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
+                    f"{res.ndcg:.4f} | {res.coverage:.4f} | {res.recommended_unique_movies:,} |"
+                )
+
     return "\n".join(lines)
 
 
-def run_evaluation() -> None:
-    """Punto de entrada de evaluación ejecutable desde CLI o contenedor."""
+def run_evaluation(
+    k: int = DEFAULT_K,
+    include_report: bool = False,
+    force_offline: bool = False,
+) -> int:
+    """Ejecuta el protocolo de evaluación completo."""
     t0 = time.perf_counter()
-    loader = DataLoader()
-    movies, reviews = loader.load_all()
+    movies: list[Movie] = []
+    reviews: list[Review] = []
 
-    results, n_users = evaluate_offline(movies, reviews)
-    table = format_markdown_table(results, n_users)
+    # 1. Cargar datos
+    if not force_offline:
+        try:
+            from loader import DataLoader
+
+            loader = DataLoader(page_size=500, max_retries=1, retry_delay=0.1)
+            movies, reviews = loader.load_all()
+        except Exception:
+            from diagnostics import load_dataset_offline
+
+            movies, reviews = load_dataset_offline()
+    else:
+        from diagnostics import load_dataset_offline
+
+        movies, reviews = load_dataset_offline()
+
+    # 2. Generar partición estricta N3 / N4
+    train_reviews, eval_records, stats = partition_dataset(movies, reviews)
+
+    # 3. Construir índices EXCLUSIVAMENTE con el conjunto de entrenamiento (N3: cero fuga)
+    content_index = ContentIndex(movies)
+    popularity_index = PopularityIndex(movies)
+
+    # 4. Filtrar usuarios para la mitad par (ajuste / tune)
+    tune_users = [rec for rec in eval_records if rec.split == "tune"]
+    report_users = [rec for rec in eval_records if rec.split == "report"]
+
+    # 5. Evaluar modelos sobre la mitad par
+    tune_results: dict[str, ModelEvaluationResult] = {
+        "content": evaluate_content_model(movies, tune_users, content_index, k=k),
+        "popularity": evaluate_popularity_model(movies, tune_users, popularity_index, k=k),
+        "random": evaluate_random_model(movies, tune_users, k=k),
+    }
+
+    report_results: dict[str, ModelEvaluationResult] | None = None
+    if include_report:
+        report_results = {
+            "content": evaluate_content_model(movies, report_users, content_index, k=k),
+            "popularity": evaluate_popularity_model(movies, report_users, popularity_index, k=k),
+            "random": evaluate_random_model(movies, report_users, k=k),
+        }
+
+    report_md = format_protocol_markdown(
+        tune_results=tune_results,
+        stats=stats,
+        report_results=report_results,
+        k=k,
+    )
+
     elapsed = time.perf_counter() - t0
+    print("\n" + report_md)
+    print(f"\nEvaluación finalizada en {elapsed:.2f}s.")
+    return 0
 
-    print(table)
-    print(f"Evaluación completada exitosamente en {elapsed:.2f}s.")
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Protocolo de evaluación offline del recomendador (E5b)."
+    )
+    parser.add_argument("--k", type=int, default=DEFAULT_K, help="Parámetro top-K (default: 10)")
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="Evaluar también la mitad de reporte/test (reservada para Commit 7)",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Cargar datos directamente desde archivos comprimidos sin data-reader",
+    )
+    args = parser.parse_args()
+
+    sys.exit(
+        run_evaluation(
+            k=args.k,
+            include_report=args.report,
+            force_offline=args.offline,
+        )
+    )
 
 
 if __name__ == "__main__":
-    run_evaluation()
+    main()

@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
 from domain import Movie, Review
-from evaluate import compute_hit_rate, compute_ndcg, evaluate_offline, format_markdown_table
+from evaluate import (
+    compute_hit_rate,
+    compute_ndcg,
+    compute_paired_comparison,
+    evaluate_random_model,
+    get_user_numeric_id,
+    get_user_split,
+    partition_dataset,
+)
 
 
 def test_metric_calculations_manual_cases() -> None:
@@ -13,64 +21,138 @@ def test_metric_calculations_manual_cases() -> None:
     assert compute_hit_rate(None, k=10) == 0.0
 
     # 2. NDCG@10
-    # rank 1: 1 / log2(2) = 1.0
     assert compute_ndcg(1, k=10) == pytest.approx(1.0, abs=1e-5)
-    # rank 2: 1 / log2(3) = 0.63092975
     assert compute_ndcg(2, k=10) == pytest.approx(1.0 / np.log2(3), abs=1e-5)
-    # rank 3: 1 / log2(4) = 0.5
     assert compute_ndcg(3, k=10) == pytest.approx(0.5, abs=1e-5)
-    # rank 10: 1 / log2(11) = 0.2890648
     assert compute_ndcg(10, k=10) == pytest.approx(1.0 / np.log2(11), abs=1e-5)
-    # rank 11 (fuera de top 10) -> 0.0
     assert compute_ndcg(11, k=10) == 0.0
     assert compute_ndcg(None, k=10) == 0.0
 
 
-def test_offline_evaluation_synthetic_and_reproducibility() -> None:
-    movies = [
-        Movie(id="m_sci_1", title="SciFi 1", genres=["Sci-Fi", "Action"]),
-        Movie(id="m_sci_2", title="SciFi 2", genres=["Sci-Fi", "Action"]),
-        Movie(id="m_sci_3", title="SciFi 3", genres=["Sci-Fi", "Adventure"]),
-        Movie(id="m_rom_1", title="Romance 1", genres=["Romance", "Drama"]),
-        Movie(id="m_rom_2", title="Romance 2", genres=["Romance", "Drama"]),
-        Movie(id="m_rom_3", title="Romance 3", genres=["Romance", "Comedy"]),
-    ]
+def test_user_parity_deterministic() -> None:
+    """Verifica que la asignación par/impar sea determinística y no use hash()."""
+    assert get_user_numeric_id("usr_0001") == 1
+    assert get_user_split("usr_0001") == "report"
+
+    assert get_user_numeric_id("usr_0002") == 2
+    assert get_user_split("usr_0002") == "tune"
+
+    assert get_user_numeric_id("u42") == 42
+    assert get_user_split("u42") == "tune"
+
+
+def test_partition_no_data_leakage_and_original_only() -> None:
+    """Exigencia estricta de N3:
+
+    1. Ninguna reseña retenida debe aparecer en el conjunto de entrenamiento global.
+    2. Las reseñas imputadas NUNCA deben seleccionarse como ground truth retenido.
+    3. Se selecciona la reseña más reciente según fecha.
+    4. Usuarios con menos de 5 reseñas de entrenamiento no son elegibles para test.
+    """
+    movies = [Movie(id=f"m{i}", title=f"Film {i}") for i in range(1, 15)]
 
     reviews = [
-        # u_sci le encantan las de SciFi (3 positivas >= 4.0)
-        Review(id="r1", movie_id="m_sci_1", user_id="u_sci", rating=5.0),
-        Review(id="r2", movie_id="m_sci_2", user_id="u_sci", rating=5.0),
-        Review(id="r3", movie_id="m_sci_3", user_id="u_sci", rating=4.5),
-        # u_rom le encantan las de Romance (3 positivas >= 4.0)
-        Review(id="r4", movie_id="m_rom_1", user_id="u_rom", rating=5.0),
-        Review(id="r5", movie_id="m_rom_2", user_id="u_rom", rating=4.5),
-        Review(id="r6", movie_id="m_rom_3", user_id="u_rom", rating=5.0),
+        # u_valid: 6 reseñas originales positivas con distintas fechas
+        Review(
+            id="r_old",
+            movie_id="m1",
+            user_id="u_valid_02",
+            rating=5.0,
+            date="2020-01-01",
+            is_imputed=False,
+        ),
+        Review(
+            id="r_mid1",
+            movie_id="m2",
+            user_id="u_valid_02",
+            rating=4.0,
+            date="2021-01-01",
+            is_imputed=False,
+        ),
+        Review(
+            id="r_mid2",
+            movie_id="m3",
+            user_id="u_valid_02",
+            rating=4.5,
+            date="2022-01-01",
+            is_imputed=False,
+        ),
+        Review(
+            id="r_mid3",
+            movie_id="m4",
+            user_id="u_valid_02",
+            rating=5.0,
+            date="2023-01-01",
+            is_imputed=False,
+        ),
+        Review(
+            id="r_mid4",
+            movie_id="m5",
+            user_id="u_valid_02",
+            rating=4.0,
+            date="2024-01-01",
+            is_imputed=False,
+        ),
+        # Más reciente pero es IMPUTADA -> NO debe ser retenida
+        Review(
+            id="r_imputed_recent",
+            movie_id="m6",
+            user_id="u_valid_02",
+            rating=5.0,
+            date="2026-05-01",
+            is_imputed=True,
+        ),
+        # Más reciente ORIGINAL -> ESTA debe ser la retenida
+        Review(
+            id="r_target_orig",
+            movie_id="m7",
+            user_id="u_valid_02",
+            rating=4.5,
+            date="2025-12-01",
+            is_imputed=False,
+        ),
+        # u_short: solo 3 reseñas -> len(train) < 5 -> NO elegible
+        Review(id="s1", movie_id="m1", user_id="u_short_01", rating=5.0, is_imputed=False),
+        Review(id="s2", movie_id="m2", user_id="u_short_01", rating=4.0, is_imputed=False),
+        Review(id="s3", movie_id="m3", user_id="u_short_01", rating=5.0, is_imputed=False),
     ]
 
-    res1, n1 = evaluate_offline(movies, reviews, k=3, seed=42)
-    res2, n2 = evaluate_offline(movies, reviews, k=3, seed=42)
+    train_reviews, eval_records, stats = partition_dataset(movies, reviews, min_train_reviews=5)
 
-    # 1. Reproducibilidad exacta con misma semilla
-    assert n1 == n2 == 2
-    assert res1["content"]["hit_rate"] == res2["content"]["hit_rate"]
-    assert res1["content"]["ndcg"] == res2["content"]["ndcg"]
-    assert res1["popularity"]["hit_rate"] == res2["popularity"]["hit_rate"]
-    assert res1["random"]["hit_rate"] == res2["random"]["hit_rate"]
+    # 1. Comprobación de elegibilidad
+    assert stats["eligible_users"] == 1
+    assert stats["total_users"] == 2
+    rec = eval_records[0]
+    assert rec.user_id == "u_valid_02"
+    assert rec.target_movie_id == "m7"
+    assert rec.test_review.id == "r_target_orig"
+    assert rec.split == "tune"  # 02 es par
 
-    # 2. El modelo de contenido debe capturar la afinidad temática
-    assert res1["content"]["hit_rate"] >= res1["random"]["hit_rate"]
-    assert res1["content"]["ndcg"] >= res1["random"]["ndcg"]
-
-    # 3. Formato de la tabla Markdown
-    table = format_markdown_table(res1, n1, k=3)
-    assert "Resultados de Evaluación Offline" in table
-    assert "| **Filtrado por Contenido (A+)** |" in table
-    assert "| Popularidad Bayesiana (Baseline) |" in table
-    assert "| Selección Aleatoria (Baseline) |" in table
+    # 2. Comprobación estricta de CERO FUGA DE INFORMACIÓN (N3)
+    train_ids = {r.id for r in train_reviews}
+    assert "r_target_orig" not in train_ids, "Fuga de datos: la reseña retenida está en el train"
+    assert "r_imputed_recent" in train_ids, "La reseña imputada debe quedar en el entrenamiento"
+    assert "s1" in train_ids
+    assert len(train_reviews) == len(reviews) - 1
 
 
-def test_offline_evaluation_empty_data() -> None:
-    res, n = evaluate_offline([], [], k=10)
-    assert n == 0
-    assert res["content"]["hit_rate"] == 0.0
-    assert res["content"]["ndcg"] == 0.0
+def test_paired_comparison_and_adoption_verdict() -> None:
+    """Verifica el cálculo de diferencia pareada de NDCG@10, SE y dictamen N5."""
+    # Caso 1: Candidato supera al baseline por más de 2 SE sin caída de cobertura -> ADOPTABLE
+    cand = evaluate_random_model([], [])
+    base = evaluate_random_model([], [])
+
+    cand.ndcg_per_user = [1.0, 0.8, 0.5, 1.0, 0.9, 0.7, 0.8, 0.9, 1.0, 0.8]
+    base.ndcg_per_user = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    cand.coverage = 0.50
+    base.coverage = 0.50
+
+    comp = compute_paired_comparison(cand, base)
+    assert comp["delta_mean"] > 0.0
+    assert comp["t_stat"] >= 2.0
+    assert "ADOPTABLE" in comp["verdict"]
+
+    # Caso 2: Caída de cobertura mayor al 20% relativo -> NO ADOPTABLE
+    cand.coverage = 0.35  # (0.35 - 0.50) / 0.50 = -30%
+    comp_cov = compute_paired_comparison(cand, base)
+    assert "NO ADOPTABLE (Degradación de cobertura" in comp_cov["verdict"]
