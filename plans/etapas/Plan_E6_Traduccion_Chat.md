@@ -321,7 +321,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Sin `LLM_API_KEY`, `POST /translate` responde `llm_not_configured` y el servicio no se cae.
   - Una petición sin token recibe 401.
 
-### C4. `feat(gateway): proxy de traducción` [ ]
+### C4. `feat(gateway): proxy de traducción` [x]
 - Archivos: ruta `POST /api/translate` con modelos tipados, límite de tamaño de cuerpo, timeout, envío del token y propagación de los códigos de error.
 - Decisiones: C-P2, C-P4.
 - **Comprobación:**
