@@ -60,16 +60,26 @@ def compute_rrf_single_user(
         w = float(weights[src])
         scores = scores_by_source[src]
 
-        # Desempate determinístico: -score primario, movie_id ascendente secundario
-        sort_order = np.lexsort((unseen_movie_ids, -scores))
+        # Soporte para ítems no rankeados (NaN): contribuyen 0 a la fuente
+        valid_mask = ~np.isnan(scores)
+        n_valid = int(np.sum(valid_mask))
+        if n_valid == 0:
+            continue
 
-        ranks = np.empty(n_items, dtype=np.int32)
-        # ranks 1-indexed: 1, 2, ..., n_items
-        ranks[sort_order] = np.arange(1, n_items + 1, dtype=np.int32)
+        valid_indices = np.where(valid_mask)[0]
+        valid_scores = scores[valid_indices]
+        valid_ids = [unseen_movie_ids[idx] for idx in valid_indices]
+
+        # Desempate determinístico: -score primario, movie_id ascendente secundario
+        sort_order = np.lexsort((valid_ids, -valid_scores))
+
+        ranks = np.empty(n_valid, dtype=np.int32)
+        # ranks 1-indexed: 1, 2, ..., n_valid
+        ranks[sort_order] = np.arange(1, n_valid + 1, dtype=np.int32)
 
         # RRF formula: w / (k + rank)
         source_rrf = w / (float(k) + ranks)
-        total_rrf_scores += source_rrf
+        total_rrf_scores[valid_indices] += source_rrf
 
     # Orden final por RRF descendente, desempatando por movie_id
     final_order = np.lexsort((unseen_movie_ids, -total_rrf_scores))

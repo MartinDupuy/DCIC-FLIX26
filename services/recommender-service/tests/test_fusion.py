@@ -48,6 +48,32 @@ def test_rrf_deterministic_tie_breaking() -> None:
     assert [mid for mid, _ in fused] == ["m_apple", "m_mango", "m_zebra"]
 
 
+def test_rrf_unranked_items_nan_support() -> None:
+    """Verifica que ítems con NaN en una fuente (ej. películas sin reseñas en SVD)
+
+    no reciban rango en esa fuente y aporten 0 al RRF (Decisión N7).
+    """
+    movies = ["m_active1", "m_active2", "m_unreviewed"]
+    # Contenido rankea las 3
+    # SVD solo tiene score para m_active1 y m_active2; m_unreviewed es NaN
+    scores = {
+        "content": np.array([1.0, 0.5, 0.8], dtype=np.float32),
+        "svd": np.array([2.0, 5.0, np.nan], dtype=np.float32),
+    }
+    weights = {"content": 1.0, "svd": 1.0}
+
+    fused = compute_rrf_single_user(movies, scores, weights, k=60)
+    fused_dict = dict(fused)
+
+    # m_unreviewed solo recibe aporte de contenido (puesto 2 en contenido: 1.0 / (60 + 2))
+    assert fused_dict["m_unreviewed"] == pytest.approx(1.0 / 62.0)
+    # m_active2 recibe aporte de contenido (puesto 3) + SVD (puesto 1: 1.0 / (60 + 1))
+    assert fused_dict["m_active2"] == pytest.approx(1.0 / 63.0 + 1.0 / 61.0)
+    # m_active1 recibe aporte de contenido (puesto 1) + SVD (puesto 2: 1.0 / (60 + 2))
+    assert fused_dict["m_active1"] == pytest.approx(1.0 / 61.0 + 1.0 / 62.0)
+
+
+
 def test_rrf_source_absent_fallback() -> None:
     """Verifica degradación elegante cuando falta una fuente o tiene peso 0."""
     movies = ["m1", "m2"]

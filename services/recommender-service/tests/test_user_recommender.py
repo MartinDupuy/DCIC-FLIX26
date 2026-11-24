@@ -1,6 +1,7 @@
 from content_index import ContentIndex
 from domain import Movie, Review
 from popularity import PopularityIndex
+from svd_model import SVDCollaborativeModel
 from user_recommender import UserRecommenderIndex
 
 
@@ -201,4 +202,42 @@ def test_user_recommender_rrf_popularity_blend() -> None:
     rec_ids = {r.movie_id for r in recs_b}
     assert rec_ids == {"m_high_pop", "m_content_match"}
     assert "m_fav" not in rec_ids
+
+
+def test_user_recommender_svd_source_integration() -> None:
+    """Verifica que UserRecommenderIndex integre SVD como fuente colaborativa en RRF."""
+    movies = [
+        Movie(id="m0", title="Film 0", genres=["Action"]),
+        Movie(id="m1", title="Film 1", genres=["Comedy"]),
+        Movie(id="m2", title="Film 2", genres=["Drama"]),
+    ]
+    train_reviews = [
+        Review(id="r1", user_id="u1", movie_id="m0", rating=5.0),
+        Review(id="r2", user_id="u1", movie_id="m1", rating=1.0),
+        Review(id="r3", user_id="u2", movie_id="m0", rating=4.0),
+        Review(id="r4", user_id="u2", movie_id="m1", rating=2.0),
+        Review(id="r5", user_id="u2", movie_id="m2", rating=5.0),
+    ]
+
+    svd = SVDCollaborativeModel(variant="binarized", n_factors=1, random_state=42)
+    svd.fit(movies, train_reviews)
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=1.0)
+
+    # u1 no vio m2. Con w_svd=1.0, m2 debe ser recomendada
+    user_idx = UserRecommenderIndex(
+        content_idx,
+        pop_idx,
+        train_reviews,
+        svd_model=svd,
+        w_content=1.0,
+        w_svd=1.0,
+        top_n=2,
+    )
+    recs = user_idx.get_recommendations("u1", limit=1)
+    assert recs is not None
+    assert len(recs) == 1
+    assert recs[0].movie_id == "m2"
+
 

@@ -131,14 +131,20 @@ Cada una se plantea y aprueba en el commit que la necesita.
     - $w_{\text{reviews}} = 0.5$: $\bar{\Delta} = +0.000762$, $t = 1.40 < 2.0$, cobertura cae $-32.6\%$ (de 3.430 a 2.312 películas, violando N5).
     - $w_{\text{reviews}} = 1.0$: $\bar{\Delta} = +0.001174$, $t = 1.72 < 2.0$, cobertura cae $-45.0\%$ (violando N5).
   - Dictamen metodológico N5: **NO ADOPTADO $w_{\text{reviews}} > 0$ en perfiles de usuario**. Se mantiene por defecto $w_{\text{reviews}} = 0.0$ (estado adoptado en C4 intacto).
-### Commit 6. `feat(recommender): svd puro como fuente colaborativa` [ ]
-- **Alcance:**
-  - Factorización con `svds` de la matriz con ratings originales, puntuación por fold-in en lotes de usuarios y nueva fuente en la fusión. Sin historial original, la fuente se omite.
-  - Comparación de la matriz centrada contra la binarizada, y elección de la cantidad de factores.
-- **Decisiones a cerrar:** N2, N7.
+### Commit 6. `feat(recommender): svd puro como fuente colaborativa` [X]
+- **Alcance:** modelo `SVDCollaborativeModel` (`svd_model.py`) con `svds` determinístico (`random_state=42`), entrenado exclusivamente con ratings originales de entrenamiento. Puntuación por fold-in matricial, omisión de la fuente (`NaN`) para usuarios con fila nula o sin historial original, y exclusión de películas sin reseñas de entrenamiento (aporte 0 a RRF sin sesgo de desempate). Separación estricta de "vistas" (incluye imputadas) de la "matriz" (solo originales).
+- **Decisiones cerradas:** N7 (PureSVD determinístico, comparación de matriz centrada vs binarizada con $k \in \{10, 20, 50\}$, selección en dos pasos).
 - **Comprobación:**
-  - Tests: el resultado de `svds` coincide con una SVD densa sobre una matriz pequeña, el fold-in de un usuario existente reproduce su fila, usuario sin historial.
-  - Evaluación contra el estado del commit 5, pico de memoria y tiempo de construcción medidos.
+  - Tests unitarios: coincidencia de proyector $V_k V_k^T$ frente a SVD densa en matriz pequeña, equivalencia del fold-in a $r_u V_k V_k^T$, omisión de fuente (`NaN`) en varianza nula y películas sin reseñas, exclusión de imputadas en matriz y media, y determinismo entre corridas.
+  - Paso 1 (Selección aislada en mitad par):
+    - `centered`: $k=10$ ($NDCG=0.0007$), $k=20$ ($NDCG=0.0000$), $k=50$ ($NDCG=0.0006$).
+    - `binarized`: $k=10$ ($HitRate=0.0050, NDCG=0.0033$, $\Delta$ vs Contenido $= +0.0033, t=+2.05 \ge 2.0$), $k=20$ ($NDCG=0.0010$), $k=50$ ($NDCG=0.0021$).
+    - Configuración ganadora aislada: **`binarized` con $k=10$** (supera a contenido y popularidad).
+  - Paso 2 (Fusión inicial $w_{\text{content}}=1.0, w_{\text{svd}}=1.0$ vs Baseline C5):
+    - HitRate@10: 0.0040, NDCG@10: 0.0027, Cobertura: 0.1143 (2.267 películas).
+    - $\bar{\Delta}\text{ NDCG@10} = +0.002684$ ($SE = 0.001491, t = +1.80$).
+    - Caída de cobertura: $-33.9\%$ (violando el límite de $-20\%$ de N5 para peso 1.0).
+    - Dictamen N5: No adoptable con $w_{\text{svd}}=1.0$ por cobertura; el ajuste fino de pesos ($w_{\text{svd}} \in [0.05, 0.50]$) se delega al Commit 7.
 ### Commit 7. `feat(recommender): ajuste de pesos de la fusión` [ ]
 - **Alcance:** búsqueda en grilla sobre la mitad de ajuste, con un conjunto chico de valores por peso, incluida la ablación de cada fuente. Se actualizan las constantes del módulo con la configuración ganadora, que se valida en la otra mitad.
 - **Comprobación:**

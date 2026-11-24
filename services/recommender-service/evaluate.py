@@ -16,7 +16,7 @@ import sys
 import time
 import zlib
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from content_index import ContentIndex
@@ -25,6 +25,7 @@ from fusion import compute_rrf_single_user
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from sklearn.preprocessing import normalize
+from svd_model import SVDCollaborativeModel
 
 DEFAULT_K = 10
 MIN_TRAIN_REVIEWS = 5
@@ -738,12 +739,299 @@ def run_review_soup_grid_search(
     return results
 
 
+def evaluate_svd_model(
+    movies: list[Movie],
+    eval_users: list[EvalUserRecord],
+    svd_model: SVDCollaborativeModel,
+    popularity_index: PopularityIndex,
+    k: int = DEFAULT_K,
+) -> ModelEvaluationResult:
+    """Evalúa la fuente SVD aislada con fallback popular para usuarios/películas no cubiertos."""
+    n_movies = len(movies)
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    recommended_movies_set: set[str] = set()
+
+    for rec in eval_users:
+        # Excluir de candidatos todas las películas vistas por el usuario (originales + imputadas)
+        train_seen_ids = set(r.movie_id for r in rec.train_reviews)
+        target_id = rec.target_movie_id
+        unseen_ids = [m.id for m in movies if m.id not in train_seen_ids]
+
+        svd_scores = svd_model.score_single_user(rec.train_reviews, unseen_ids)
+        valid_mask = ~np.isnan(svd_scores)
+        n_valid = int(np.sum(valid_mask))
+
+        if n_valid > 0:
+            valid_indices = np.where(valid_mask)[0]
+            v_scores = svd_scores[valid_indices]
+            v_ids = [unseen_ids[idx] for idx in valid_indices]
+            order = np.lexsort((v_ids, -v_scores))
+            top_svd = [v_ids[idx] for idx in order[:k]]
+        else:
+            top_svd = []
+
+        if len(top_svd) < k:
+            already = train_seen_ids.union(set(top_svd))
+            pop_fill = [
+                mid
+                for mid, _ in popularity_index.get_top_popular(limit=k * 2, exclude_ids=already)
+            ]
+            needed = k - len(top_svd)
+            top_svd.extend(pop_fill[:needed])
+
+        user_top = top_svd[:k]
+        for mid in user_top:
+            recommended_movies_set.add(mid)
+
+        rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+        hits.append(compute_hit_rate(rank, k))
+        ndcgs.append(compute_ndcg(rank, k))
+
+    hr_val = float(np.mean(hits)) if hits else 0.0
+    ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
+    cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+
+    return ModelEvaluationResult(
+        name=f"svd_{svd_model.variant}_k{svd_model.n_factors}",
+        hit_rate=hr_val,
+        ndcg=ndcg_val,
+        coverage=cov_val,
+        ndcg_per_user=ndcgs,
+        hits_per_user=hits,
+        recommended_unique_movies=len(recommended_movies_set),
+        n_users=len(eval_users),
+    )
+
+
+def evaluate_content_svd_fusion(
+    movies: list[Movie],
+    eval_users: list[EvalUserRecord],
+    content_index: ContentIndex,
+    svd_model: SVDCollaborativeModel,
+    w_content: float = 1.0,
+    w_svd: float = 1.0,
+    k: int = DEFAULT_K,
+    batch_size: int = 500,
+) -> ModelEvaluationResult:
+    """Evalúa la fusión RRF de Contenido y SVD con pesos iguales a 1 (Paso 2 de N7)."""
+    matrix = content_index.matrix
+    if matrix is None or not eval_users:
+        return ModelEvaluationResult(
+            name=f"fusion_c{w_content}_svd{w_svd}",
+            hit_rate=0.0,
+            ndcg=0.0,
+            coverage=0.0,
+            ndcg_per_user=[],
+            hits_per_user=[],
+            recommended_unique_movies=0,
+            n_users=len(eval_users),
+        )
+
+    movie_id_to_idx = content_index.movie_id_to_idx
+    idx_to_movie_id = content_index.idx_to_movie_id
+    matrix_t = matrix.T.tocsc()
+    n_movies = len(movie_id_to_idx)
+
+    hits: list[float] = []
+    ndcgs: list[float] = []
+    recommended_movies_set: set[str] = set()
+
+    n_eval = len(eval_users)
+    for b_start in range(0, n_eval, batch_size):
+        b_end = min(b_start + batch_size, n_eval)
+        batch_slice = eval_users[b_start:b_end]
+
+        profile_rows: list[csr_matrix] = []
+        active_indices: list[int] = []
+
+        for rel_idx, rec in enumerate(batch_slice):
+            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
+            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
+
+            weighted: list[tuple[str, float]] = []
+            for r in rec.train_reviews:
+                diff = float(r.rating or 0.0) - mean_r
+                if diff > 0.0:
+                    conf = 0.5 if r.is_imputed else 1.0
+                    weighted.append((r.movie_id, diff * conf))
+
+            if not weighted:
+                for r in rec.train_reviews:
+                    if float(r.rating or 0.0) >= 3.0:
+                        conf = 0.5 if r.is_imputed else 1.0
+                        weighted.append((r.movie_id, 1.0 * conf))
+
+            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
+            for mid, w in weighted:
+                m_idx = movie_id_to_idx.get(mid)
+                if m_idx is not None:
+                    p_vec = p_vec + (matrix[m_idx] * w)
+
+            if p_vec.nnz > 0:
+                p_vec = normalize(p_vec, norm="l2", copy=False)
+                profile_rows.append(p_vec)
+                active_indices.append(rel_idx)
+
+        batch_sim = None
+        if profile_rows:
+            batch_mat = vstack(profile_rows, format="csr")
+            batch_sim = batch_mat.dot(matrix_t).toarray()
+
+        active_ptr = 0
+        for rel_idx, rec in enumerate(batch_slice):
+            train_seen_ids = set(r.movie_id for r in rec.train_reviews)
+            target_id = rec.target_movie_id
+
+            unseen_indices = [
+                idx for idx in range(n_movies)
+                if idx_to_movie_id[idx] not in train_seen_ids
+            ]
+            unseen_ids = [idx_to_movie_id[idx] for idx in unseen_indices]
+
+            if rel_idx in active_indices and batch_sim is not None:
+                sim_row = batch_sim[active_ptr]
+                active_ptr += 1
+                c_scores = sim_row[unseen_indices]
+            else:
+                c_scores = np.zeros(len(unseen_indices), dtype=np.float32)
+
+            # Puntuación colaborativa SVD para películas no vistas
+            svd_scores = svd_model.score_single_user(rec.train_reviews, unseen_ids)
+
+            scores_dict = {"content": c_scores, "svd": svd_scores}
+            weights_dict = {"content": w_content, "svd": w_svd}
+
+            fused = compute_rrf_single_user(
+                unseen_movie_ids=unseen_ids,
+                scores_by_source=scores_dict,
+                weights=weights_dict,
+                k=60,
+            )
+
+            user_top = [mid for mid, _ in fused[:k]]
+            for mid in user_top:
+                recommended_movies_set.add(mid)
+
+            rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+            hits.append(compute_hit_rate(rank, k))
+            ndcgs.append(compute_ndcg(rank, k))
+
+    hr_val = float(np.mean(hits)) if hits else 0.0
+    ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
+    cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+
+    return ModelEvaluationResult(
+        name=f"fusion_c{w_content}_svd{w_svd}",
+        hit_rate=hr_val,
+        ndcg=ndcg_val,
+        coverage=cov_val,
+        ndcg_per_user=ndcgs,
+        hits_per_user=hits,
+        recommended_unique_movies=len(recommended_movies_set),
+        n_users=n_eval,
+    )
+
+
+def run_svd_selection_and_adoption(
+    movies: list[Movie],
+    train_reviews: list[Review],
+    tune_users: list[EvalUserRecord],
+    content_index: ContentIndex,
+    popularity_index: PopularityIndex,
+    k: int = DEFAULT_K,
+) -> None:
+    """Ejecuta los dos pasos metodológicos de N7: selección aislada y adopción en fusión."""
+    variants: list[Literal["centered", "binarized"]] = ["centered", "binarized"]
+    factor_options = [10, 20, 50]
+
+    baseline_content = evaluate_content_model(movies, tune_users, content_index, k=k)
+    baseline_pop = evaluate_popularity_model(movies, tune_users, popularity_index, k=k)
+
+    print("\n### Paso 1: Selección de Variante y Factores de PureSVD Aislado (Mitad Par)")
+    print(f"Población evaluada: {len(tune_users)} usuarios | k={k}\n")
+    print(
+        "| Variante | k | HitRate@10 | NDCG@10 | Coverage@10 | Películas | "
+        "Δ vs Contenido | t (vs C) | Δ vs Pop | t (vs Pop) | Tiempo Fit |"
+    )
+    print(
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
+    )
+
+    best_model: SVDCollaborativeModel | None = None
+    best_ndcg = -1.0
+    best_variant = ""
+    best_k = 0
+
+    for var in variants:
+        for n_fact in factor_options:
+            t0 = time.perf_counter()
+            model = SVDCollaborativeModel(
+                variant=var,
+                n_factors=n_fact,
+                random_state=42,
+            )
+            model.fit(movies, train_reviews)
+            fit_time = time.perf_counter() - t0
+
+            res = evaluate_svd_model(movies, tune_users, model, popularity_index, k=k)
+            comp_c = compute_paired_comparison(res, baseline_content)
+            comp_p = compute_paired_comparison(res, baseline_pop)
+
+            print(
+                f"| {var} | {n_fact} | {res.hit_rate:.4f} | {res.ndcg:.4f} | "
+                f"{res.coverage:.4f} | {res.recommended_unique_movies:,} | "
+                f"{comp_c['delta_mean']:+.6f} | {comp_c['t_stat']:+.2f} | "
+                f"{comp_p['delta_mean']:+.6f} | {comp_p['t_stat']:+.2f} | {fit_time:.2f}s |"
+            )
+
+            if res.ndcg > best_ndcg:
+                best_ndcg = res.ndcg
+                best_model = model
+                best_variant = var
+                best_k = n_fact
+
+    print(
+        f"\n--> Configuración ganadora aislada: {best_variant} con k={best_k} "
+        f"(NDCG@10 = {best_ndcg:.4f})"
+    )
+
+    # Paso 2: Incorporación a la fusión con w_content = 1 y w_svd = 1
+    assert best_model is not None
+    print(
+        "\n### Paso 2: Incorporación a la Fusión RRF (w_content=1.0, w_svd=1.0) "
+        "vs Baseline (Commit 5)"
+    )
+    res_fusion = evaluate_content_svd_fusion(
+        movies,
+        tune_users,
+        content_index,
+        best_model,
+        w_content=1.0,
+        w_svd=1.0,
+        k=k,
+    )
+    comp_f = compute_paired_comparison(res_fusion, baseline_content)
+
+    print(
+        f"- HitRate@10: {res_fusion.hit_rate:.4f}\n"
+        f"- NDCG@10: {res_fusion.ndcg:.4f}\n"
+        f"- Coverage@10: {res_fusion.coverage:.4f} "
+        f"({res_fusion.recommended_unique_movies:,} películas)\n"
+        f"- $\\bar{{\\Delta}}\\text{{ NDCG@10}}: {comp_f['delta_mean']:+.6f}$ "
+        f"(SE = {comp_f['se']:.6f}, t = {comp_f['t_stat']:.2f})\n"
+        f"- Cambio relativo en cobertura: {comp_f['coverage_diff_rel']*100:+.1f}%\n"
+        f"- **Dictamen N5:** `{comp_f['verdict']}`"
+    )
+
+
 def run_evaluation(
     k: int = DEFAULT_K,
     include_report: bool = False,
     force_offline: bool = False,
     run_rrf_grid: bool = False,
     run_soup_grid: bool = False,
+    run_svd_grid: bool = False,
 ) -> int:
     """Ejecuta el protocolo de evaluación completo."""
     t0 = time.perf_counter()
@@ -782,6 +1070,11 @@ def run_evaluation(
 
     if run_soup_grid:
         run_review_soup_grid_search(movies, train_reviews, tune_users, k=k)
+
+    if run_svd_grid:
+        run_svd_selection_and_adoption(
+            movies, train_reviews, tune_users, content_index, popularity_index, k=k
+        )
 
     # 5. Evaluar modelos sobre la mitad par
     tune_results: dict[str, ModelEvaluationResult] = {
@@ -836,6 +1129,11 @@ def main() -> None:
         action="store_true",
         help="Ejecutar grilla de evaluación Review Soup (N8)",
     )
+    parser.add_argument(
+        "--svd-grid",
+        action="store_true",
+        help="Ejecutar selección aislada y adopción de PureSVD (N7)",
+    )
     args = parser.parse_args()
 
     sys.exit(
@@ -845,6 +1143,7 @@ def main() -> None:
             force_offline=args.offline,
             run_rrf_grid=args.rrf_grid,
             run_soup_grid=args.soup_grid,
+            run_svd_grid=args.svd_grid,
         )
     )
 

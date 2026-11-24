@@ -15,6 +15,7 @@ from fusion import (
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from sklearn.preprocessing import normalize
+from svd_model import SVDCollaborativeModel
 
 logger = setup_logger("recommender-service.user_recommender")
 
@@ -64,6 +65,8 @@ class UserRecommenderIndex:
         known_user_ids: set[str] | None = None,
         w_content: float = DEFAULT_W_CONTENT,
         w_popularity: float = DEFAULT_W_POPULARITY,
+        svd_model: SVDCollaborativeModel | None = None,
+        w_svd: float = 0.0,
         rrf_k: int = DEFAULT_RRF_K,
     ) -> None:
         self.content_index = content_index
@@ -78,6 +81,8 @@ class UserRecommenderIndex:
         )
         self.w_content = w_content
         self.w_popularity = w_popularity
+        self.svd_model = svd_model
+        self.w_svd = w_svd
         self.rrf_k = rrf_k
 
         self.user_recommendations: dict[str, list[UserRecommendationItem]] = {}
@@ -106,9 +111,13 @@ class UserRecommenderIndex:
         matrix_t = matrix.T.tocsc()
         n_movies = matrix.shape[0]
 
-        # 1. Agrupar reseñas por usuario
+        # 1. Agrupar reseñas por usuario (separando matriz de vistas totales)
         user_history: dict[str, list[tuple[str, float]]] = {}
+        all_user_seen: dict[str, set[str]] = {}
+        user_full_reviews: dict[str, list[Review]] = {}
         for r in self.reviews:
+            all_user_seen.setdefault(r.user_id, set()).add(r.movie_id)
+            user_full_reviews.setdefault(r.user_id, []).append(r)
             if r.rating is not None and r.movie_id in movie_id_to_idx:
                 user_history.setdefault(r.user_id, []).append((r.movie_id, float(r.rating)))
 
@@ -165,10 +174,16 @@ class UserRecommenderIndex:
 
             for i, uid in enumerate(active_uids):
                 sim_row = batch_sim[i]
-                seen_ids = set(mid for mid, _ in user_history[uid])
+                seen_ids = all_user_seen.get(uid, set())
 
-                if self.w_popularity > 0.0:
-                    # Fusión RRF sobre todo el catálogo no visto (Decisión N6)
+                has_svd = (
+                    self.w_svd > 0.0
+                    and self.svd_model is not None
+                    and self.svd_model.is_fitted
+                )
+
+                if self.w_popularity > 0.0 or has_svd:
+                    # Fusión RRF sobre todo el catálogo no visto (Decisiones N6 / N7)
                     unseen_indices = [
                         idx for idx in range(n_movies)
                         if idx_to_movie_id[idx] not in seen_ids
@@ -179,10 +194,23 @@ class UserRecommenderIndex:
                         [self.popularity_index.scores.get(mid, 0.0) for mid in unseen_ids],
                         dtype=np.float32,
                     )
+                    scores_by_source = {"content": c_scores, "popularity": p_scores}
+                    weights_by_source = {
+                        "content": self.w_content,
+                        "popularity": self.w_popularity,
+                    }
+
+                    if has_svd and self.svd_model is not None:
+                        u_revs = user_full_reviews.get(uid, [])
+                        scores_by_source["svd"] = self.svd_model.score_single_user(
+                            u_revs, unseen_ids
+                        )
+                        weights_by_source["svd"] = self.w_svd
+
                     fused_ranked = compute_rrf_single_user(
                         unseen_movie_ids=unseen_ids,
-                        scores_by_source={"content": c_scores, "popularity": p_scores},
-                        weights={"content": self.w_content, "popularity": self.w_popularity},
+                        scores_by_source=scores_by_source,
+                        weights=weights_by_source,
                         k=self.rrf_k,
                     )
                     top_fused = fused_ranked[: self.top_n]
