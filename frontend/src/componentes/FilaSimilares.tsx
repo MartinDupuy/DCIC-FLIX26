@@ -1,5 +1,6 @@
 import useEmblaCarousel from 'embla-carousel-react';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { EsqueletoTarjeta } from './EsqueletoTarjeta';
 import { EstadoEsperaRecomendador } from './EstadoEsperaRecomendador';
 import { TarjetaPelicula } from './TarjetaPelicula';
@@ -51,6 +52,7 @@ export function FilaSimilares({
   error,
   onReintentar,
 }: FilaSimilaresProps): React.ReactElement {
+  const { t } = useIdioma();
   const [visorRef, api] = useEmblaCarousel({
     align: 'start',
     dragFree: true,
@@ -83,11 +85,11 @@ export function FilaSimilares({
       <div className="mb-3 flex items-center justify-between px-gutter">
         <h2 className="flex items-center gap-2 text-xl font-semibold text-fg">
           <span aria-hidden="true" className="h-5 w-1 bg-accent" />
-          Películas similares
+          {t('similares_titulo')}
         </h2>
         {!esperandoRecomendador && !cargando && !error && similares.length > 0 && (
           <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent">
-            Afinidad temática
+            {t('similares_afinidad')}
           </span>
         )}
       </div>
