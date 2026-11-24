@@ -224,7 +224,7 @@ services:
     restart: unless-stopped
     environment:
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-gemini-3.8-flash}
+      LLM_MODEL: ${LLM_MODEL:-gemini-flash-lite-latest}
     volumes:
       - secrets_llm:/run/secrets:ro
     networks:

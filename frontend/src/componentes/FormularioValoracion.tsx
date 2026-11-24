@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { enviarInteraccion } from '../api/cliente';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { useUsuario } from '../contextos/UsuarioContext';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
 import type { Resena } from '../tipos';
@@ -45,6 +46,7 @@ export function FormularioValoracion({
 }: FormularioValoracionProps): React.ReactElement {
   const { usuarioActivo } = useUsuario();
   const { data: estadoSistema } = useEstadoSistema();
+  const { t } = useIdioma();
 
   const [calificacion, setCalificacion] = useState<number>(5);
   const [comentario, setComentario] = useState('');
@@ -128,9 +130,9 @@ export function FormularioValoracion({
     <div className="rounded-md border border-line bg-surface p-6 shadow-card mb-8">
       <div className="flex items-center justify-between border-b border-line pb-4 mb-4">
         <div>
-          <h3 className="text-lg font-bold text-fg">Valora esta película</h3>
+          <h3 className="text-lg font-bold text-fg">{t('valora_titulo')}</h3>
           <p className="text-xs text-fg-muted mt-0.5">
-            Participando como{' '}
+            {t('participando_como')}{' '}
             <span className="font-semibold text-accent">
               {usuarioActivo?.user_name || usuarioActivo?.user_id || 'usr_0001'}
             </span>
@@ -140,7 +142,7 @@ export function FormularioValoracion({
         {/* Indicador de estado del sistema (§4.A.3) */}
         {!estaListo && (
           <span className="rounded bg-accent/20 px-2.5 py-1 text-xs font-semibold text-accent-fg border border-accent/40 animate-pulse">
-            Inicializando ({estadoSistema?.phase || 'esperando'})
+            {t('inicializando')} ({estadoSistema?.phase || 'esperando'})
           </span>
         )}
       </div>
@@ -150,10 +152,11 @@ export function FormularioValoracion({
         <div className="rounded border border-line/60 bg-bg/80 p-3.5 mb-5 text-xs text-fg-muted flex items-start gap-3">
           <span className="text-base leading-none">⏳</span>
           <div>
-            <p className="font-semibold text-fg">La emisión de valoraciones está en pausa</p>
+            <p className="font-semibold text-fg">{t('valoracion_en_pausa_titulo')}</p>
             <p className="mt-0.5">
-              El ecosistema se encuentra en fase <strong className="text-accent">{estadoSistema?.phase}</strong> ({estadoSistema?.progress || 0}%).
-              Esta sección se habilitará automáticamente al completar la curación, sin necesidad de recargar la página.
+              {t('valoracion_en_pausa_desc')}{' '}
+              <strong className="text-accent">{estadoSistema?.phase}</strong> ({estadoSistema?.progress || 0}%).{' '}
+              {t('valoracion_en_pausa_fin')}
             </p>
           </div>
         </div>
@@ -169,9 +172,13 @@ export function FormularioValoracion({
         {/* Selector interactivo de estrellas (1..5) */}
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wider text-fg-subtle mb-1.5">
-            Calificación (1 a 5 estrellas)
+            {t('calificacion_estrellas')}
           </label>
-          <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Calificación de 1 a 5 estrellas">
+          <div
+            className="flex items-center gap-1.5"
+            role="radiogroup"
+            aria-label={t('calificacion_estrellas')}
+          >
             {[1, 2, 3, 4, 5].map((estrella) => {
               const activa = (hoverRating ?? calificacion) >= estrella;
               return (
@@ -185,7 +192,7 @@ export function FormularioValoracion({
                   className={`text-2xl transition-transform duration-100 hover:scale-110 disabled:opacity-40 disabled:pointer-events-none ${
                     activa ? 'text-accent' : 'text-line'
                   }`}
-                  aria-label={`${estrella} estrellas`}
+                  aria-label={`${estrella} ${t('estrellas_aria')}`}
                 >
                   ★
                 </button>
@@ -201,7 +208,7 @@ export function FormularioValoracion({
         <div>
           <div className="flex justify-between items-center mb-1.5">
             <label htmlFor="comentario-input" className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">
-              Crítica u opinión (mín. 10 caracteres)
+              {t('critica_opinion')}
             </label>
             <span
               className={`text-[11px] ${
@@ -223,8 +230,8 @@ export function FormularioValoracion({
             onChange={(e) => setComentario(e.target.value)}
             placeholder={
               estaListo
-                ? 'Escribe tu reseña sobre la película, dirección, actores o guión...'
-                : 'Formulario pausado temporalmente hasta finalizar fase ready...'
+                ? t('placeholder_resena')
+                : t('placeholder_resena_pausa')
             }
             className="w-full rounded border border-line bg-bg p-3 text-sm text-fg placeholder:text-fg-subtle focus:border-accent focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
           />
@@ -237,7 +244,7 @@ export function FormularioValoracion({
             disabled={!estaListo || enviando || comentario.trim().length < 10}
             className="rounded-sm bg-accent px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:pointer-events-none"
           >
-            {enviando ? 'Enviando interacción...' : 'Publicar reseña'}
+            {enviando ? t('enviando_interaccion') : t('btn_publicar_resena')}
           </button>
         </div>
       </form>

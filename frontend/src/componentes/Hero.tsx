@@ -1,5 +1,6 @@
 import { motion } from 'motion/react';
 import { Link } from 'react-router-dom';
+import { useIdioma } from '../contextos/IdiomaContext';
 import type { PeliculaResumen } from '../tipos';
 
 interface HeroProps {
@@ -7,11 +8,10 @@ interface HeroProps {
 }
 
 export function Hero({ pelicula }: HeroProps) {
-  const generosTexto = Array.isArray(pelicula.genres)
-    ? pelicula.genres.slice(0, 3).join(', ')
-    : typeof pelicula.genres === 'string'
-    ? pelicula.genres
-    : '';
+  const { t, traducirListaGeneros } = useIdioma();
+  const generosTexto = traducirListaGeneros(
+    Array.isArray(pelicula.genres) ? pelicula.genres.slice(0, 3) : pelicula.genres
+  );
 
   return (
     <header className="relative isolate flex min-h-[70svh] items-end overflow-hidden">
@@ -61,7 +61,7 @@ export function Hero({ pelicula }: HeroProps) {
           to={`/pelicula/${pelicula.id}`}
           className="mt-6 inline-flex rounded-sm bg-fg px-6 py-2.5 text-base font-semibold text-bg transition-colors duration-150 hover:bg-fg/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
         >
-          Ver ficha
+          {t('btn_ver_ficha')}
         </Link>
       </motion.div>
     </header>

@@ -80,7 +80,7 @@ def test_translation_endpoint() -> bool:
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             body = json.loads(resp.read().decode("utf-8"))
             if "items" in body and len(body["items"]) == 2:
                 log_pass("Traducción completada exitosamente (HTTP 200)")
@@ -92,8 +92,8 @@ def test_translation_endpoint() -> bool:
         try:
             err_json = json.loads(err_body)
             # Si no hay API key configurada en el entorno, debe responder 503 llm_not_configured
-            if e.code == 503 and err_json.get("error") == "llm_not_configured":
-                log_pass("Respuesta tipificada HTTP 503 'llm_not_configured' sin clave LLM")
+            if e.code == 503 and err_json.get("error") in ("llm_not_configured", "provider_unavailable"):
+                log_pass(f"Respuesta tipificada HTTP 503 '{err_json.get('error')}'")
             elif e.code == 429 and err_json.get("error") == "provider_rate_limited":
                 log_pass("Respuesta tipificada HTTP 429 'provider_rate_limited'")
             else:

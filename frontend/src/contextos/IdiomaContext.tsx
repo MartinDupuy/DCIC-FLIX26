@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { t, traducirGenero, traducirListaGeneros } from '../i18n/mensajes';
 import type { IdiomaCodigo, IdiomaInfo } from '../tipos';
 
 const CLAVE_STORAGE_IDIOMA = 'dcic_flix_idioma';
@@ -19,6 +20,9 @@ interface IdiomaContextType {
   setIdioma: (codigo: IdiomaCodigo) => void;
   idiomasDisponibles: IdiomaInfo[];
   idiomaActualInfo: IdiomaInfo;
+  t: (clave: string, params?: Record<string, string | number>) => string;
+  traducirGenero: (genero: string) => string;
+  traducirListaGeneros: (generos: string[] | string | null | undefined) => string;
 }
 
 const IdiomaContext = createContext<IdiomaContextType | undefined>(undefined);
@@ -53,6 +57,10 @@ export function IdiomaProvider({ children }: { children: React.ReactNode }): Rea
         setIdioma,
         idiomasDisponibles: IDIOMAS_DISPONIBLES,
         idiomaActualInfo,
+        t: (clave: string, params?: Record<string, string | number>) =>
+          t(clave, idioma, params),
+        traducirGenero: (g: string) => traducirGenero(g, idioma),
+        traducirListaGeneros: (gl) => traducirListaGeneros(gl, idioma),
       }}
     >
       {children}
@@ -67,3 +75,4 @@ export function useIdioma(): IdiomaContextType {
   }
   return context;
 }
+

@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { obtenerHistorialUsuario } from '../api/cliente';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { useUsuario } from '../contextos/UsuarioContext';
 import type { Resena } from '../tipos';
 
 export default function HistorialUsuario(): React.ReactElement {
   const { usuarioActivo, cargandoUsuario } = useUsuario();
+  const { t } = useIdioma();
   const [pagina, setPagina] = useState(1);
   const pageSize = 15;
 
@@ -29,16 +31,16 @@ export default function HistorialUsuario(): React.ReactElement {
             </span>
             <div>
               <h1 className="text-2xl font-black text-fg">
-                {cargandoUsuario ? 'Cargando perfil...' : usuarioActivo?.user_name || usuarioActivo?.user_id || 'usr_0001'}
+                {cargandoUsuario ? t('historial_cargando') : usuarioActivo?.user_name || usuarioActivo?.user_id || 'usr_0001'}
               </h1>
               <p className="text-xs text-fg-subtle mt-0.5">
-                Identificador canónico: <span className="font-mono text-fg-muted">{usuarioActivo?.user_id || 'usr_0001'}</span>
+                {t('historial_id_canonico')} <span className="font-mono text-fg-muted">{usuarioActivo?.user_id || 'usr_0001'}</span>
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 self-start sm:self-auto rounded bg-bg px-3 py-1.5 border border-line text-xs font-semibold text-fg-muted">
-            <span>Total de valoraciones:</span>
+            <span>{t('historial_total')}</span>
             <strong className="text-fg text-sm">{data?.total ?? usuarioActivo?.reviews_count ?? 0}</strong>
           </div>
         </div>
@@ -48,7 +50,7 @@ export default function HistorialUsuario(): React.ReactElement {
       <section aria-label="Historial de valoraciones emitidas">
         <h2 className="flex items-center gap-2 text-xl font-bold text-fg mb-4">
           <span aria-hidden="true" className="h-5 w-1 bg-accent" />
-          Historial de Opiniones y Valoraciones
+          {t('historial_titulo')}
         </h2>
 
         {isLoading ? (
@@ -59,22 +61,22 @@ export default function HistorialUsuario(): React.ReactElement {
           </div>
         ) : isError ? (
           <div className="rounded-md border border-line bg-surface p-8 text-center text-sm text-fg-muted">
-            Error al consultar el historial del usuario. Verifica la conexión con el servidor.
+            {t('historial_error')}
           </div>
         ) : !data || data.items.length === 0 ? (
           <div className="rounded-md border border-line bg-surface p-12 text-center text-fg-muted">
             <span className="text-4xl block mb-2" role="img" aria-label="Sin opiniones">
               ✍️
             </span>
-            <p className="font-semibold text-fg">No has emitido valoraciones todavía</p>
+            <p className="font-semibold text-fg">{t('historial_vacio_titulo')}</p>
             <p className="text-xs text-fg-subtle mt-1 max-w-sm mx-auto">
-              Navega por el catálogo de películas y comparte tus opiniones y calificaciones cinematográficas.
+              {t('historial_vacio_desc')}
             </p>
             <Link
               to="/"
               className="mt-5 inline-flex rounded-sm bg-accent px-4 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-accent-hover transition-colors"
             >
-              Explorar películas
+              {t('historial_explorar_btn')}
             </Link>
           </div>
         ) : (

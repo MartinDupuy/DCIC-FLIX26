@@ -13,7 +13,7 @@ import { Poster } from '../componentes/Poster';
 import { useIdioma } from '../contextos/IdiomaContext';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
 import { useTraduccionPelicula } from '../hooks/useTraduccionPelicula';
-import type { ItemTraduccion, Resena } from '../tipos';
+import type { ItemTraduccion, Resena, ResultadoItemTraduccion } from '../tipos';
 
 export default function DetallePelicula() {
   const { id } = useParams<{ id: string }>();
@@ -24,7 +24,7 @@ export default function DetallePelicula() {
   const [reviewProcesando, setReviewProcesando] = useState<Resena | null>(null);
   const [mostrarOriginal, setMostrarOriginal] = useState<Record<string, boolean>>({});
 
-  const { idioma, esOriginal, idiomaActualInfo } = useIdioma();
+  const { idioma, esOriginal, idiomaActualInfo, t, traducirListaGeneros } = useIdioma();
 
   const toggleOriginal = (itemId: string) => {
     setMostrarOriginal((prev) => ({ ...prev, [itemId]: !prev[itemId] }));
@@ -92,22 +92,25 @@ export default function DetallePelicula() {
   const sinopsis =
     pelicula?.fullplot || pelicula?.plot || 'No hay sinopsis disponible para esta película.';
 
-  // Invocación incondicional de hooks para respetar las reglas de React
-  const itemsATraducir = useMemo<ItemTraduccion[]>(() => {
-    if (!pelicula) return [];
-    const items: ItemTraduccion[] = [];
-    if (sinopsis && sinopsis !== 'No hay sinopsis disponible para esta película.') {
-      items.push({ id: 'synopsis', text: sinopsis });
+  // Bloque 1: Sinopsis y trama (E6a-P2)
+  const itemsSinopsis = useMemo<ItemTraduccion[]>(() => {
+    if (!pelicula || !sinopsis || sinopsis === 'No hay sinopsis disponible para esta película.') {
+      return [];
     }
-    if (resenasData?.items) {
-      for (const r of resenasData.items) {
-        if (r.comment && r.comment.trim()) {
-          items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
-        }
+    return [{ id: 'synopsis', text: sinopsis }];
+  }, [pelicula, sinopsis]);
+
+  // Bloque 2: Reseñas por página (E6a-P2)
+  const itemsResenas = useMemo<ItemTraduccion[]>(() => {
+    if (!resenasData?.items) return [];
+    const items: ItemTraduccion[] = [];
+    for (const r of resenasData.items) {
+      if (r.comment && r.comment.trim()) {
+        items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
       }
     }
     return items;
-  }, [pelicula, sinopsis, resenasData?.items]);
+  }, [resenasData?.items]);
 
   const protectedTerms = useMemo(() => {
     if (!pelicula) return [];
@@ -118,13 +121,39 @@ export default function DetallePelicula() {
     return terms.filter(Boolean);
   }, [pelicula]);
 
-  const { mapaTraducciones, cargandoTraduccion, errorTraduccion } = useTraduccionPelicula({
+  // Invocación incondicional de hooks de traducción por bloque (E6a-P2, E6a-P3)
+  const {
+    mapaTraducciones: mapaSinopsis,
+    cargandoTraduccion: cargandoSinopsis,
+    errorTraduccion: errorSinopsis,
+  } = useTraduccionPelicula({
     movieId: id || '',
+    tipoBloque: 'sinopsis',
     idioma,
-    items: itemsATraducir,
+    items: itemsSinopsis,
     protectedTerms,
     habilitado: Boolean(pelicula && estadoSistema?.services?.llm === 'healthy'),
   });
+
+  const { mapaTraducciones: mapaResenas } = useTraduccionPelicula({
+    movieId: id || '',
+    tipoBloque: `resenas_p${paginaResenas}`,
+    idioma,
+    items: itemsResenas,
+    protectedTerms,
+    habilitado: Boolean(pelicula && resenasData && estadoSistema?.services?.llm === 'healthy'),
+  });
+
+  // Mapa unificado de traducciones
+  const mapaTraducciones = useMemo(() => {
+    const map = new Map<string, ResultadoItemTraduccion>();
+    mapaSinopsis.forEach((v, k) => map.set(k, v));
+    mapaResenas.forEach((v, k) => map.set(k, v));
+    return map;
+  }, [mapaSinopsis, mapaResenas]);
+
+  const cargandoTraduccion = cargandoSinopsis;
+  const errorTraduccion = errorSinopsis;
 
   const handleReviewEnviada = (nuevaReview: Resena) => {
     setReviewProcesando(nuevaReview);
@@ -158,26 +187,22 @@ export default function DetallePelicula() {
           <span className="text-4xl" role="img" aria-label="Película no disponible">
             🎬
           </span>
-          <h1 className="mt-4 text-2xl font-bold text-fg">Película no disponible</h1>
+          <h1 className="mt-4 text-2xl font-bold text-fg">{t('pelicula_no_disponible')}</h1>
           <p className="mt-2 text-sm text-fg-muted">
-            La película solicitada no existe o fue actualizada durante el proceso de curación de datos.
+            {t('pelicula_no_disponible_desc')}
           </p>
           <Link
             to="/"
             className="mt-6 inline-flex rounded-sm bg-accent px-5 py-2.5 text-sm font-semibold text-fg transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
-            Volver al catálogo
+            {t('btn_volver_catalogo')}
           </Link>
         </div>
       </div>
     );
   }
 
-  const generosTexto = Array.isArray(pelicula.genres)
-    ? pelicula.genres.join(', ')
-    : typeof pelicula.genres === 'string'
-    ? pelicula.genres
-    : '';
+  const generosTexto = traducirListaGeneros(pelicula.genres);
 
   const duracionTexto = pelicula.runtime ? `${pelicula.runtime} min` : null;
 
@@ -212,7 +237,7 @@ export default function DetallePelicula() {
           >
             <path d="M19 12H5M12 19l-7-7 7-7" />
           </svg>
-          <span>Volver al catálogo</span>
+          <span>{t('btn_volver_catalogo')}</span>
         </Link>
       </div>
 
@@ -257,12 +282,12 @@ export default function DetallePelicula() {
               <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold uppercase tracking-wider text-fg-subtle">
-                    Sinopsis
+                    {t('sinopsis_titulo')}
                   </h2>
                   {!esOriginal && cargandoTraduccion && (
                     <span className="inline-flex items-center gap-1 rounded bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent animate-pulse">
                       <span className="size-1.5 rounded-full bg-accent animate-ping" />
-                      Traduciendo a {idiomaActualInfo.nombre}...
+                      {t('traduciendo_a')} {idiomaActualInfo.nombre}...
                     </span>
                   )}
                   {!esOriginal && estaTraducidaSinopsis && !mostrarOriginal['synopsis'] && (
@@ -275,7 +300,7 @@ export default function DetallePelicula() {
                       className="rounded bg-surface-hover px-2 py-0.5 text-[10px] font-medium text-fg-subtle"
                       title="No se pudo traducir este bloque. Mostrando texto original."
                     >
-                      Traducción no disponible
+                      {t('traduccion_no_disponible')}
                     </span>
                   )}
                 </div>
@@ -286,7 +311,7 @@ export default function DetallePelicula() {
                     onClick={() => toggleOriginal('synopsis')}
                     className="text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
                   >
-                    {mostrarOriginal['synopsis'] ? 'Ver traducción' : 'Ver original'}
+                    {mostrarOriginal['synopsis'] ? t('btn_ver_traduccion') : t('btn_ver_original')}
                   </button>
                 )}
               </div>
@@ -300,25 +325,25 @@ export default function DetallePelicula() {
             <dl className="mt-8 grid grid-cols-1 gap-y-3 sm:grid-cols-2 text-sm max-w-2xl border-t border-line pt-6">
               {pelicula.directors && pelicula.directors.length > 0 && (
                 <div>
-                  <dt className="text-xs uppercase font-semibold text-fg-subtle">Dirección</dt>
+                  <dt className="text-xs uppercase font-semibold text-fg-subtle">{t('meta_direccion')}</dt>
                   <dd className="mt-0.5 text-fg font-medium">{pelicula.directors.join(', ')}</dd>
                 </div>
               )}
               {pelicula.cast && pelicula.cast.length > 0 && (
                 <div>
-                  <dt className="text-xs uppercase font-semibold text-fg-subtle">Reparto</dt>
+                  <dt className="text-xs uppercase font-semibold text-fg-subtle">{t('meta_reparto')}</dt>
                   <dd className="mt-0.5 text-fg font-medium">{pelicula.cast.join(', ')}</dd>
                 </div>
               )}
               {pelicula.writers && pelicula.writers.length > 0 && (
                 <div>
-                  <dt className="text-xs uppercase font-semibold text-fg-subtle">Guión</dt>
+                  <dt className="text-xs uppercase font-semibold text-fg-subtle">{t('meta_guion')}</dt>
                   <dd className="mt-0.5 text-fg font-medium">{pelicula.writers.join(', ')}</dd>
                 </div>
               )}
               {pelicula.countries && pelicula.countries.length > 0 && (
                 <div>
-                  <dt className="text-xs uppercase font-semibold text-fg-subtle">País</dt>
+                  <dt className="text-xs uppercase font-semibold text-fg-subtle">{t('meta_pais')}</dt>
                   <dd className="mt-0.5 text-fg font-medium">{pelicula.countries.join(', ')}</dd>
                 </div>
               )}
@@ -348,12 +373,12 @@ export default function DetallePelicula() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="flex items-center gap-2 text-2xl font-bold text-fg">
               <span aria-hidden="true" className="h-6 w-1 bg-accent" />
-              Críticas de la audiencia ({resenasData?.total ?? 0})
+              {t('criticas_titulo')} ({resenasData?.total ?? 0})
             </h2>
 
             {/* Selector de ordenamiento */}
             <div className="flex items-center gap-2 text-sm text-fg-muted">
-              <label htmlFor="orden-resenas" className="shrink-0">Ordenar por:</label>
+              <label htmlFor="orden-resenas" className="shrink-0">{t('ordenar_por')}</label>
               <select
                 id="orden-resenas"
                 value={criterioOrden}
@@ -365,10 +390,10 @@ export default function DetallePelicula() {
                 }}
                 className="rounded-sm border border-line bg-surface px-2.5 py-1.5 text-xs text-fg focus-visible:outline-2 focus-visible:outline-fg"
               >
-                <option value="date_desc">Más recientes</option>
-                <option value="date_asc">Más antiguas</option>
-                <option value="rating_desc">Mayor puntuación</option>
-                <option value="rating_asc">Menor puntuación</option>
+                <option value="date_desc">{t('orden_recientes')}</option>
+                <option value="date_asc">{t('orden_antiguas')}</option>
+                <option value="rating_desc">{t('orden_mayor_puntaje')}</option>
+                <option value="rating_asc">{t('orden_menor_puntaje')}</option>
               </select>
             </div>
           </div>
@@ -381,17 +406,17 @@ export default function DetallePelicula() {
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm text-fg">
-                      {reviewProcesando.user_name || 'Tú'}
+                      {reviewProcesando.user_name || t('usuario_tu')}
                     </span>
                     <span className="rounded-sm bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent-fg">
                       ★ {reviewProcesando.rating} / 5
                     </span>
                     <span className="flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider animate-pulse">
                       <span className="size-1.5 rounded-full bg-white animate-ping" />
-                      Procesando...
+                      {t('procesando')}
                     </span>
                   </div>
-                  <time className="text-xs text-fg-subtle">Recién enviado</time>
+                  <time className="text-xs text-fg-subtle">{t('recien_enviado')}</time>
                 </div>
                 {reviewProcesando.comment && (
                   <p className="mt-2 text-sm text-fg leading-relaxed">
@@ -408,11 +433,11 @@ export default function DetallePelicula() {
               </div>
             ) : errorResenas ? (
               <div className="rounded-md border border-line bg-surface p-4 text-center text-sm text-fg-muted">
-                No se pudieron cargar las críticas en este momento.
+                {t('error_resenas')}
               </div>
             ) : !resenasData || resenasData.items.length === 0 ? (
               <div className="rounded-md border border-line bg-surface p-6 text-center text-sm text-fg-muted">
-                Esta película aún no cuenta con críticas registradas.
+                {t('sin_resenas')}
               </div>
             ) : (
               resenasData.items.map((resena) => (
@@ -423,7 +448,7 @@ export default function DetallePelicula() {
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-sm text-fg">
-                        {resena.user_name || 'Usuario de DCIC-Flix'}
+                        {resena.user_name || t('usuario_default')}
                       </span>
                       {resena.rating !== null &&
                       resena.rating !== undefined &&
@@ -433,7 +458,7 @@ export default function DetallePelicula() {
                         </span>
                       ) : (
                         <span className="rounded-sm bg-surface px-2 py-0.5 text-xs text-fg-subtle">
-                          Sin puntaje
+                          {t('sin_puntaje')}
                         </span>
                       )}
                     </div>
@@ -456,7 +481,7 @@ export default function DetallePelicula() {
                         mapaTraducciones.get(`rev_${resena.id}`)?.status === 'ok' && (
                           <div className="mt-1.5 flex items-center justify-between">
                             <span className="text-[10px] text-fg-subtle">
-                              Traducido a {idiomaActualInfo.nombre}
+                              {t('traducido_a')} {idiomaActualInfo.nombre}
                             </span>
                             <button
                               type="button"
@@ -464,8 +489,8 @@ export default function DetallePelicula() {
                               className="text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
                             >
                               {mostrarOriginal[`rev_${resena.id}`]
-                                ? 'Ver traducción'
-                                : 'Ver original'}
+                                ? t('btn_ver_traduccion')
+                                : t('btn_ver_original')}
                             </button>
                           </div>
                         )}
@@ -480,7 +505,7 @@ export default function DetallePelicula() {
           {resenasData && resenasData.total_pages > 1 && (
             <div className="mt-6 flex items-center justify-between border-t border-line pt-4 text-sm">
               <span className="text-xs text-fg-muted">
-                Página {resenasData.page} de {resenasData.total_pages}
+                {t('pagina')} {resenasData.page} {t('de')} {resenasData.total_pages}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -489,7 +514,7 @@ export default function DetallePelicula() {
                   onClick={() => setPaginaResenas((p) => Math.max(1, p - 1))}
                   className="rounded-sm border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none"
                 >
-                  Anterior
+                  {t('btn_anterior')}
                 </button>
                 <button
                   type="button"
@@ -497,7 +522,7 @@ export default function DetallePelicula() {
                   onClick={() => setPaginaResenas((p) => p + 1)}
                   className="rounded-sm border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:bg-surface-hover disabled:opacity-40 disabled:pointer-events-none"
                 >
-                  Siguiente
+                  {t('btn_siguiente')}
                 </button>
               </div>
             </div>
