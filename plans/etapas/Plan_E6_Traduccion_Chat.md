@@ -298,7 +298,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
 
 ## 5. Commits
 
-### C1. `feat(infra): token de servicio para llm-service` [ ]
+### C1. `feat(infra): token de servicio para llm-service` [x]
 - Archivos (a confirmar leyendo `infra/secrets-init` y `docker-compose.yml`): `secrets-init` genera el secreto nuevo de forma idempotente, y el compose lo monta de solo lectura en `api-gateway` y `llm-service`.
 - Decisiones: C-P2.
 - **Comprobación:**

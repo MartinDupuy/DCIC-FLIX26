@@ -41,6 +41,7 @@ EXPECTED_SECRET_VOLUMES = {
     "recommender-service": ("secrets_recommender", True),
     "user-service": ("secrets_user", True),
     "llm-service": ("secrets_llm", True),
+    "api-gateway": ("secrets_gateway", True),
     "cleaning-agent": ("secrets_cleaning", True),
     "data-reader": ("secrets_reader", True),
     "data-writer": ("secrets_writer", True),
@@ -607,7 +608,7 @@ def main() -> int:
     # C. Data-Writer rechaza con 403 peticiones firmadas con token de catalog-service
     print("  -> Verificando rechazo 403 en data-writer ante llamadas con token de catalog:")
     status_writer_auth = probe_http_post_status(
-        "catalog-service", "http://data-writer:8000/reviews", "catalog_token"
+        "catalog-service", "http://data-writer:8000/curation-state", "catalog_token"
     )
     suite.assert_true(
         status_writer_auth == 403,
