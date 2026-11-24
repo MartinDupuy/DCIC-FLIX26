@@ -5,6 +5,7 @@ import type { IdiomaCodigo, ItemTraduccion, ResultadoItemTraduccion } from '../t
 
 interface UseTraduccionOptions {
   movieId: string;
+  tipoBloque?: string;
   idioma: IdiomaCodigo;
   items: ItemTraduccion[];
   protectedTerms?: string[];
@@ -13,6 +14,7 @@ interface UseTraduccionOptions {
 
 export function useTraduccionPelicula({
   movieId,
+  tipoBloque = 'general',
   idioma,
   items,
   protectedTerms = [],
@@ -30,7 +32,7 @@ export function useTraduccionPelicula({
   );
 
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['traduccion', movieId, idioma, itemsSignature],
+    queryKey: ['traduccion', movieId, tipoBloque, idioma, itemsSignature],
     queryFn: async () => {
       return traducirTextos({
         target_lang: idioma,
@@ -39,9 +41,9 @@ export function useTraduccionPelicula({
       });
     },
     enabled: shouldFetch,
-    staleTime: 1000 * 60 * 60, // 1 hora de caché en cliente
+    staleTime: Infinity, // E6a-P3: staleTime: Infinity
     gcTime: 1000 * 60 * 60 * 2,
-    retry: 1,
+    retry: false, // Evita martillar la API ante límites transitorios del proveedor
   });
 
   const mapaTraducciones = useMemo(() => {

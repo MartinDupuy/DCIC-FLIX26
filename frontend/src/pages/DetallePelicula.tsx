@@ -13,7 +13,7 @@ import { Poster } from '../componentes/Poster';
 import { useIdioma } from '../contextos/IdiomaContext';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
 import { useTraduccionPelicula } from '../hooks/useTraduccionPelicula';
-import type { ItemTraduccion, Resena } from '../tipos';
+import type { ItemTraduccion, Resena, ResultadoItemTraduccion } from '../tipos';
 
 export default function DetallePelicula() {
   const { id } = useParams<{ id: string }>();
@@ -92,22 +92,25 @@ export default function DetallePelicula() {
   const sinopsis =
     pelicula?.fullplot || pelicula?.plot || 'No hay sinopsis disponible para esta película.';
 
-  // Invocación incondicional de hooks para respetar las reglas de React
-  const itemsATraducir = useMemo<ItemTraduccion[]>(() => {
-    if (!pelicula) return [];
-    const items: ItemTraduccion[] = [];
-    if (sinopsis && sinopsis !== 'No hay sinopsis disponible para esta película.') {
-      items.push({ id: 'synopsis', text: sinopsis });
+  // Bloque 1: Sinopsis y trama (E6a-P2)
+  const itemsSinopsis = useMemo<ItemTraduccion[]>(() => {
+    if (!pelicula || !sinopsis || sinopsis === 'No hay sinopsis disponible para esta película.') {
+      return [];
     }
-    if (resenasData?.items) {
-      for (const r of resenasData.items) {
-        if (r.comment && r.comment.trim()) {
-          items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
-        }
+    return [{ id: 'synopsis', text: sinopsis }];
+  }, [pelicula, sinopsis]);
+
+  // Bloque 2: Reseñas por página (E6a-P2)
+  const itemsResenas = useMemo<ItemTraduccion[]>(() => {
+    if (!resenasData?.items) return [];
+    const items: ItemTraduccion[] = [];
+    for (const r of resenasData.items) {
+      if (r.comment && r.comment.trim()) {
+        items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
       }
     }
     return items;
-  }, [pelicula, sinopsis, resenasData?.items]);
+  }, [resenasData?.items]);
 
   const protectedTerms = useMemo(() => {
     if (!pelicula) return [];
@@ -118,13 +121,39 @@ export default function DetallePelicula() {
     return terms.filter(Boolean);
   }, [pelicula]);
 
-  const { mapaTraducciones, cargandoTraduccion, errorTraduccion } = useTraduccionPelicula({
+  // Invocación incondicional de hooks de traducción por bloque (E6a-P2, E6a-P3)
+  const {
+    mapaTraducciones: mapaSinopsis,
+    cargandoTraduccion: cargandoSinopsis,
+    errorTraduccion: errorSinopsis,
+  } = useTraduccionPelicula({
     movieId: id || '',
+    tipoBloque: 'sinopsis',
     idioma,
-    items: itemsATraducir,
+    items: itemsSinopsis,
     protectedTerms,
     habilitado: Boolean(pelicula && estadoSistema?.services?.llm === 'healthy'),
   });
+
+  const { mapaTraducciones: mapaResenas } = useTraduccionPelicula({
+    movieId: id || '',
+    tipoBloque: `resenas_p${paginaResenas}`,
+    idioma,
+    items: itemsResenas,
+    protectedTerms,
+    habilitado: Boolean(pelicula && resenasData && estadoSistema?.services?.llm === 'healthy'),
+  });
+
+  // Mapa unificado de traducciones
+  const mapaTraducciones = useMemo(() => {
+    const map = new Map<string, ResultadoItemTraduccion>();
+    mapaSinopsis.forEach((v, k) => map.set(k, v));
+    mapaResenas.forEach((v, k) => map.set(k, v));
+    return map;
+  }, [mapaSinopsis, mapaResenas]);
+
+  const cargandoTraduccion = cargandoSinopsis;
+  const errorTraduccion = errorSinopsis;
 
   const handleReviewEnviada = (nuevaReview: Resena) => {
     setReviewProcesando(nuevaReview);
