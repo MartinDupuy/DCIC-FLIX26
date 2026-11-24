@@ -312,7 +312,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
 - Decisiones: E6a-P1, P2, P4, P5, P6, C-P4, C-P5.
 - **Comprobación:** `pytest` y `ruff check` en `libs/flix_common` en verde, con tests de validación de límites y de idiomas.
 
-### C3. `feat(llm): endpoint de traducción` [ ]
+### C3. `feat(llm): endpoint de traducción` [x]
 - Archivos: extracción del cliente genérico del proveedor, módulo de prompts, traductor con lotes, validaciones y reintento, caché LRU, semáforo de concurrencia, ruta `POST /translate` con verificación del token, tests con proveedor simulado.
 - Decisiones: C-P1, C-P3, E6a-P3, P6, P7, P9.
 - **Comprobación:**
