@@ -8,6 +8,7 @@ from typing import Any
 
 from auth import (
     SCOPE_AUDIT,
+    SCOPE_AUDIT_DETAILS,
     SCOPE_CURATION_STATE,
     SCOPE_GENRES,
     SCOPE_MOVIE_DETAIL,
@@ -834,7 +835,7 @@ def get_audit_details(
     entity_type: str | None = None,
     after: str | None = None,
     limit: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
-    caller: str = Depends(require_caller(*SCOPE_AUDIT)),
+    caller: str = Depends(require_caller(*SCOPE_AUDIT_DETAILS)),
 ) -> CursorPage[dict[str, Any]]:
     """Detalle de registros de auditoría saneados paginado por cursor opaco."""
     after_id = decode_cursor(after) if after else None

@@ -36,7 +36,7 @@ ENDPOINT_SCOPES: dict[str, tuple[str, ...]] = {
     "GET:/curation-state": ("catalog", "recommender", "user_service", "cleaning_agent"),
     # Auditoría
     "GET:/audit/summary": ("catalog", "cleaning_agent"),
-    "GET:/audit/details": ("catalog", "cleaning_agent"),
+    "GET:/audit/details": ("catalog", "cleaning_agent", "recommender"),
 }
 
 # Tuplas de scope derivadas del mapa canónico ENDPOINT_SCOPES para dependencias FastAPI
@@ -48,6 +48,7 @@ SCOPE_REVIEWS_BATCH = ENDPOINT_SCOPES["POST:/reviews/batch"]
 SCOPE_USERS = ENDPOINT_SCOPES["GET:/users"]
 SCOPE_CURATION_STATE = ENDPOINT_SCOPES["GET:/curation-state"]
 SCOPE_AUDIT = ENDPOINT_SCOPES["GET:/audit/summary"]
+SCOPE_AUDIT_DETAILS = ENDPOINT_SCOPES["GET:/audit/details"]
 
 # Cache de tokens cargados en el arranque
 _cached_tokens: dict[str, str] = {}
