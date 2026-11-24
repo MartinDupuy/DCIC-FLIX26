@@ -89,6 +89,43 @@ export default function DetallePelicula() {
     refetchInterval: reviewProcesando ? 1500 : false,
   });
 
+  const sinopsis =
+    pelicula?.fullplot || pelicula?.plot || 'No hay sinopsis disponible para esta película.';
+
+  // Invocación incondicional de hooks para respetar las reglas de React
+  const itemsATraducir = useMemo<ItemTraduccion[]>(() => {
+    if (!pelicula) return [];
+    const items: ItemTraduccion[] = [];
+    if (sinopsis && sinopsis !== 'No hay sinopsis disponible para esta película.') {
+      items.push({ id: 'synopsis', text: sinopsis });
+    }
+    if (resenasData?.items) {
+      for (const r of resenasData.items) {
+        if (r.comment && r.comment.trim()) {
+          items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
+        }
+      }
+    }
+    return items;
+  }, [pelicula, sinopsis, resenasData?.items]);
+
+  const protectedTerms = useMemo(() => {
+    if (!pelicula) return [];
+    const terms: string[] = [];
+    if (pelicula.title) terms.push(pelicula.title);
+    if (pelicula.directors) terms.push(...pelicula.directors);
+    if (pelicula.cast) terms.push(...pelicula.cast.slice(0, 10));
+    return terms.filter(Boolean);
+  }, [pelicula]);
+
+  const { mapaTraducciones, cargandoTraduccion, errorTraduccion } = useTraduccionPelicula({
+    movieId: id || '',
+    idioma,
+    items: itemsATraducir,
+    protectedTerms,
+    habilitado: Boolean(pelicula && estadoSistema?.services?.llm === 'healthy'),
+  });
+
   const handleReviewEnviada = (nuevaReview: Resena) => {
     setReviewProcesando(nuevaReview);
     // Disparar refetch inmediato y programado
@@ -142,42 +179,7 @@ export default function DetallePelicula() {
     ? pelicula.genres
     : '';
 
-  const sinopsis =
-    pelicula.fullplot || pelicula.plot || 'No hay sinopsis disponible para esta película.';
   const duracionTexto = pelicula.runtime ? `${pelicula.runtime} min` : null;
-
-  const itemsATraducir = useMemo<ItemTraduccion[]>(() => {
-    if (!pelicula) return [];
-    const items: ItemTraduccion[] = [];
-    if (sinopsis && sinopsis !== 'No hay sinopsis disponible para esta película.') {
-      items.push({ id: 'synopsis', text: sinopsis });
-    }
-    if (resenasData?.items) {
-      for (const r of resenasData.items) {
-        if (r.comment && r.comment.trim()) {
-          items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
-        }
-      }
-    }
-    return items;
-  }, [pelicula, sinopsis, resenasData?.items]);
-
-  const protectedTerms = useMemo(() => {
-    if (!pelicula) return [];
-    const terms: string[] = [];
-    if (pelicula.title) terms.push(pelicula.title);
-    if (pelicula.directors) terms.push(...pelicula.directors);
-    if (pelicula.cast) terms.push(...pelicula.cast.slice(0, 10));
-    return terms.filter(Boolean);
-  }, [pelicula]);
-
-  const { mapaTraducciones, cargandoTraduccion, errorTraduccion } = useTraduccionPelicula({
-    movieId: id || '',
-    idioma,
-    items: itemsATraducir,
-    protectedTerms,
-    habilitado: Boolean(pelicula && estadoSistema?.services?.llm === 'healthy'),
-  });
 
   const traduccionSinopsis = mapaTraducciones.get('synopsis');
   const estaTraducidaSinopsis = !esOriginal && traduccionSinopsis?.status === 'ok';
