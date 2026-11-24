@@ -329,7 +329,7 @@ El frontend debe poder mostrar la ficha completa utilizando el contenido origina
   - Un fallo simulado del proveedor llega como 503 con código y sin trazas internas.
   - El gateway no tiene `LLM_API_KEY` en su entorno ni conexión a RabbitMQ.
 
-### C5. `feat(frontend): selector de idioma y traducción de la ficha` [ ]
+### C5. `feat(frontend): selector de idioma y traducción de la ficha` [x]
 - Archivos (nombres a confirmar contra el frontend real): cliente de traducción y hook con TanStack Query, selector de idioma, integración en la ficha para sinopsis, trama y reseñas, botón "Ver original", aviso de fallo, estado deshabilitado según `services.llm`.
 - Decisiones: E6a-P1, P2, P5, P8, C-P7.
 - **Comprobación:**

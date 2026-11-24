@@ -91,3 +91,37 @@ export interface RecomendacionItem {
   strategy: EstrategiaRecomendacion;
   reason: MotivoRecomendacion;
 }
+
+// ---------------------------------------------------------------------------
+// Contratos de Traducción (E6a)
+// ---------------------------------------------------------------------------
+export type IdiomaCodigo = 'es' | 'en' | 'pt' | 'fr' | 'de' | 'it';
+
+export interface IdiomaInfo {
+  codigo: IdiomaCodigo;
+  nombre: string;
+  nativo: string;
+}
+
+export interface ItemTraduccion {
+  id: string;
+  text: string;
+}
+
+export interface PeticionTraduccion {
+  target_lang: IdiomaCodigo;
+  source_lang?: IdiomaCodigo | null;
+  items: ItemTraduccion[];
+  protected_terms?: string[];
+}
+
+export interface ResultadoItemTraduccion {
+  id: string;
+  text: string;
+  status: 'ok' | 'failed';
+}
+
+export interface RespuestaTraduccion {
+  items: ResultadoItemTraduccion[];
+}
+

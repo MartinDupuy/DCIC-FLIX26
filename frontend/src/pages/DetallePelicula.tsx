@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   obtenerDetallePelicula,
@@ -10,8 +10,10 @@ import { EsqueletoTarjeta } from '../componentes/EsqueletoTarjeta';
 import { FilaSimilares } from '../componentes/FilaSimilares';
 import { FormularioValoracion } from '../componentes/FormularioValoracion';
 import { Poster } from '../componentes/Poster';
+import { useIdioma } from '../contextos/IdiomaContext';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
-import type { Resena } from '../tipos';
+import { useTraduccionPelicula } from '../hooks/useTraduccionPelicula';
+import type { ItemTraduccion, Resena } from '../tipos';
 
 export default function DetallePelicula() {
   const { id } = useParams<{ id: string }>();
@@ -20,6 +22,13 @@ export default function DetallePelicula() {
     'date_desc' | 'date_asc' | 'rating_desc' | 'rating_asc'
   >('date_desc');
   const [reviewProcesando, setReviewProcesando] = useState<Resena | null>(null);
+  const [mostrarOriginal, setMostrarOriginal] = useState<Record<string, boolean>>({});
+
+  const { idioma, esOriginal, idiomaActualInfo } = useIdioma();
+
+  const toggleOriginal = (itemId: string) => {
+    setMostrarOriginal((prev) => ({ ...prev, [itemId]: !prev[itemId] }));
+  };
 
   const [sortBy, sortDir] = criterioOrden.split('_') as [
     'date' | 'rating',
@@ -137,6 +146,52 @@ export default function DetallePelicula() {
     pelicula.fullplot || pelicula.plot || 'No hay sinopsis disponible para esta película.';
   const duracionTexto = pelicula.runtime ? `${pelicula.runtime} min` : null;
 
+  const itemsATraducir = useMemo<ItemTraduccion[]>(() => {
+    if (!pelicula) return [];
+    const items: ItemTraduccion[] = [];
+    if (sinopsis && sinopsis !== 'No hay sinopsis disponible para esta película.') {
+      items.push({ id: 'synopsis', text: sinopsis });
+    }
+    if (resenasData?.items) {
+      for (const r of resenasData.items) {
+        if (r.comment && r.comment.trim()) {
+          items.push({ id: `rev_${r.id}`, text: r.comment.trim() });
+        }
+      }
+    }
+    return items;
+  }, [pelicula, sinopsis, resenasData?.items]);
+
+  const protectedTerms = useMemo(() => {
+    if (!pelicula) return [];
+    const terms: string[] = [];
+    if (pelicula.title) terms.push(pelicula.title);
+    if (pelicula.directors) terms.push(...pelicula.directors);
+    if (pelicula.cast) terms.push(...pelicula.cast.slice(0, 10));
+    return terms.filter(Boolean);
+  }, [pelicula]);
+
+  const { mapaTraducciones, cargandoTraduccion, errorTraduccion } = useTraduccionPelicula({
+    movieId: id || '',
+    idioma,
+    items: itemsATraducir,
+    protectedTerms,
+    habilitado: Boolean(pelicula && estadoSistema?.services?.llm === 'healthy'),
+  });
+
+  const traduccionSinopsis = mapaTraducciones.get('synopsis');
+  const estaTraducidaSinopsis = !esOriginal && traduccionSinopsis?.status === 'ok';
+  const fallidaSinopsis =
+    !esOriginal &&
+    (traduccionSinopsis?.status === 'failed' || Boolean(errorTraduccion));
+  const textoSinopsisMostrar =
+    mostrarOriginal['synopsis'] ||
+    esOriginal ||
+    !traduccionSinopsis ||
+    traduccionSinopsis.status !== 'ok'
+      ? sinopsis
+      : traduccionSinopsis.text;
+
   return (
     <div className="min-h-screen pb-20">
       {/* Botón de retroceso */}
@@ -197,11 +252,45 @@ export default function DetallePelicula() {
 
             {/* Sinopsis */}
             <div className="mt-6">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-fg-subtle">
-                Sinopsis
-              </h2>
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold uppercase tracking-wider text-fg-subtle">
+                    Sinopsis
+                  </h2>
+                  {!esOriginal && cargandoTraduccion && (
+                    <span className="inline-flex items-center gap-1 rounded bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent animate-pulse">
+                      <span className="size-1.5 rounded-full bg-accent animate-ping" />
+                      Traduciendo a {idiomaActualInfo.nombre}...
+                    </span>
+                  )}
+                  {!esOriginal && estaTraducidaSinopsis && !mostrarOriginal['synopsis'] && (
+                    <span className="rounded bg-accent/20 px-2 py-0.5 text-[10px] font-bold text-accent-fg">
+                      {idiomaActualInfo.nombre}
+                    </span>
+                  )}
+                  {fallidaSinopsis && (
+                    <span
+                      className="rounded bg-surface-hover px-2 py-0.5 text-[10px] font-medium text-fg-subtle"
+                      title="No se pudo traducir este bloque. Mostrando texto original."
+                    >
+                      Traducción no disponible
+                    </span>
+                  )}
+                </div>
+
+                {!esOriginal && estaTraducidaSinopsis && (
+                  <button
+                    type="button"
+                    onClick={() => toggleOriginal('synopsis')}
+                    className="text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    {mostrarOriginal['synopsis'] ? 'Ver traducción' : 'Ver original'}
+                  </button>
+                )}
+              </div>
+
               <p className="mt-2 text-base leading-relaxed text-fg max-w-3xl">
-                {sinopsis}
+                {textoSinopsisMostrar}
               </p>
             </div>
 
@@ -353,9 +442,32 @@ export default function DetallePelicula() {
                     )}
                   </div>
                   {resena.comment && (
-                    <p className="mt-2 text-sm text-fg-muted leading-relaxed">
-                      {resena.comment}
-                    </p>
+                    <div className="mt-2">
+                      <p className="text-sm text-fg-muted leading-relaxed">
+                        {mostrarOriginal[`rev_${resena.id}`] ||
+                        esOriginal ||
+                        mapaTraducciones.get(`rev_${resena.id}`)?.status !== 'ok'
+                          ? resena.comment
+                          : mapaTraducciones.get(`rev_${resena.id}`)!.text}
+                      </p>
+                      {!esOriginal &&
+                        mapaTraducciones.get(`rev_${resena.id}`)?.status === 'ok' && (
+                          <div className="mt-1.5 flex items-center justify-between">
+                            <span className="text-[10px] text-fg-subtle">
+                              Traducido a {idiomaActualInfo.nombre}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleOriginal(`rev_${resena.id}`)}
+                              className="text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+                            >
+                              {mostrarOriginal[`rev_${resena.id}`]
+                                ? 'Ver traducción'
+                                : 'Ver original'}
+                            </button>
+                          </div>
+                        )}
+                    </div>
                   )}
                 </article>
               ))
