@@ -6,9 +6,11 @@ import type {
   PaginaOffset,
   PeliculaDetalle,
   PeliculaResumen,
+  PeticionChat,
   PeticionTraduccion,
   RecomendacionItem,
   Resena,
+  RespuestaChat,
   RespuestaTraduccion,
   UsuarioResumen,
 } from '../tipos';
@@ -175,4 +177,10 @@ export async function traducirTextos(
   peticion: PeticionTraduccion
 ): Promise<RespuestaTraduccion> {
   return fetchPostJson<RespuestaTraduccion>('/api/translate', peticion);
+}
+
+export async function enviarMensajeChat(
+  peticion: PeticionChat
+): Promise<RespuestaChat> {
+  return fetchPostJson<RespuestaChat>('/api/chat', peticion);
 }

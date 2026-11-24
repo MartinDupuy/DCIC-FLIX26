@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useMemo } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
 import { BannerCuracion } from './componentes/BannerCuracion';
+import { ChatCinefilo } from './componentes/ChatCinefilo';
 import { RielNavegacion, type ItemRiel } from './componentes/RielNavegacion';
 import { SelectorIdioma } from './componentes/SelectorIdioma';
 import { SelectorUsuario } from './componentes/SelectorUsuario';
@@ -105,6 +106,9 @@ function ContenidoApp(): React.ReactElement {
       <footer className="border-t border-line py-8 text-center text-xs text-fg-subtle">
         {t('pie_pagina')}
       </footer>
+
+      {/* Asistente conversacional cinéfilo flotante no-modal (E6b) */}
+      <ChatCinefilo />
     </div>
   );
 }
