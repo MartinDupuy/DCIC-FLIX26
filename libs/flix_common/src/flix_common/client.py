@@ -137,13 +137,14 @@ class DataReaderClient:
         self,
         genre: str | None = None,
         title_search: str | None = None,
+        year_min: int | None = None,
+        year_max: int | None = None,
+        min_rating: float | None = None,
+        sort_by: str | None = None,
         page: int = 1,
         page_size: int = 24,
     ) -> OffsetPage[MovieSummary]:
-        """Consulta el catálogo de películas paginado por offset con total.
-
-        Firma limpia para el catálogo (sin year_min/year_max).
-        """
+        """Consulta el catálogo de películas paginado por offset con total."""
         params: dict[str, Any] = {
             "page": page,
             "page_size": page_size,
@@ -152,6 +153,14 @@ class DataReaderClient:
             params["genre"] = genre
         if title_search:
             params["title_search"] = title_search
+        if year_min is not None:
+            params["year_min"] = year_min
+        if year_max is not None:
+            params["year_max"] = year_max
+        if min_rating is not None:
+            params["min_rating"] = min_rating
+        if sort_by is not None:
+            params["sort_by"] = sort_by
 
         res = self._request("GET", ROUTE_MOVIES, query_params=params) or {}
         return OffsetPage[MovieSummary].model_validate(res)

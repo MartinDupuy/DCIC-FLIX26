@@ -6,11 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from flix_common.contracts.audit import AnomalyType, EntityType
 
-# Rutas canónicas HTTP para data-reader
+# Rutas canónicas HTTP para data-reader y catalog-service
 ROUTE_MOVIES = "/movies"
 ROUTE_MOVIES_BATCH = "/movies/batch"
 ROUTE_COUNT_MOVIES = "/movies/count"
 ROUTE_MOVIE_BY_ID = "/movies/{movie_id}"
+ROUTE_CATALOG_CANDIDATES = "/candidates"
 
 ROUTE_GENRES = "/genres"
 
@@ -113,6 +114,8 @@ class MovieFilter(BaseModel):
     title_search: str | None = None
     year_min: int | None = None
     year_max: int | None = None
+    min_rating: float | None = None
+    sort_by: str | None = None
 
 
 class MoviesBatchParams(BaseModel):
@@ -224,3 +227,20 @@ class UserSummary(BaseModel):
         ge=0,
         description="Cantidad total de reseñas emitidas",
     )
+
+
+class CatalogCandidate(BaseModel):
+    """Candidato del catálogo para el asistente conversacional cinéfilo."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(description="Identificador único canónico de la película")
+    title: str = Field(description="Título de la película")
+    year: int | None = Field(default=None, description="Año de estreno")
+    genres: list[str] = Field(default_factory=list, description="Lista de géneros")
+    imdb_rating: float | None = Field(default=None, description="Calificación IMDb")
+    overview: str | None = Field(
+        default=None,
+        description="Sinopsis o resumen truncado a 300 caracteres",
+    )
+    poster: str | None = Field(default=None, description="URL del poster si está disponible")
