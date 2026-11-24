@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
@@ -12,6 +13,8 @@ from flix_common.client import DataReaderClient, DataReaderClientError
 from flix_common.contracts.audit import AuditSummaryResponse
 from flix_common.contracts.data_reader import (
     ROUTE_AUDIT_DETAILS,
+    ROUTE_CATALOG_CANDIDATES,
+    CatalogCandidate,
     MovieDetail,
     MovieSummary,
     OffsetPage,
@@ -218,6 +221,97 @@ def list_movies(
         )
     except DataReaderClientError as e:
         handle_reader_error(e)
+
+
+def normalize_title_query(title: str | None) -> str | None:
+    """Normaliza la consulta de título para búsqueda por prefijo (E3a/E6b)."""
+    if not title:
+        return None
+    cleaned = title.strip().strip("\"'").strip()
+    cleaned = " ".join(cleaned.split())
+    return cleaned if cleaned else None
+
+
+def format_candidate(m: MovieSummary) -> CatalogCandidate:
+    """Mapea un MovieSummary a CatalogCandidate asegurando tipos limpios (E6b-P4/P5)."""
+    y: int | None = None
+    if isinstance(m.year, int) and m.year > 0:
+        y = m.year
+    elif isinstance(m.year, str):
+        match = re.search(r"\b(18|19|20)\d{2}\b", m.year)
+        if match:
+            y = int(match.group(0))
+
+    genres_list: list[str] = []
+    if isinstance(m.genres, list):
+        genres_list = [str(g).strip() for g in m.genres if g]
+    elif isinstance(m.genres, str):
+        genres_list = [g.strip() for g in m.genres.split(",") if g.strip()]
+
+    r: float | None = None
+    if m.imdb_rating is not None:
+        try:
+            val = float(m.imdb_rating)
+            if 0.0 <= val <= 10.0:
+                r = round(val, 1)
+        except (ValueError, TypeError):
+            r = None
+
+    overview_text: str | None = None
+    if m.plot:
+        clean_plot = str(m.plot).strip()
+        overview_text = clean_plot[:300] if len(clean_plot) > 300 else clean_plot
+
+    return CatalogCandidate(
+        id=str(m.id),
+        title=str(m.title or "Sin título"),
+        year=y,
+        genres=genres_list,
+        imdb_rating=r,
+        overview=overview_text,
+        poster=m.poster,
+    )
+
+
+@app.get(ROUTE_CATALOG_CANDIDATES, response_model=list[CatalogCandidate])
+def get_candidates(
+    client: ReaderClientDep,
+    genre: str | None = Query(default=None, description="Filtrar por género"),
+    year_from: int | None = Query(
+        default=None, ge=1880, le=2100, description="Año mínimo de estreno"
+    ),
+    year_to: int | None = Query(
+        default=None, ge=1880, le=2100, description="Año máximo de estreno"
+    ),
+    min_rating: float | None = Query(
+        default=None, ge=0.0, le=10.0, description="Calificación mínima IMDb"
+    ),
+    sort_by: Literal["imdb_rating", "popularity"] = Query(
+        default="imdb_rating", description="Criterio de ordenamiento"
+    ),
+    title_search: str | None = Query(
+        default=None, max_length=100, description="Búsqueda por título"
+    ),
+    limit: int = Query(default=30, ge=1, le=30, description="Máximo de candidatos (máx. 30)"),
+) -> list[CatalogCandidate]:
+    """Recupera candidatos acotados del catálogo para el asistente conversacional (E6b-P4)."""
+    normalized_title = normalize_title_query(title_search)
+    try:
+        page_data = client.list_movies(
+            genre=genre,
+            title_search=normalized_title,
+            year_min=year_from,
+            year_max=year_to,
+            min_rating=min_rating,
+            sort_by=sort_by,
+            page=1,
+            page_size=limit,
+        )
+    except DataReaderClientError as e:
+        handle_reader_error(e)
+
+    candidates = [format_candidate(m) for m in page_data.items]
+    return candidates[:limit]
 
 
 @app.get("/movies/{movie_id}", response_model=MovieDetail)

@@ -406,6 +406,9 @@ def _build_movies_query(filter_params: MovieFilter) -> dict[str, Any]:
     if year_conditions:
         query["year"] = year_conditions
 
+    if filter_params.min_rating is not None:
+        query["imdb.rating"] = {"$gte": filter_params.min_rating}
+
     return query
 
 
@@ -443,6 +446,8 @@ def get_movies(
     title_search: str | None = None,
     year_min: int | None = None,
     year_max: int | None = None,
+    min_rating: float | None = None,
+    sort_by: str | None = None,
     after: str | None = None,
     limit: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
     page: int | None = Query(default=None, ge=1),
@@ -456,6 +461,8 @@ def get_movies(
         title_search=title_search,
         year_min=year_min,
         year_max=year_max,
+        min_rating=min_rating,
+        sort_by=sort_by,
     )
     query = _build_movies_query(movie_filter)
 
@@ -465,9 +472,18 @@ def get_movies(
         ps = page_size or 50
         skip = (p - 1) * ps
         total = db.movies.count_documents(query)
+
+        sort_spec: list[tuple[str, int]]
+        if sort_by in ("imdb_rating", "rating"):
+            sort_spec = [("imdb.rating", -1), ("imdb.votes", -1), ("_id", 1)]
+        elif sort_by in ("popularity", "votes"):
+            sort_spec = [("imdb.votes", -1), ("imdb.rating", -1), ("_id", 1)]
+        else:
+            sort_spec = [("year", -1), ("_id", 1)]
+
         cursor = (
             db.movies.find(query, MOVIE_SUMMARY_PROJECTION)
-            .sort([("year", -1), ("_id", 1)])
+            .sort(sort_spec)
             .skip(skip)
             .limit(ps)
         )

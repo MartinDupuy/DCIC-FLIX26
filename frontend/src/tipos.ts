@@ -125,3 +125,35 @@ export interface RespuestaTraduccion {
   items: ResultadoItemTraduccion[];
 }
 
+// ---------------------------------------------------------------------------
+// Contratos del Asistente Cinéfilo (E6b)
+// ---------------------------------------------------------------------------
+export type RolChat = 'user' | 'assistant';
+
+export interface ChatPick {
+  movie_id: string;
+  title: string;
+  year?: number | null;
+  justification: string;
+  poster?: string | null;
+}
+
+export interface MensajeChat {
+  id: string;
+  role: RolChat;
+  content: string;
+  picks?: ChatPick[];
+  error?: boolean;
+}
+
+export interface PeticionChat {
+  messages: Array<{ role: RolChat; content: string }>;
+  user_name?: string | null;
+  preferred_language?: string;
+}
+
+export interface RespuestaChat {
+  reply: string;
+  picks: ChatPick[];
+}
+

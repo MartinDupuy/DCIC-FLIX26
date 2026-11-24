@@ -9,6 +9,14 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import JSONResponse
+from flix_common.contracts.chat import (
+    ROUTE_API_CHAT,
+    ROUTE_CHAT,
+    ChatErrorCode,
+    ChatErrorResponse,
+    ChatRequest,
+    ChatResponse,
+)
 from flix_common.contracts.recommender import RecommendationItem
 from flix_common.contracts.state import SystemPhase
 from flix_common.contracts.translation import (
@@ -626,6 +634,136 @@ async def translate(
             "error": TranslationErrorCode.PROVIDER_UNAVAILABLE.value,
             "detail": resp.text,
             "retry_after": r_after,
+        }
+
+    return JSONResponse(
+        status_code=resp.status_code,
+        content=err_content,
+        headers=resp_headers or None,
+    )
+
+
+CHAT_TIMEOUT = 60.0
+
+
+@app.post(
+    ROUTE_API_CHAT,
+    response_model=ChatResponse,
+    responses={
+        status.HTTP_429_TOO_MANY_REQUESTS: {"model": ChatErrorResponse},
+        status.HTTP_502_BAD_GATEWAY: {"model": ChatErrorResponse},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ChatErrorResponse},
+        status.HTTP_504_GATEWAY_TIMEOUT: {"model": ChatErrorResponse},
+    },
+)
+async def chat(
+    payload: ChatRequest,
+    raw_request: Request,
+    client: HttpClientDep,
+) -> Any:
+    """Proxy para el asistente conversacional cinéfilo delegado a llm-service."""
+    url = f"{LLM_URL.rstrip('/')}{ROUTE_CHAT}"
+    request_id = raw_request.headers.get("x-request-id") or uuid.uuid4().hex
+    headers: dict[str, str] = {
+        "Content-Type": "application/json",
+        "X-Request-ID": request_id,
+    }
+    token = get_llm_service_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    try:
+        resp = await client.post(
+            url,
+            json=payload.model_dump(),
+            headers=headers,
+            timeout=CHAT_TIMEOUT,
+        )
+    except httpx.TimeoutException:
+        logger.error(f"Timeout al comunicarse con llm-service en {url}")
+        return JSONResponse(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            content=ChatErrorResponse(
+                error=ChatErrorCode.PROVIDER_TIMEOUT,
+                detail="Tiempo de espera agotado al consultar el asistente conversacional",
+                retryable=True,
+            ).model_dump(),
+        )
+    except (httpx.RequestError, OSError) as e:
+        logger.error(f"Fallo de conexión hacia llm-service ({url}): {e}")
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content=ChatErrorResponse(
+                error=ChatErrorCode.PROVIDER_UNAVAILABLE,
+                detail=f"Fallo de conexión hacia el asistente conversacional: {e}",
+                retryable=True,
+            ).model_dump(),
+        )
+
+    if resp.status_code == status.HTTP_200_OK:
+        try:
+            return ChatResponse.model_validate(resp.json())
+        except Exception as e:
+            logger.error(f"Error parseando respuesta de llm-service: {e}")
+            return JSONResponse(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                content=ChatErrorResponse(
+                    error=ChatErrorCode.INVALID_OUTPUT,
+                    detail="Respuesta inválida desde llm-service",
+                    retryable=False,
+                ).model_dump(),
+            )
+
+    resp_headers: dict[str, str] = {}
+    if "retry-after" in resp.headers:
+        resp_headers["Retry-After"] = resp.headers["retry-after"]
+
+    try:
+        err_json = resp.json()
+        if isinstance(err_json, dict):
+            if "error" in err_json:
+                err_content = {
+                    "error": str(err_json["error"]),
+                    "detail": str(err_json.get("detail", "Error en el asistente")),
+                    "retryable": bool(err_json.get("retryable", False)),
+                }
+            elif "detail" in err_json and isinstance(err_json["detail"], dict):
+                inner = err_json["detail"]
+                err_content = {
+                    "error": str(
+                        inner.get("error", ChatErrorCode.PROVIDER_UNAVAILABLE.value)
+                    ),
+                    "detail": str(inner.get("detail", "Error en el asistente")),
+                    "retryable": bool(inner.get("retryable", False)),
+                }
+            elif "detail" in err_json:
+                err_code = (
+                    ChatErrorCode.PROVIDER_RATE_LIMITED.value
+                    if resp.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+                    else ChatErrorCode.PROVIDER_UNAVAILABLE.value
+                )
+                err_content = {
+                    "error": err_code,
+                    "detail": str(err_json["detail"]),
+                    "retryable": resp.status_code in (429, 503, 504),
+                }
+            else:
+                err_content = {
+                    "error": ChatErrorCode.PROVIDER_UNAVAILABLE.value,
+                    "detail": str(err_json),
+                    "retryable": False,
+                }
+        else:
+            err_content = {
+                "error": ChatErrorCode.PROVIDER_UNAVAILABLE.value,
+                "detail": resp.text,
+                "retryable": False,
+            }
+    except Exception:
+        err_content = {
+            "error": ChatErrorCode.PROVIDER_UNAVAILABLE.value,
+            "detail": resp.text,
+            "retryable": False,
         }
 
     return JSONResponse(
