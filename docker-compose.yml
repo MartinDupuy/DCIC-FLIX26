@@ -242,6 +242,8 @@ services:
         condition: service_healthy
       broker-init:
         condition: service_completed_successfully
+      catalog-service:
+        condition: service_healthy
 
   cleaning-agent:
     build:
