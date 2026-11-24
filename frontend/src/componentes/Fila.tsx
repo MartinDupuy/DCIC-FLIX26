@@ -65,7 +65,7 @@ export function Fila({ titulo, peliculas, prioridad = false }: FilaProps) {
   if (peliculas.length === 0) return null;
 
   return (
-    <section aria-label={titulo} className="group/fila relative overflow-x-clip py-3">
+    <section aria-label={titulo} className="group/fila relative overflow-x-clip py-3 hover:z-20 focus-within:z-20">
       <h2 className="mb-2 flex items-center gap-2 px-gutter text-xl font-semibold text-fg">
         <span aria-hidden="true" className="h-5 w-1 bg-accent" />
         {titulo}
