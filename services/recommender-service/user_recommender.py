@@ -213,12 +213,16 @@ class UserRecommenderIndex:
                         scores_by_source=scores_by_source,
                         weights=weights_by_source,
                         k=self.rrf_k,
+                        return_dominant_source=True,
                     )
                     top_fused = fused_ranked[: self.top_n]
                     sorted_indices = np.array(
-                        [movie_id_to_idx[mid] for mid, _ in top_fused], dtype=np.int32
+                        [movie_id_to_idx[mid] for mid, _, _ in top_fused], dtype=np.int32
                     )
-                    sorted_scores = np.array([score for _, score in top_fused], dtype=np.float32)
+                    sorted_scores = np.array(
+                        [score for _, score, _ in top_fused], dtype=np.float32
+                    )
+                    sorted_sources = [dom_src for _, _, dom_src in top_fused]
                 else:
                     # Exclusión de películas ya vistas por el usuario
                     for seen_id in seen_ids:
@@ -241,6 +245,8 @@ class UserRecommenderIndex:
                     else:
                         sorted_indices = np.array([], dtype=np.int32)
                         sorted_scores = np.array([], dtype=np.float32)
+
+                    sorted_sources = ["content"] * len(sorted_indices)
 
                 recs: list[UserRecommendationItem] = []
                 user_weighted = user_weighted_movies[uid]
@@ -271,27 +277,38 @@ class UserRecommenderIndex:
                     if rec_movie is None:
                         continue
 
-                    best_source_id = best_source_ids[j] if j < len(best_source_ids) else None
-                    source_movie = (
-                        self.content_index.get_movie(best_source_id)
-                        if best_source_id
-                        else None
-                    )
-                    source_title = source_movie.title if source_movie else None
+                    raw_src = sorted_sources[j] if j < len(sorted_sources) else "content"
+                    if raw_src == "svd":
+                        item_strategy = "collaborative"
+                    elif raw_src in ("popularity", "popular"):
+                        item_strategy = "popular"
+                    else:
+                        item_strategy = "content"
 
+                    best_source_id = None
+                    source_title = None
                     sh_genres: list[str] = []
                     sh_directors: list[str] = []
                     sh_cast: list[str] = []
-                    if source_movie:
-                        sh_genres, sh_directors, sh_cast = _compute_shared_attributes(
-                            source_movie, rec_movie
+
+                    if item_strategy == "content":
+                        best_source_id = best_source_ids[j] if j < len(best_source_ids) else None
+                        source_movie = (
+                            self.content_index.get_movie(best_source_id)
+                            if best_source_id
+                            else None
                         )
+                        source_title = source_movie.title if source_movie else None
+                        if source_movie:
+                            sh_genres, sh_directors, sh_cast = _compute_shared_attributes(
+                                source_movie, rec_movie
+                            )
 
                     recs.append(
                         UserRecommendationItem(
                             movie_id=rec_id,
                             score=rec_score,
-                            strategy="content",
+                            strategy=item_strategy,
                             source_movie_id=best_source_id,
                             source_movie_title=source_title,
                             shared_genres=sh_genres,

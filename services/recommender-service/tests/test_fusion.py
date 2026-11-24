@@ -119,3 +119,21 @@ def test_rrf_regression_single_source_identity() -> None:
     expected_pop_ids = [movies[i] for i in direct_pop_order]
     actual_pop_ids = [mid for mid, _ in fused_pop_only]
     assert actual_pop_ids == expected_pop_ids, "Fallo de regresión Popularidad (w_content=0)"
+
+
+def test_rrf_dominant_source_tracking() -> None:
+    """Verifica que return_dominant_source identifique la fuente de mayor aporte por ítem."""
+    movies = ["m_cont", "m_pop"]
+    # m_cont gana en contenido (1.0 vs 0.1), m_pop gana en popularidad (100.0 vs 1.0)
+    scores = {
+        "content": np.array([1.0, 0.1], dtype=np.float32),
+        "popularity": np.array([1.0, 100.0], dtype=np.float32),
+    }
+    weights = {"content": 1.0, "popularity": 1.0}
+
+    fused = compute_rrf_single_user(movies, scores, weights, k=60, return_dominant_source=True)
+    assert len(fused) == 2
+
+    by_id = {mid: (score, src) for mid, score, src in fused}
+    assert by_id["m_cont"][1] == "content"
+    assert by_id["m_pop"][1] == "popularity"

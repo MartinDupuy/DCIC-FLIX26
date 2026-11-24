@@ -8,6 +8,8 @@ Implementa la decisión N6:
 - Garantía matemática: con una sola fuente activa, preserva exactamente el orden original.
 """
 
+from typing import Any
+
 import numpy as np
 
 DEFAULT_RRF_K = 60
@@ -21,7 +23,8 @@ def compute_rrf_single_user(
     scores_by_source: dict[str, np.ndarray],
     weights: dict[str, float],
     k: int = DEFAULT_RRF_K,
-) -> list[tuple[str, float]]:
+    return_dominant_source: bool = False,
+) -> Any:
     """Calcula la fusión RRF determinística sobre las películas no vistas de un usuario.
 
     Args:
@@ -30,10 +33,11 @@ def compute_rrf_single_user(
             a unseen_movie_ids.
         weights: Diccionario {fuente: peso_w}.
         k: Constante de amortiguación (default: 60).
+        return_dominant_source: Si es True, retorna tuplas (movie_id, rrf_score, dominant_source).
+            Si es False, retorna tuplas (movie_id, rrf_score).
 
     Returns:
-        Lista ordenada de (movie_id, rrf_score) en orden descendente de score,
-        desempatando por movie_id ascendente.
+        Lista ordenada en orden descendente de score, desempatando por movie_id ascendente.
     """
     n_items = len(unseen_movie_ids)
     if n_items == 0:
@@ -49,12 +53,19 @@ def compute_rrf_single_user(
     # Si no hay fuentes con peso > 0, usar la primera disponible o retornar lista vacía
     if not active_sources:
         if not scores_by_source:
+            if return_dominant_source:
+                return [(mid, 0.0, "content") for mid in sorted(unseen_movie_ids)]
             return [(mid, 0.0) for mid in sorted(unseen_movie_ids)]
         # Si todos los pesos son 0, retornar orden determinístico con score 0
         order = np.lexsort((unseen_movie_ids, np.zeros(n_items, dtype=np.float32)))
+        if return_dominant_source:
+            return [(unseen_movie_ids[idx], 0.0, "content") for idx in order]
         return [(unseen_movie_ids[idx], 0.0) for idx in order]
 
     total_rrf_scores = np.zeros(n_items, dtype=np.float64)
+    contrib_by_source: dict[str, np.ndarray] = {
+        src: np.zeros(n_items, dtype=np.float64) for src in active_sources
+    }
 
     # Orden natural de IDs para desempate estable
     for src in active_sources:
@@ -81,7 +92,26 @@ def compute_rrf_single_user(
         # RRF formula: w / (k + rank)
         source_rrf = w / (float(k) + ranks)
         total_rrf_scores[valid_indices] += source_rrf
+        contrib_by_source[src][valid_indices] = source_rrf
 
     # Orden final por RRF descendente, desempatando por movie_id
     final_order = np.lexsort((unseen_movie_ids, -total_rrf_scores))
-    return [(unseen_movie_ids[idx], float(total_rrf_scores[idx])) for idx in final_order]
+
+    if not return_dominant_source:
+        return [(unseen_movie_ids[idx], float(total_rrf_scores[idx])) for idx in final_order]
+
+    # Identificar la fuente con mayor contribución efectiva por película
+    result_with_sources: list[tuple[str, float, str]] = []
+    for idx in final_order:
+        mid = unseen_movie_ids[idx]
+        score = float(total_rrf_scores[idx])
+        best_src = active_sources[0]
+        best_contrib = -1.0
+        for src in active_sources:
+            c = float(contrib_by_source[src][idx])
+            if c > best_contrib:
+                best_contrib = c
+                best_src = src
+        result_with_sources.append((mid, score, best_src))
+
+    return result_with_sources

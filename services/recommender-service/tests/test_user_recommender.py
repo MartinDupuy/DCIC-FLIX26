@@ -241,3 +241,50 @@ def test_user_recommender_svd_source_integration() -> None:
     assert recs[0].movie_id == "m2"
 
 
+def test_user_recommender_dominant_source_reasons() -> None:
+    """Verifica que el motivo refleje la fuente dominante: content, collaborative o popular."""
+    movies = [
+        Movie(id="m0", title="Film 0", genres=["Action"], directors=["Director A"]),
+        Movie(id="m_cont", title="Film Cont", genres=["Action"], directors=["Director A"]),
+        Movie(id="m_svd", title="Film SVD", genres=["Comedy"], directors=["Director B"]),
+    ]
+    train_reviews = [
+        Review(id="r1", user_id="u1", movie_id="m0", rating=5.0),
+        Review(id="r2", user_id="u2", movie_id="m0", rating=5.0),
+        Review(id="r3", user_id="u2", movie_id="m_svd", rating=5.0),
+    ]
+
+    svd = SVDCollaborativeModel(variant="binarized", n_factors=1, random_state=42)
+    svd.fit(movies, train_reviews)
+
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=1.0)
+
+    # 1. Con w_content=1.0, w_svd=0.0: recomendación domina por contenido
+    idx_content = UserRecommenderIndex(
+        content_idx, pop_idx, train_reviews, svd_model=svd, w_content=1.0, w_svd=0.0, top_n=2
+    )
+    enriched_c = idx_content.get_recommendations_enriched("u1", limit=2)
+    assert enriched_c is not None
+    assert enriched_c[0]["strategy"] == "content"
+    assert enriched_c[0]["reason"]["strategy"] == "content"
+    assert enriched_c[0]["reason"]["source_movie_title"] == "Film 0"
+
+    # 2. Con w_content=0.0, w_svd=1.0: recomendación domina por colaborativo (SVD)
+    idx_svd = UserRecommenderIndex(
+        content_idx, pop_idx, train_reviews, svd_model=svd, w_content=0.0, w_svd=1.0, top_n=2
+    )
+    enriched_s = idx_svd.get_recommendations_enriched("u1", limit=2)
+    assert enriched_s is not None
+    assert enriched_s[0]["strategy"] == "collaborative"
+    assert enriched_s[0]["reason"]["strategy"] == "collaborative"
+    assert enriched_s[0]["reason"]["source_movie_id"] is None
+
+    # 3. Usuario sin historial previo (cold start) -> popular
+    idx_cold = UserRecommenderIndex(content_idx, pop_idx, train_reviews, known_user_ids={"u_cold"})
+    enriched_cold = idx_cold.get_recommendations_enriched("u_cold", limit=2)
+    assert enriched_cold is not None
+    assert enriched_cold[0]["strategy"] == "popular"
+    assert enriched_cold[0]["reason"]["strategy"] == "popular"
+
+

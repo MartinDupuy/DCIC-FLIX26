@@ -166,11 +166,12 @@ Cada una se plantea y aprueba en el commit que la necesita.
   - Contratos y gateway verificados con tests para `content`, `collaborative`, `popular` y tipos desconocidos.
   - `tsc` y build de Vite en frontend completados en verde sin errores (578 módulos transformados en 2.45s).
   - Componentes `TarjetaPelicula.tsx` y `FilaRecomendaciones.tsx` actualizados con badge, indicador y tooltip diferenciados en español.
-### Commit 9. `feat(recommender): motivo según la fuente dominante` [ ]
-- **Alcance:** cada recomendación guarda la fuente con mayor contribución al score fusionado y la expone como motivo. En contenido sigue incluyendo la película del historial y los atributos compartidos.
+### Commit 9. `feat(recommender): motivo según la fuente dominante` [X]
+- **Alcance:** cada recomendación guarda la fuente con mayor contribución al score fusionado (`compute_rrf_single_user` con `return_dominant_source=True`) y la expone como motivo (`content`, `collaborative`, `popular`). En contenido sigue incluyendo la película del historial y los atributos compartidos.
 - **Comprobación:**
-  - Tests: motivo por fuente dominante, usuario sin historial.
-  - Con datos reales, la muestra manual de varios usuarios muestra motivos coherentes con sus historiales.
+  - Tests unitarios: seguimiento de fuente dominante en RRF, motivo colaborativo por SVD, motivo por contenido con atributos compartidos y motivo popular en cold start.
+  - Verificación cualitativa con datos reales (2.002 usuarios): `usr_0001` recibe *Sex and the City 2* por ver *Sex and the City*; `usr_0002` recibe *Oliver Twist* por ver *Dead Poets Society*; y cold start asigna popularidad.
+  - 48 tests pasando en verde en 1.27s; `ruff check` sin errores.
 ### Commit 10. `docs(recommender): estrategia híbrida y evaluación` [ ]
 - **Alcance:** actualizar la sección del README con la estrategia final, el protocolo, la tabla real de resultados (incluida la línea base A+), el diagnóstico de densidad, las mejoras adoptadas y descartadas con su evidencia y los límites conocidos.
 - **Comprobación:** cada afirmación está respaldada por una corrida de los commits 2, 3, 4, 5, 6 o 7.
