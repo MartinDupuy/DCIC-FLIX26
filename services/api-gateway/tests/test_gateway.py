@@ -155,6 +155,33 @@ def test_proxy_movies_success():
         app.dependency_overrides.clear()
 
 
+def test_proxy_movies_with_media_type():
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    payload = {"items": [], "total": 0, "page": 1, "page_size": 24, "total_pages": 0}
+    mock_resp = httpx.Response(
+        200,
+        content=json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json"},
+    )
+    mock_client.get.return_value = mock_resp
+
+    app.dependency_overrides[get_http_client] = lambda: mock_client
+    try:
+        response = client.get("/api/movies?media_type=series")
+        assert response.status_code == status.HTTP_200_OK
+        call_args = mock_client.get.call_args
+        assert call_args[1]["params"] == {
+            "page": 1,
+            "page_size": 24,
+            "media_type": "series",
+        }
+
+        res_invalid = client.get("/api/movies?media_type=invalid")
+        assert res_invalid.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_proxy_movie_detail_success():
     mock_client = AsyncMock(spec=httpx.AsyncClient)
     payload = {"id": "m1", "title": "The Matrix", "plot": "Sci-fi classic"}

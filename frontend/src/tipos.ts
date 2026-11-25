@@ -51,6 +51,7 @@ export interface EstadoSistema {
 export interface FiltrosCatalogo {
   genre?: string | null;
   title_search?: string | null;
+  media_type?: 'movie' | 'series' | null;
   page?: number;
   page_size?: number;
 }

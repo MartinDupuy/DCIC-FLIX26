@@ -5,6 +5,8 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     // Navegación y estructura
     nav_inicio: 'Inicio',
     nav_historial: 'Historial',
+    nav_peliculas: 'Películas',
+    nav_series: 'Series',
     btn_volver_catalogo: 'Volver al catálogo',
     cargando_seccion: 'Cargando sección...',
     pie_pagina: 'DCIC-Flix26 • Plataforma de Exploración y Recomendación Cinematográfica',
@@ -132,6 +134,8 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     // Navigation & structure
     nav_inicio: 'Home',
     nav_historial: 'History',
+    nav_peliculas: 'Movies',
+    nav_series: 'TV Series',
     btn_volver_catalogo: 'Back to catalog',
     cargando_seccion: 'Loading section...',
     pie_pagina: 'DCIC-Flix26 • Cinema Exploration and Recommendation Platform',
@@ -258,6 +262,8 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     // Navegação
     nav_inicio: 'Início',
     nav_historial: 'Histórico',
+    nav_peliculas: 'Filmes',
+    nav_series: 'Séries',
     btn_volver_catalogo: 'Voltar ao catálogo',
     cargando_seccion: 'Carregando seção...',
     pie_pagina: 'DCIC-Flix26 • Plataforma de Exploração e Recomendação Cinematográfica',
@@ -385,6 +391,8 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     // Navigation
     nav_inicio: 'Accueil',
     nav_historial: 'Historique',
+    nav_peliculas: 'Films',
+    nav_series: 'Séries',
     btn_volver_catalogo: 'Retour au catalogue',
     cargando_seccion: 'Chargement de la section...',
     pie_pagina: 'DCIC-Flix26 • Plateforme d’exploration et de recommandation cinématographique',
@@ -512,6 +520,8 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     // Navigation
     nav_inicio: 'Startseite',
     nav_historial: 'Verlauf',
+    nav_peliculas: 'Filme',
+    nav_series: 'Serien',
     btn_volver_catalogo: 'Zurück zum Katalog',
     cargando_seccion: 'Abschnitt wird geladen...',
     pie_pagina: 'DCIC-Flix26 • Film-Erkundungs- und Empfehlungsplattform',
@@ -639,6 +649,8 @@ export const MENSAJES: Record<IdiomaCodigo, Record<string, string>> = {
     // Navigazione
     nav_inicio: 'Home',
     nav_historial: 'Cronologia',
+    nav_peliculas: 'Film',
+    nav_series: 'Serie',
     btn_volver_catalogo: 'Torna al catalogo',
     cargando_seccion: 'Caricamento della sezione...',
     pie_pagina: 'DCIC-Flix26 • Piattaforma di Esplorazione e Raccomandazione Cinematografica',

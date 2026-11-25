@@ -15,6 +15,7 @@ from flix_common.contracts.data_reader import (
     ROUTE_AUDIT_DETAILS,
     ROUTE_CATALOG_CANDIDATES,
     CatalogCandidate,
+    MediaType,
     MovieDetail,
     MovieSummary,
     OffsetPage,
@@ -204,6 +205,10 @@ def list_movies(
         max_length=100,
         description="Búsqueda por texto en título",
     ),
+    media_type: MediaType | None = Query(
+        default=None,
+        description="Filtrar por tipo de contenido (movie o series)",
+    ),
     page: int = Query(default=1, ge=1, description="Número de página"),
     page_size: int = Query(
         default=24,
@@ -216,6 +221,7 @@ def list_movies(
         return client.list_movies(
             genre=genre,
             title_search=title_search,
+            media_type=media_type,
             page=page,
             page_size=page_size,
         )

@@ -26,6 +26,7 @@ from flix_common.contracts.data_reader import (
     ROUTE_USER_BY_ID,
     ROUTE_USERS,
     AuditDetailsParams,
+    MediaType,
     MovieFilter,
     MoviesBatchParams,
     MovieSummary,
@@ -143,6 +144,7 @@ class DataReaderClient:
         sort_by: str | None = None,
         page: int = 1,
         page_size: int = 24,
+        media_type: MediaType | str | None = None,
     ) -> OffsetPage[MovieSummary]:
         """Consulta el catálogo de películas paginado por offset con total."""
         params: dict[str, Any] = {
@@ -161,6 +163,8 @@ class DataReaderClient:
             params["min_rating"] = min_rating
         if sort_by is not None:
             params["sort_by"] = sort_by
+        if media_type is not None:
+            params["media_type"] = media_type
 
         res = self._request("GET", ROUTE_MOVIES, query_params=params) or {}
         return OffsetPage[MovieSummary].model_validate(res)

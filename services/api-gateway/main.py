@@ -17,6 +17,7 @@ from flix_common.contracts.chat import (
     ChatRequest,
     ChatResponse,
 )
+from flix_common.contracts.data_reader import MediaType
 from flix_common.contracts.recommender import RecommendationItem
 from flix_common.contracts.state import SystemPhase
 from flix_common.contracts.translation import (
@@ -242,6 +243,10 @@ async def get_movies(
         max_length=100,
         description="Búsqueda por texto en título",
     ),
+    media_type: MediaType | None = Query(
+        default=None,
+        description="Filtrar por tipo de contenido (movie o series)",
+    ),
     page: int = Query(default=1, ge=1, description="Número de página"),
     page_size: int = Query(
         default=24,
@@ -258,6 +263,8 @@ async def get_movies(
         params["genre"] = genre
     if title_search is not None:
         params["title_search"] = title_search
+    if media_type is not None:
+        params["media_type"] = media_type
 
     return await forward_catalog_request(client, "/movies", params=params)
 

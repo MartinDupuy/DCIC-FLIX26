@@ -31,7 +31,11 @@ const GENEROS_FILAS = [
   'Crime',
 ];
 
-export default function Catalogo() {
+interface CatalogoProps {
+  tipo?: 'movie' | 'series';
+}
+
+export default function Catalogo({ tipo }: CatalogoProps = {}) {
   const { t } = useIdioma();
   const [generoSeleccionado, setGeneroSeleccionado] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState('');
@@ -49,6 +53,7 @@ export default function Catalogo() {
   }, [busqueda]);
 
   const modoFiltrado = Boolean(generoSeleccionado || busquedaDebounced);
+  const esInicio = !tipo && !modoFiltrado;
 
   // Recomendaciones para el usuario activo (§7.5, Commit 10)
   const {
@@ -63,7 +68,7 @@ export default function Catalogo() {
       usuarioActivo
         ? obtenerRecomendacionesUsuario(usuarioActivo.user_id, 18)
         : Promise.resolve([]),
-    enabled: Boolean(usuarioActivo && recommenderReady && !modoFiltrado),
+    enabled: Boolean(usuarioActivo && recommenderReady && esInicio),
     staleTime: 30_000,
   });
 
@@ -84,13 +89,14 @@ export default function Catalogo() {
     isError,
     error,
   } = useInfiniteQuery({
-    queryKey: ['peliculas', 'grilla', generoSeleccionado, busquedaDebounced],
+    queryKey: ['peliculas', 'grilla', tipo, generoSeleccionado, busquedaDebounced],
     queryFn: ({ pageParam = 1 }) =>
       obtenerPeliculas({
         page: pageParam,
         page_size: 24,
         genre: generoSeleccionado || undefined,
         title_search: busquedaDebounced || undefined,
+        media_type: tipo,
       }),
     initialPageParam: 1,
     getNextPageParam: (lastPage) =>
@@ -111,12 +117,12 @@ export default function Catalogo() {
 
   const { peliculas: peliculasHero, cargando: cargandoHero } = usePeliculasHero(
     totalCoincidencias,
-    !modoFiltrado
+    esInicio
   );
 
   return (
     <div className="min-h-screen pb-16">
-      {!modoFiltrado && (
+      {esInicio && (
         cargandoHero ? (
           <div className="min-h-[70svh] esqueleto w-full" aria-hidden="true" />
         ) : peliculasHero.length > 0 ? (
@@ -125,7 +131,7 @@ export default function Catalogo() {
       )}
 
       {/* Barra de control: Menú de géneros y búsqueda */}
-      <div className={`px-gutter ${modoFiltrado ? 'pt-8' : 'pt-4'} pb-6`}>
+      <div className={`px-gutter ${!esInicio ? 'pt-8' : 'pt-4'} pb-6`}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <MenuGeneros
@@ -173,7 +179,7 @@ export default function Catalogo() {
       </div>
 
       {/* Sección "Recomendadas para vos" según usuario activo (§7.5, Commit 10) */}
-      {!modoFiltrado && (
+      {esInicio && (
         <FilaRecomendaciones
           recomendaciones={recomendaciones}
           cargando={cargandoRecomendaciones}
@@ -185,7 +191,7 @@ export default function Catalogo() {
       )}
 
       {/* Carruseles horizontales por género (solo en modo exploración sin filtros) */}
-      {!modoFiltrado && (
+      {esInicio && (
         <div className="space-y-4">
           {GENEROS_FILAS.map((genero, i) => (
             <FilaGenero key={genero} genero={genero} prioridad={i === 0} />
@@ -198,7 +204,11 @@ export default function Catalogo() {
         <h2 className="mb-4 flex items-center gap-2 text-xl font-semibold text-fg">
           <span aria-hidden="true" className="h-5 w-1 bg-accent" />
           {modoFiltrado
-            ? `${t('resultados_busqueda')} (${totalCoincidencias})`
+            ? `${t('resultados_busqueda')} (${totalCoincidencias.toLocaleString()})`
+            : tipo === 'movie'
+            ? `${t('nav_peliculas')} (${totalCoincidencias.toLocaleString()})`
+            : tipo === 'series'
+            ? `${t('nav_series')} (${totalCoincidencias.toLocaleString()})`
             : t('explorar_catalogo')}
         </h2>
 

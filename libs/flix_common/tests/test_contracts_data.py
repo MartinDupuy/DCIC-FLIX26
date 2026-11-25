@@ -13,6 +13,7 @@ from flix_common.contracts.data_reader import (
     ROUTE_REVIEWS_BY_USER,
     ROUTE_USER_BY_ID,
     CursorPage,
+    MovieFilter,
     MovieSummary,
     OffsetPage,
     ReviewItem,
@@ -298,3 +299,21 @@ def test_data_reader_client_instantiation():
     client = DataReaderClient(base_url="http://data-reader:8000", timeout=5.0)
     assert client.base_url == "http://data-reader:8000"
     assert client.timeout == 5.0
+
+
+def test_movie_filter_media_type():
+    f_none = MovieFilter()
+    assert f_none.media_type is None
+    assert "media_type" not in f_none.model_dump(exclude_none=True)
+
+    f_movie = MovieFilter(media_type="movie")
+    assert f_movie.media_type == "movie"
+    assert f_movie.model_dump(exclude_none=True)["media_type"] == "movie"
+
+    f_series = MovieFilter(media_type="series")
+    assert f_series.media_type == "series"
+    assert f_series.model_dump(exclude_none=True)["media_type"] == "series"
+
+    with pytest.raises(ValidationError):
+        MovieFilter(media_type="documentary")
+

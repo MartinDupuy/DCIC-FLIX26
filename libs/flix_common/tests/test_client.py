@@ -205,6 +205,10 @@ def test_reader_client_list_movies(monkeypatch):
     assert "title_search=Test" in captured_req.full_url
     assert "page=2" in captured_req.full_url
     assert "page_size=24" in captured_req.full_url
+    assert "media_type" not in captured_req.full_url
+
+    client.list_movies(media_type="series")
+    assert "media_type=series" in captured_req.full_url
 
 
 def test_reader_client_list_reviews_by_movie(monkeypatch):

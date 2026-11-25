@@ -81,6 +81,7 @@ export async function obtenerPeliculas(
   if (filtros.page_size) params.set('page_size', String(filtros.page_size));
   if (filtros.genre) params.set('genre', filtros.genre);
   if (filtros.title_search) params.set('title_search', filtros.title_search);
+  if (filtros.media_type) params.set('media_type', filtros.media_type);
 
   const query = params.toString();
   return fetchJson<PaginaOffset<PeliculaResumen>>(`/api/movies${query ? `?${query}` : ''}`);

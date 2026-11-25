@@ -55,6 +55,7 @@ from flix_common.contracts.data_reader import (
     ROUTE_USER_BY_ID,
     ROUTE_USERS,
     CursorPage,
+    MediaType,
     MovieDetail,
     MovieFilter,
     MoviesBatchParams,
@@ -386,6 +387,9 @@ def health(response: Response) -> HealthCheckResponse:
 # ---------------------------------------------------------------------------
 def _build_movies_query(filter_params: MovieFilter) -> dict[str, Any]:
     query: dict[str, Any] = {}
+    if filter_params.media_type:
+        query["type"] = filter_params.media_type
+
     if filter_params.genre:
         # Tolerante: array contiene genre o string contiene subcadena
         escaped_genre = re.escape(filter_params.genre)
@@ -449,6 +453,7 @@ def get_movies(
     year_max: int | None = None,
     min_rating: float | None = None,
     sort_by: str | None = None,
+    media_type: MediaType | None = None,
     after: str | None = None,
     limit: int = Query(default=50, ge=1, le=MAX_BATCH_SIZE),
     page: int | None = Query(default=None, ge=1),
@@ -464,6 +469,7 @@ def get_movies(
         year_max=year_max,
         min_rating=min_rating,
         sort_by=sort_by,
+        media_type=media_type,
     )
     query = _build_movies_query(movie_filter)
 

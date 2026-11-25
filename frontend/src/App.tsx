@@ -52,6 +52,47 @@ function ContenidoApp(): React.ReactElement {
           </svg>
         ),
       },
+      {
+        a: '/peliculas',
+        etiqueta: t('nav_peliculas'),
+        icono: (
+          <svg
+            viewBox="0 0 24 24"
+            className="size-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20.2 6 3 11l-.9-2.4c-.4-1.1.2-2.4 1.3-2.8l13.7-4.9c1.1-.4 2.4.2 2.8 1.3Z" />
+            <path d="m6.2 5.3 3.1 4.5" />
+            <path d="m12.2 3.1 3.1 4.5" />
+            <rect width="20" height="12" x="2" y="10" rx="2" />
+          </svg>
+        ),
+      },
+      {
+        a: '/series',
+        etiqueta: t('nav_series'),
+        icono: (
+          <svg
+            viewBox="0 0 24 24"
+            className="size-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect width="20" height="15" x="2" y="3" rx="2" />
+            <line x1="8" x2="16" y1="21" y2="21" />
+            <line x1="12" x2="12" y1="18" y2="21" />
+          </svg>
+        ),
+      },
     ],
     [t]
   );
@@ -95,6 +136,8 @@ function ContenidoApp(): React.ReactElement {
         >
           <Routes>
             <Route path="/" element={<Catalogo />} />
+            <Route path="/peliculas" element={<Catalogo key="peliculas" tipo="movie" />} />
+            <Route path="/series" element={<Catalogo key="series" tipo="series" />} />
             <Route path="/pelicula/:id" element={<DetallePelicula />} />
             <Route path="/historial" element={<HistorialUsuario />} />
             <Route path="/audit" element={<Audit />} />
