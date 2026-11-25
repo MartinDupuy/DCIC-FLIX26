@@ -5,16 +5,17 @@ import type { PeliculaResumen } from '../tipos';
 
 interface HeroProps {
   pelicula: PeliculaResumen;
+  onPosterRoto?: (id: string) => void;
 }
 
-export function Hero({ pelicula }: HeroProps) {
+export function Hero({ pelicula, onPosterRoto }: HeroProps) {
   const { t, traducirListaGeneros } = useIdioma();
   const generosTexto = traducirListaGeneros(
     Array.isArray(pelicula.genres) ? pelicula.genres.slice(0, 3) : pelicula.genres
   );
 
   return (
-    <header className="relative isolate flex min-h-[70svh] items-end overflow-hidden">
+    <div className="relative isolate flex min-h-[70svh] items-end overflow-hidden">
       {pelicula.poster && (
         <>
           <img
@@ -24,6 +25,7 @@ export function Hero({ pelicula }: HeroProps) {
             fetchPriority="high"
             decoding="async"
             referrerPolicy="no-referrer"
+            onError={() => onPosterRoto?.(pelicula.id)}
             className="absolute inset-0 -z-30 h-full w-full scale-125 object-cover object-top blur-2xl"
           />
           <img
@@ -32,6 +34,7 @@ export function Hero({ pelicula }: HeroProps) {
             aria-hidden="true"
             decoding="async"
             referrerPolicy="no-referrer"
+            onError={() => onPosterRoto?.(pelicula.id)}
             className="absolute right-[8%] top-[8%] -z-20 hidden aspect-[2/3] h-[78%] rounded-sm object-cover shadow-card md:block"
           />
         </>
@@ -64,6 +67,6 @@ export function Hero({ pelicula }: HeroProps) {
           {t('btn_ver_ficha')}
         </Link>
       </motion.div>
-    </header>
+    </div>
   );
 }

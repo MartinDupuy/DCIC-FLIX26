@@ -39,9 +39,14 @@ export default {
             transform: 'none',
           },
         },
+        'hero-progreso': {
+          from: { transform: 'scaleX(0)' },
+          to: { transform: 'scaleX(1)' },
+        },
       },
       animation: {
         'menu-in': 'menu-in 150ms cubic-bezier(0.4, 0, 0.2, 1)',
+        'hero-progreso': 'hero-progreso linear forwards',
       },
       borderRadius: {
         sm: '2px',
