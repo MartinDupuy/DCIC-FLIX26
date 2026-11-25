@@ -107,6 +107,9 @@ class OffsetPage(BaseModel, Generic[T]):
         return max(1, math.ceil(self.total / self.page_size))
 
 
+MediaType = Literal["movie", "series"]
+
+
 class MovieFilter(BaseModel):
     """Filtros para la búsqueda y listado del catálogo de películas."""
 
@@ -116,6 +119,7 @@ class MovieFilter(BaseModel):
     year_max: int | None = None
     min_rating: float | None = None
     sort_by: str | None = None
+    media_type: MediaType | None = None
 
 
 class MoviesBatchParams(BaseModel):
