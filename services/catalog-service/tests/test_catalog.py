@@ -110,9 +110,38 @@ def test_list_movies_success():
         mock_reader.list_movies.assert_called_once_with(
             genre="Action",
             title_search="Matrix",
+            media_type=None,
             page=1,
             page_size=24,
         )
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_list_movies_with_media_type():
+    mock_reader = MagicMock()
+    mock_page = OffsetPage[MovieSummary](
+        items=[],
+        total=0,
+        page=1,
+        page_size=24,
+    )
+    mock_reader.list_movies.return_value = mock_page
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        response = client.get("/movies?media_type=series")
+        assert response.status_code == status.HTTP_200_OK
+        mock_reader.list_movies.assert_called_once_with(
+            genre=None,
+            title_search=None,
+            media_type="series",
+            page=1,
+            page_size=24,
+        )
+
+        res_invalid = client.get("/movies?media_type=invalid")
+        assert res_invalid.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     finally:
         app.dependency_overrides.clear()
 
