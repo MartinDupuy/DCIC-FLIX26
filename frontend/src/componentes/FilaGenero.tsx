@@ -27,11 +27,19 @@ export function FilaGenero({ genero, prioridad = false }: FilaGeneroProps) {
     enabled: visible,
   });
 
+  const items = data?.items;
+  const peliculas = items
+    ? (() => {
+        const conPoster = items.filter((p) => Boolean(p.poster));
+        return conPoster.length > 0 ? conPoster : items;
+      })()
+    : undefined;
+
   return (
     <div ref={centinelaRef}>
       <Fila
         titulo={traducirGenero(genero)}
-        peliculas={data?.items}
+        peliculas={peliculas}
         cargando={!data}
         prioridad={prioridad}
       />
