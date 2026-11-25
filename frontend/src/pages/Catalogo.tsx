@@ -6,7 +6,7 @@ import {
   obtenerRecomendacionesUsuario,
 } from '../api/cliente';
 import { EsqueletoTarjeta } from '../componentes/EsqueletoTarjeta';
-import { Fila } from '../componentes/Fila';
+import { FilaGenero } from '../componentes/FilaGenero';
 import { FilaRecomendaciones } from '../componentes/FilaRecomendaciones';
 import { Hero } from '../componentes/Hero';
 import { MenuGeneros } from '../componentes/MenuGeneros';
@@ -17,9 +17,10 @@ import { useCentinela } from '../hooks/useCentinela';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
 
 const GENEROS_DESTACADOS = ['Action', 'Comedy', 'Drama', 'Sci-Fi'];
+const GENEROS_FILAS = ['Action', 'Comedy', 'Sci-Fi'];
 
 export default function Catalogo() {
-  const { t, traducirGenero } = useIdioma();
+  const { t } = useIdioma();
   const [generoSeleccionado, setGeneroSeleccionado] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState('');
   const [busquedaDebounced, setBusquedaDebounced] = useState('');
@@ -66,28 +67,6 @@ export default function Catalogo() {
     queryKey: ['peliculas', 'destacadas'],
     queryFn: () => obtenerPeliculas({ page: 1, page_size: 24 }),
     staleTime: 60_000,
-  });
-
-  // Carruseles por género para la vista inicial
-  const { data: accionData } = useQuery({
-    queryKey: ['peliculas', 'fila', 'Action'],
-    queryFn: () => obtenerPeliculas({ genre: 'Action', page: 1, page_size: 18 }),
-    staleTime: 60_000,
-    enabled: !generoSeleccionado && !busquedaDebounced,
-  });
-
-  const { data: comediaData } = useQuery({
-    queryKey: ['peliculas', 'fila', 'Comedy'],
-    queryFn: () => obtenerPeliculas({ genre: 'Comedy', page: 1, page_size: 18 }),
-    staleTime: 60_000,
-    enabled: !generoSeleccionado && !busquedaDebounced,
-  });
-
-  const { data: scifiData } = useQuery({
-    queryKey: ['peliculas', 'fila', 'Sci-Fi'],
-    queryFn: () => obtenerPeliculas({ genre: 'Sci-Fi', page: 1, page_size: 18 }),
-    staleTime: 60_000,
-    enabled: !generoSeleccionado && !busquedaDebounced,
   });
 
   // Grilla paginada con scroll infinito
@@ -196,15 +175,9 @@ export default function Catalogo() {
       {/* Carruseles horizontales por género (solo en modo exploración sin filtros) */}
       {!modoFiltrado && (
         <div className="space-y-4">
-          {accionData && accionData.items.length > 0 && (
-            <Fila titulo={traducirGenero('Action')} peliculas={accionData.items} prioridad />
-          )}
-          {comediaData && comediaData.items.length > 0 && (
-            <Fila titulo={traducirGenero('Comedy')} peliculas={comediaData.items} />
-          )}
-          {scifiData && scifiData.items.length > 0 && (
-            <Fila titulo={traducirGenero('Sci-Fi')} peliculas={scifiData.items} />
-          )}
+          {GENEROS_FILAS.map((genero, i) => (
+            <FilaGenero key={genero} genero={genero} prioridad={i === 0} />
+          ))}
         </div>
       )}
 
