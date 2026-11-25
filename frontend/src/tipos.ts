@@ -27,6 +27,7 @@ export interface Resena {
   rating: number | string | null;
   comment: string | null;
   date: string | null;
+  movie_title?: string | null;
 }
 
 export interface PaginaOffset<T> {

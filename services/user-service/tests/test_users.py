@@ -313,6 +313,7 @@ def test_get_user_reviews_success():
         "page_size": 50,
         "total_pages": 1,
     }
+    mock_reader.get_movies_batch.return_value = []
 
     app.dependency_overrides[get_reader_client] = lambda: mock_reader
     try:
@@ -359,5 +360,135 @@ def test_reader_error_handling_timeout():
         assert resp.status_code == status.HTTP_504_GATEWAY_TIMEOUT
         assert "Tiempo de espera agotado" in resp.json()["detail"]
 
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_user_reviews_with_movie_titles():
+    mock_reader = MagicMock()
+    mock_reader.get_user_by_id.return_value = {"user_id": "usr_0001", "user_name": "Alice"}
+    mock_reader.get_reviews_by_user.return_value = {
+        "items": [
+            {"id": "r1", "movie_id": "m1", "user_id": "usr_0001", "rating": 5},
+            {"id": "r2", "movie_id": "m2", "user_id": "usr_0001", "rating": 4},
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "total_pages": 1,
+    }
+    mock_reader.get_movies_batch.return_value = [
+        {"id": "m1", "title": "The Matrix"},
+        {"id": "m2", "title": "Inception"},
+    ]
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        resp = client.get("/users/usr_0001/reviews")
+        assert resp.status_code == status.HTTP_200_OK
+        items = resp.json()["items"]
+        assert items[0]["movie_title"] == "The Matrix"
+        assert items[1]["movie_title"] == "Inception"
+        mock_reader.get_movies_batch.assert_called_once()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_user_reviews_movie_missing_from_batch():
+    mock_reader = MagicMock()
+    mock_reader.get_user_by_id.return_value = {"user_id": "usr_0001"}
+    mock_reader.get_reviews_by_user.return_value = {
+        "items": [
+            {"id": "r1", "movie_id": "orphan_movie", "user_id": "usr_0001", "rating": 3},
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 50,
+        "total_pages": 1,
+    }
+    mock_reader.get_movies_batch.return_value = []
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        resp = client.get("/users/usr_0001/reviews")
+        assert resp.status_code == status.HTTP_200_OK
+        items = resp.json()["items"]
+        assert items[0]["movie_title"] is None
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_user_reviews_batch_failure_graceful_degradation():
+    mock_reader = MagicMock()
+    mock_reader.get_user_by_id.return_value = {"user_id": "usr_0001"}
+    mock_reader.get_reviews_by_user.return_value = {
+        "items": [
+            {"id": "r1", "movie_id": "m1", "user_id": "usr_0001", "rating": 5},
+        ],
+        "total": 1,
+        "page": 1,
+        "page_size": 50,
+        "total_pages": 1,
+    }
+    mock_reader.get_movies_batch.side_effect = DataReaderClientError(
+        "Reader down", status_code=500
+    )
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        resp = client.get("/users/usr_0001/reviews")
+        assert resp.status_code == status.HTTP_200_OK
+        items = resp.json()["items"]
+        assert items[0]["movie_title"] is None
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_user_reviews_empty_page_no_batch_call():
+    mock_reader = MagicMock()
+    mock_reader.get_user_by_id.return_value = {"user_id": "usr_0001"}
+    mock_reader.get_reviews_by_user.return_value = {
+        "items": [],
+        "total": 0,
+        "page": 1,
+        "page_size": 50,
+        "total_pages": 0,
+    }
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        resp = client.get("/users/usr_0001/reviews")
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.json()["items"] == []
+        mock_reader.get_movies_batch.assert_not_called()
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_get_user_reviews_titles_stripped():
+    mock_reader = MagicMock()
+    mock_reader.get_user_by_id.return_value = {"user_id": "usr_0001"}
+    mock_reader.get_reviews_by_user.return_value = {
+        "items": [
+            {"id": "r1", "movie_id": "m1", "user_id": "usr_0001"},
+            {"id": "r2", "movie_id": "m2", "user_id": "usr_0001"},
+        ],
+        "total": 2,
+        "page": 1,
+        "page_size": 50,
+        "total_pages": 1,
+    }
+    mock_reader.get_movies_batch.return_value = [
+        {"id": "m1", "title": "   The Masked Saint   \n"},
+        {"id": "m2", "title": "    "},
+    ]
+
+    app.dependency_overrides[get_reader_client] = lambda: mock_reader
+    try:
+        resp = client.get("/users/usr_0001/reviews")
+        assert resp.status_code == status.HTTP_200_OK
+        items = resp.json()["items"]
+        assert items[0]["movie_title"] == "The Masked Saint"
+        assert items[1]["movie_title"] is None
     finally:
         app.dependency_overrides.clear()

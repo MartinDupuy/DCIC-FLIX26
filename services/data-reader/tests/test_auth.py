@@ -207,3 +207,41 @@ def test_check_mongo_degraded_readwrite_role(monkeypatch):
     assert res["role"] == "readWrite"
     assert "error" in res
     assert insert_called is False
+
+
+def test_user_service_can_access_movies_batch(monkeypatch):
+    class FakeCol:
+        def find(self, *args, **kwargs):
+            return [{"_id": "m1", "title": "Test Movie"}]
+
+    class FakeDb:
+        movies = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+
+    token = MOCK_TOKENS["user_service"]
+    resp = client.post(
+        "/movies/batch",
+        json={"movie_ids": ["m1"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data) == 1
+    assert data[0]["id"] == "m1"
+
+
+def test_user_service_cannot_access_unauthorized_endpoints():
+    token = MOCK_TOKENS["user_service"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp_movies = client.get("/movies", headers=headers)
+    assert resp_movies.status_code == 403
+
+    resp_reviews_batch = client.post(
+        "/reviews/batch",
+        json={"review_ids": ["r1"]},
+        headers=headers,
+    )
+    assert resp_reviews_batch.status_code == 403
+

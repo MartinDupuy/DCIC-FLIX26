@@ -87,16 +87,22 @@ export default function HistorialUsuario(): React.ReactElement {
                 className="rounded-sm border border-line bg-surface p-4 transition-colors hover:bg-surface-hover"
               >
                 <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Link
-                        to={`/pelicula/${r.movie_id}`}
-                        className="font-bold text-sm text-fg hover:text-accent transition-colors underline-offset-2 hover:underline"
-                      >
-                        Película: {r.movie_id}
-                      </Link>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {r.movie_title ? (
+                        <Link
+                          to={`/pelicula/${r.movie_id}`}
+                          className="font-bold text-sm text-fg hover:text-accent transition-colors underline-offset-2 hover:underline break-words min-w-0"
+                        >
+                          {t('historial_pelicula')}: {r.movie_title}
+                        </Link>
+                      ) : (
+                        <span className="font-bold text-sm text-fg-muted break-words min-w-0">
+                          {t('historial_pelicula_no_disponible')}
+                        </span>
+                      )}
                       {r.rating !== null && r.rating !== undefined && (
-                        <span className="rounded-sm bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent-fg">
+                        <span className="shrink-0 rounded-sm bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent-fg">
                           ★ {r.rating} / 5
                         </span>
                       )}
