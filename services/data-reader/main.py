@@ -488,12 +488,38 @@ def get_movies(
         else:
             sort_spec = [("year", -1), ("_id", 1)]
 
-        cursor = (
-            db.movies.find(query, MOVIE_SUMMARY_PROJECTION)
-            .sort(sort_spec)
-            .skip(skip)
-            .limit(ps)
-        )
+        if not title_search and not sort_by:
+            pipeline: list[dict[str, Any]] = [
+                {"$match": query},
+                {
+                    "$addFields": {
+                        "_has_poster": {
+                            "$cond": [
+                                {
+                                    "$and": [
+                                        {"$eq": [{"$type": "$poster"}, "string"]},
+                                        {"$ne": ["$poster", ""]},
+                                    ]
+                                },
+                                1,
+                                0,
+                            ]
+                        }
+                    }
+                },
+                {"$sort": {"_has_poster": -1, "year": -1, "_id": 1}},
+                {"$skip": skip},
+                {"$limit": ps},
+                {"$project": MOVIE_SUMMARY_PROJECTION},
+            ]
+            cursor = db.movies.aggregate(pipeline)
+        else:
+            cursor = (
+                db.movies.find(query, MOVIE_SUMMARY_PROJECTION)
+                .sort(sort_spec)
+                .skip(skip)
+                .limit(ps)
+            )
         items: list[MovieSummary] = []
         for d in cursor:
             formatted = _format_movie_summary(d)

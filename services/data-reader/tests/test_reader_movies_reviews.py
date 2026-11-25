@@ -183,24 +183,16 @@ def test_genres_cache_ttl_and_invalidation():
 def test_offset_pagination_sort_keys_movies(monkeypatch):
     captured_sort = None
 
-    class FakeCursor:
-        def sort(self, sort_keys):
-            nonlocal captured_sort
-            captured_sort = sort_keys
-            return self
-
-        def skip(self, n):
-            return self
-
-        def limit(self, n):
-            return []
-
     class FakeCol:
         def count_documents(self, query):
             return 0
 
-        def find(self, query, projection=None):
-            return FakeCursor()
+        def aggregate(self, pipeline):
+            nonlocal captured_sort
+            for stage in pipeline:
+                if "$sort" in stage:
+                    captured_sort = stage["$sort"]
+            return []
 
     class FakeDb:
         movies = FakeCol()
@@ -209,7 +201,7 @@ def test_offset_pagination_sort_keys_movies(monkeypatch):
     headers = {"Authorization": "Bearer cat_secret"}
     resp = client.get("/movies?page=1&page_size=20", headers=headers)
     assert resp.status_code == 200
-    assert captured_sort == [("year", -1), ("_id", 1)]
+    assert captured_sort == {"_has_poster": -1, "year": -1, "_id": 1}
 
 
 def test_offset_pagination_sort_keys_reviews_by_movie(monkeypatch):
@@ -307,8 +299,24 @@ def test_offset_pagination_no_duplicates_across_pages(monkeypatch):
         def count_documents(self, query):
             return len(docs)
 
-        def find(self, query, projection=None):
-            return SimulatedCursor([d.copy() for d in docs])
+        def aggregate(self, pipeline):
+            data = [d.copy() for d in docs]
+            skip_n = 0
+            limit_n = len(data)
+            for stage in pipeline:
+                if "$sort" in stage:
+                    data.sort(
+                        key=lambda d: (
+                            -(1 if d.get("poster") else 0),
+                            -d.get("year", 0),
+                            d.get("_id"),
+                        )
+                    )
+                elif "$skip" in stage:
+                    skip_n = stage["$skip"]
+                elif "$limit" in stage:
+                    limit_n = stage["$limit"]
+            return data[skip_n : skip_n + limit_n]
 
     class FakeDb:
         movies = FakeCol()
