@@ -1,12 +1,14 @@
 import useEmblaCarousel from 'embla-carousel-react';
 import { useCallback, useEffect, useState } from 'react';
+import { EsqueletoTarjeta } from './EsqueletoTarjeta';
 import { TarjetaPelicula } from './TarjetaPelicula';
 import type { PeliculaResumen } from '../tipos';
 
 interface FilaProps {
   titulo: string;
-  peliculas: PeliculaResumen[];
+  peliculas?: PeliculaResumen[];
   prioridad?: boolean;
+  cargando?: boolean;
 }
 
 interface BotonFlechaProps {
@@ -37,7 +39,7 @@ function BotonFlecha({ direccion, onClick }: BotonFlechaProps) {
   );
 }
 
-export function Fila({ titulo, peliculas, prioridad = false }: FilaProps) {
+export function Fila({ titulo, peliculas, prioridad = false, cargando = false }: FilaProps) {
   const [visorRef, api] = useEmblaCarousel({
     align: 'start',
     dragFree: true,
@@ -62,7 +64,30 @@ export function Fila({ titulo, peliculas, prioridad = false }: FilaProps) {
     };
   }, [api, sincronizar]);
 
-  if (peliculas.length === 0) return null;
+  if (cargando) {
+    return (
+      <section aria-label={titulo} className="group/fila relative overflow-x-clip py-3 hover:z-20 focus-within:z-20">
+        <h2 className="mb-2 flex items-center gap-2 px-gutter text-xl font-semibold text-fg">
+          <span aria-hidden="true" className="h-5 w-1 bg-accent" />
+          {titulo}
+        </h2>
+        <div className="relative px-gutter">
+          <div className="flex gap-2 overflow-hidden">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="min-w-0 shrink-0 basis-[40%] sm:basis-[28.6%] md:basis-[22.2%] lg:basis-[15.4%] xl:basis-[13.3%]"
+              >
+                <EsqueletoTarjeta />
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (!peliculas || peliculas.length === 0) return null;
 
   return (
     <section aria-label={titulo} className="group/fila relative overflow-x-clip py-3 hover:z-20 focus-within:z-20">
