@@ -103,6 +103,7 @@ class UserReviewPublic(BaseModel):
     rating: float | int | None = None
     comment: str | None = None
     date: Any = None
+    movie_title: str | None = None
 
 
 class InteractionAcceptedResponse(BaseModel):
@@ -543,10 +544,32 @@ def get_user_reviews(
         handle_reader_error(e)
 
     raw_items = res.get("items", [])
+
+    movie_titles: dict[str, str | None] = {}
+    unique_movie_ids = list({str(r.get("movie_id")) for r in raw_items if r.get("movie_id")})
+    if unique_movie_ids:
+        try:
+            movies_batch = reader.get_movies_batch(unique_movie_ids)
+            for m in movies_batch:
+                mid = str(m.get("id") or m.get("_id") or "")
+                raw_title = m.get("title")
+                title = (
+                    raw_title.strip()
+                    if isinstance(raw_title, str) and raw_title.strip()
+                    else None
+                )
+                if mid:
+                    movie_titles[mid] = title
+        except DataReaderClientError as e:
+            logger.warning(f"Fallo al consultar títulos de películas por lote: {e}")
+        except Exception as e:
+            logger.warning(f"Error inesperado al consultar títulos por lote: {e}")
+
     items = [
         UserReviewPublic(
             id=str(r.get("id") or r.get("_id")),
             movie_id=str(r.get("movie_id")),
+            movie_title=movie_titles.get(str(r.get("movie_id"))),
             user_id=str(r.get("user_id")),
             user_name=r.get("user_name"),
             rating=r.get("rating"),
