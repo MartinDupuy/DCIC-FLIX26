@@ -17,7 +17,18 @@ import { useCentinela } from '../hooks/useCentinela';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
 
 const GENEROS_DESTACADOS = ['Action', 'Comedy', 'Drama', 'Sci-Fi'];
-const GENEROS_FILAS = ['Action', 'Comedy', 'Sci-Fi'];
+const GENEROS_FILAS = [
+  'Action',
+  'Comedy',
+  'Drama',
+  'Horror',
+  'Sci-Fi',
+  'Thriller',
+  'Romance',
+  'Adventure',
+  'Animation',
+  'Crime',
+];
 
 export default function Catalogo() {
   const { t } = useIdioma();
