@@ -12,6 +12,7 @@ from auth import (
     SCOPE_CURATION_STATE,
     SCOPE_GENRES,
     SCOPE_MOVIE_DETAIL,
+    SCOPE_MOVIES_BATCH,
     SCOPE_MOVIES_READ,
     SCOPE_REVIEWS_BATCH,
     SCOPE_REVIEWS_READ,
@@ -520,7 +521,7 @@ def get_movies(
 @app.post(ROUTE_MOVIES_BATCH)
 def get_movies_batch(
     params: MoviesBatchParams,
-    caller: str = Depends(require_caller(*SCOPE_MOVIES_READ)),
+    caller: str = Depends(require_caller(*SCOPE_MOVIES_BATCH)),
 ) -> list[dict[str, Any]]:
     """Devuelve documentos crudos con id normalizado sin descartar registros para el agente."""
     db = get_db()

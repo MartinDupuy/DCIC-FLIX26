@@ -19,7 +19,7 @@ ALLOWED_CALLERS = {
 ENDPOINT_SCOPES: dict[str, tuple[str, ...]] = {
     # Películas y Catálogo
     "GET:/movies": ("catalog", "recommender", "cleaning_agent"),
-    "POST:/movies/batch": ("catalog", "recommender", "cleaning_agent"),
+    "POST:/movies/batch": ("catalog", "recommender", "cleaning_agent", "user_service"),
     "GET:/movies/{movie_id}": ("catalog", "recommender", "cleaning_agent", "user_service"),
     "GET:/movies/count": ("catalog", "recommender", "cleaning_agent"),
     "GET:/genres": ("catalog", "cleaning_agent"),
@@ -41,6 +41,7 @@ ENDPOINT_SCOPES: dict[str, tuple[str, ...]] = {
 
 # Tuplas de scope derivadas del mapa canónico ENDPOINT_SCOPES para dependencias FastAPI
 SCOPE_MOVIES_READ = ENDPOINT_SCOPES["GET:/movies"]
+SCOPE_MOVIES_BATCH = ENDPOINT_SCOPES["POST:/movies/batch"]
 SCOPE_MOVIE_DETAIL = ENDPOINT_SCOPES["GET:/movies/{movie_id}"]
 SCOPE_GENRES = ENDPOINT_SCOPES["GET:/genres"]
 SCOPE_REVIEWS_READ = ENDPOINT_SCOPES["GET:/reviews"]
