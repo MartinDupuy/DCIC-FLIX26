@@ -95,6 +95,8 @@ function ContenidoApp(): React.ReactElement {
         >
           <Routes>
             <Route path="/" element={<Catalogo />} />
+            <Route path="/peliculas" element={<Catalogo key="peliculas" tipo="movie" />} />
+            <Route path="/series" element={<Catalogo key="series" tipo="series" />} />
             <Route path="/pelicula/:id" element={<DetallePelicula />} />
             <Route path="/historial" element={<HistorialUsuario />} />
             <Route path="/audit" element={<Audit />} />
