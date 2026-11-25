@@ -91,3 +91,68 @@ def test_movies_sort_by_popularity(monkeypatch):
     )
     assert captured_sort == [("imdb.votes", -1), ("imdb.rating", -1), ("_id", 1)]
     assert res.total == 0
+
+
+def test_build_movies_query_media_type():
+    q_none = _build_movies_query(MovieFilter())
+    assert "type" not in q_none
+
+    q_series = _build_movies_query(MovieFilter(media_type="series"))
+    assert q_series["type"] == "series"
+
+    q_movie = _build_movies_query(MovieFilter(media_type="movie", genre="Comedy"))
+    assert q_movie["type"] == "movie"
+    assert "$or" in q_movie
+
+
+def test_get_movies_media_type_filter(monkeypatch):
+    captured_query = None
+
+    class FakeCursor:
+        def sort(self, sort_keys):
+            return self
+
+        def skip(self, n):
+            return self
+
+        def limit(self, n):
+            return []
+
+    class FakeCol:
+        def count_documents(self, query):
+            nonlocal captured_query
+            captured_query = query
+            return 0
+
+        def find(self, query, projection=None):
+            return FakeCursor()
+
+    class FakeDb:
+        movies = FakeCol()
+
+    monkeypatch.setattr("main.get_db", lambda: FakeDb())
+    res = get_movies(
+        page=1,
+        page_size=10,
+        media_type="series",
+        caller="catalog",
+    )
+    assert captured_query == {"type": "series"}
+    assert res.total == 0
+
+
+def test_get_movies_media_type_validation_error(monkeypatch):
+    import auth
+    from fastapi.testclient import TestClient
+    from main import app
+
+    monkeypatch.setattr(
+        auth, "load_service_tokens", lambda: {"catalog": "cat_token"}
+    )
+    tc = TestClient(app)
+    resp = tc.get(
+        "/movies?media_type=documentary",
+        headers={"Authorization": "Bearer cat_token"},
+    )
+    assert resp.status_code == 422
+
