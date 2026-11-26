@@ -57,24 +57,11 @@ _status_cache: dict[str, Any] | None = None
 _status_cache_time: float = 0.0
 _status_lock = threading.Lock()
 
-# Patrones de comentarios basura alineados con E2b (§7.4 y E4-P6)
+# Frases vacías de >=10 caracteres rechazadas tras validar longitud mínima (BS-2)
 TRASH_PATTERNS = {
-    "n/a",
-    "na",
-    "-",
-    "--",
-    "---",
-    "asdf",
-    "prueba",
     "no comment",
     "sin comentario",
     "no hay comentario",
-    "ok",
-    "nice",
-    "good",
-    "idk",
-    "movie",
-    "1234",
 }
 
 

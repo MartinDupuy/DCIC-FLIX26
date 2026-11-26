@@ -11,22 +11,9 @@ interface FormularioValoracionProps {
 }
 
 const TRASH_PATTERNS = new Set([
-  'n/a',
-  'na',
-  '-',
-  '--',
-  '---',
-  'asdf',
-  'prueba',
   'no comment',
   'sin comentario',
   'no hay comentario',
-  'ok',
-  'nice',
-  'good',
-  'idk',
-  'movie',
-  '1234',
 ]);
 
 function generarUUID(): string {
