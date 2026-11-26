@@ -114,10 +114,10 @@ Las corridas completas de arranque en frío (con y sin `LLM_API_KEY`), segundo a
 
 | Corrida | Escenario | Tiempo medido | Resultado |
 | :--- | :--- | :---: | :--- |
-| **A** | Arranque en frío sin `.env` (fallback) | **61.76 s** (`up --build -d` + `--observe`; `ready` en `15.43 s`, indexación única `10.65 s`) | Aprobada (0 violaciones, `HTTP 200` al primer `ready`) |
+| **A** | Arranque en frío sin `.env` (fallback, clon limpio `73afebd`) | **56.84 s** (`up --build -d` + `--observe`; `ready` en `13.72 s`) | Aprobada (0 violaciones, `HTTP 200` al primer `ready`) |
 | **B** | Arranque en frío con `LLM_API_KEY` | **811.53 s** de curación (`2.130` imputaciones LLM) | Aprobada (`smoke_chat_flow` 6/6, `smoke_translation_flow` OK, sin clave en bundle) |
-| **C** | Segundo arranque (volúmenes preservados) | **29.84 s** totales (`9.69 s` indexación en memoria) | Aprobada (sin re-limpieza, `19.153` películas) |
-| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `108.48 s` / reconciliación `0.53 s` | Aprobada |
+| **C** | Segundo arranque (volúmenes preservados, clon limpio) | **29.47 s** totales | Aprobada (sin re-limpieza, `19.153` películas) |
+| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `102.80 s` / reconciliación `0.53 s` | Aprobada |
 
 ---
 

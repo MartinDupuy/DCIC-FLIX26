@@ -1,8 +1,8 @@
 # Evidencia de Validación de Arranque y Tolerancia a Fallos
 
 > **Fecha de ejecución:** `2026-11-26`  
-> **Rama / Commit base:** `fix/indexacion-unica` (tras corregir doble indexación, `smoke_interactions_flow.py` y `ruff`)  
-> **Estado:** Corridas A–E en verde.
+> **Commit congelado evaluado (`main`):** `73afebd0c8c8768f68327fb204fc2633ddfcbbd3` (`73afebd`, desde clon limpio de `origin/main`)  
+> **Estado:** Pasada final tras congelamiento aprobada (Corridas A, C, D y E en verde; Corrida B ejecutada previamente con clave Gemini).
 
 ---
 
@@ -22,9 +22,9 @@
 
 | Corrida | Escenario | Tiempo total hasta `ready` | Estado de servicios | Resultado |
 | :--- | :--- | :---: | :--- | :--- |
-| **A** | Arranque en frío sin `.env` (fallback) | **61.76 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `4.57 s`, `indexing` -> `ready`: `15.43 s`, indexación única `10.653 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
+| **A** | Arranque en frío sin `.env` (fallback, clon limpio) | **56.84 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `3.82 s`, `indexing` -> `ready`: `13.72 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
 | **B** | Arranque en frío con `.env` (`LLM_API_KEY` activa) | **811.53 s** de curación en `cleaning-agent` (`~13.5 min`, supera timeout de 120 s de `--observe`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
-| **C** | Segundo arranque (`down` + `up -d` sin `-v`) | **29.84 s** (`up -d` + `--observe`; `recommender-service` indexó en **9.69 s**) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
+| **C** | Segundo arranque (`down` + `up -d` sin `-v`, clon limpio) | **29.47 s** (`up -d` + `--observe`, `0.00 s` ya `ready`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
 
 ---
 
@@ -61,7 +61,7 @@
 
 | Escenario | Acción | Resultado observado |
 | :--- | :--- | :--- |
-| **D1. Caída de `llm-service` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop llm-service` | **PASS:** tras 2 timeouts consecutivos, `cleaning-agent` activó fallback léxico y completó la curación en **108.48 s** (`llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`). |
+| **D1. Caída de `llm-service` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop llm-service` | **PASS:** tras 2 timeouts consecutivos, `cleaning-agent` activó fallback léxico y completó hasta `ready` en **102.80 s** (`--observe`, `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`, `HTTP 200` al primer `ready`). |
 | **D2. Caída de `cleaning-agent` por fase** | Validado en la suite automatizada de Plan 2 (`fix/auditoria-previa`) | **PASS:** reanudación por checkpoint sin duplicar auditoría. |
 | **D3. Reinicio de `catalog-service` en `ready`** | `docker compose restart catalog-service` | **PASS:** reconcilió `phase='ready'` y `GET /api/users/usr_0001/recommendations` devolvió `HTTP 200` sin intervención. |
 | **D4. Caída de `data-writer` durante votación** | `docker compose stop data-writer`, `POST /api/interactions`, `start data-writer` | **PASS:** `POST` aceptado con `HTTP 202`; tras reiniciar `data-writer`, la reseña se persistió en MongoDB sin pérdida. |
