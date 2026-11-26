@@ -80,7 +80,22 @@ def measure_cleaning(
     dup_groups = [g for g in groups.values() if len(g) > 1]
     diff_plots_count = 0
     identical_plots_count = 0
+    groups_without_any_plot = 0
+    groups_mixed_plot = 0
     for g in dup_groups:
+        non_empty_plots = {
+            str(m.get("plot") or m.get("fullplot") or "").strip().lower()
+            for m in g
+            if str(m.get("plot") or m.get("fullplot") or "").strip()
+        }
+        has_empty = any(
+            not str(m.get("plot") or m.get("fullplot") or "").strip() for m in g
+        )
+        if not non_empty_plots:
+            groups_without_any_plot += 1
+        elif len(non_empty_plots) == 1 and has_empty:
+            groups_mixed_plot += 1
+
         plots = set(str(m.get("plot") or "").strip().lower() for m in g)
         if len(plots) > 1:
             diff_plots_count += 1
@@ -136,6 +151,8 @@ def measure_cleaning(
             "duplicate_groups_total": len(dup_groups),
             "groups_with_diff_plot": diff_plots_count,
             "groups_with_identical_plot": identical_plots_count,
+            "groups_without_any_plot": groups_without_any_plot,
+            "groups_single_plot_with_unplotted": groups_mixed_plot,
             "duplicate_ids_purged": len(dup_ids_to_delete),
         },
         "reviews": {

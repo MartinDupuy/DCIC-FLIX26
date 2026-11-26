@@ -77,8 +77,14 @@ class DeterministicFakeLlm:
 def _build_full_dataset() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     movies = [
         {"_id": "m_norm", "title": "The Matrix", "year": "1999", "poster": "http://img/1.jpg"},
-        {"_id": "m_dup_a", "title": "Alien", "year": 1979, "poster": "http://img/2.jpg"},
-        {"_id": "m_dup_b", "title": "Alien", "year": 1979},
+        {
+            "_id": "m_dup_a",
+            "title": "Alien",
+            "year": 1979,
+            "poster": "http://img/2.jpg",
+            "directors": ["Ridley Scott"],
+        },
+        {"_id": "m_dup_b", "title": "Alien", "year": 1979, "directors": ["Ridley Scott"]},
     ]
     reviews = [
         {
