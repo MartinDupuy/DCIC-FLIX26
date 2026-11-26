@@ -26,6 +26,7 @@ logger = setup_logger("cleaning-llm-orchestrator")
 
 DEFAULT_LLM_BATCH_TIMEOUT = float(os.getenv("LLM_BATCH_TIMEOUT", "45.0"))
 DEFAULT_LLM_MAX_FAILURES = int(os.getenv("LLM_MAX_FAILURES", "2"))
+DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 class LlmImputationOrchestrator:
@@ -36,12 +37,16 @@ class LlmImputationOrchestrator:
         connection_url: str,
         default_timeout: float | None = None,
         max_failures: int | None = None,
+        max_concurrency: int | None = None,
     ) -> None:
         self.connection_url = connection_url
         self.default_timeout = (
             default_timeout if default_timeout is not None else DEFAULT_LLM_BATCH_TIMEOUT
         )
         self.max_failures = max_failures if max_failures is not None else DEFAULT_LLM_MAX_FAILURES
+        self.max_concurrency = (
+            max(1, max_concurrency) if max_concurrency is not None else DEFAULT_LLM_CONCURRENCY
+        )
         self.connection: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
@@ -51,6 +56,8 @@ class LlmImputationOrchestrator:
         self.consecutive_failures: int = 0
         self.circuit_open: bool = False
         self.circuit_open_reason: str = ""
+        self._pending_futures: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._dispatcher_task: asyncio.Task[None] | None = None
 
     async def connect(self) -> None:
         """Establece conexión con RabbitMQ y obtiene los recursos durables."""
@@ -336,3 +343,318 @@ class LlmImputationOrchestrator:
                 results.append((rev_id, rating, just, "fallback"))
 
         return results
+
+    async def _run_response_dispatcher(self) -> None:
+        """Despacha respuestas de llm.responses a lotes concurrentes por correlation/batch."""
+        assert self.response_queue is not None
+        async with self.response_queue.iterator() as queue_iter:
+            async for message in queue_iter:
+                msg_corr = getattr(message, "correlation_id", None)
+                try:
+                    resp_data = json.loads(message.body.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                    logger.warning(f"Descartando mensaje malformado en {QUEUE_LLM_RESPONSES}: {e}")
+                    await message.ack()
+                    continue
+
+                msg_batch = (
+                    resp_data.get("payload", {}).get("batch_id")
+                    if isinstance(resp_data, dict)
+                    else None
+                )
+                fut = None
+                if msg_corr and msg_corr in self._pending_futures:
+                    fut = self._pending_futures.pop(msg_corr)
+                elif msg_batch and msg_batch in self._pending_futures:
+                    fut = self._pending_futures.pop(msg_batch)
+
+                await message.ack()
+                if fut is not None and not fut.done():
+                    fut.set_result(resp_data)
+                elif fut is None:
+                    logger.warning(
+                        f"Descartando mensaje huérfano/ajeno en {QUEUE_LLM_RESPONSES} "
+                        f"(corr={msg_corr}, batch={msg_batch})"
+                    )
+
+    async def _wait_for_dispatched_response(
+        self,
+        correlation_id: str,
+        batch_id: str,
+        timeout_sec: float,
+    ) -> dict[str, Any] | None:
+        """Espera respuesta vía el despachador único compartido para lotes en paralelo."""
+        if self._dispatcher_task is None or self._dispatcher_task.done():
+            self._dispatcher_task = asyncio.create_task(self._run_response_dispatcher())
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending_futures[correlation_id] = fut
+        self._pending_futures[batch_id] = fut
+        try:
+            return await asyncio.wait_for(fut, timeout=timeout_sec)
+        except TimeoutError:
+            logger.warning(
+                f"Timeout efectivo ({timeout_sec}s) sin respuesta en cola para {batch_id}"
+            )
+            return None
+        finally:
+            self._pending_futures.pop(correlation_id, None)
+            self._pending_futures.pop(batch_id, None)
+
+    async def _stop_dispatcher(self) -> None:
+        if self._dispatcher_task is not None and not self._dispatcher_task.done():
+            self._dispatcher_task.cancel()
+            await asyncio.gather(self._dispatcher_task, return_exceptions=True)
+        self._dispatcher_task = None
+        self._pending_futures.clear()
+
+    async def _execute_single_batch_concurrent(
+        self,
+        reviews: list[dict[str, Any]],
+        timeout_sec: float,
+    ) -> tuple[str, list[tuple[str, int | None, str, str]], str | None]:
+        """Ejecuta un lote individual en paralelo sin mutar el circuit breaker."""
+        reviews_map: dict[str, str] = {
+            str(r.get("_id") or r.get("id")): str(r.get("text") or r.get("comment") or "")
+            for r in reviews
+        }
+        batch_id = f"batch_{uuid.uuid4().hex[:8]}"
+        correlation_id = f"corr_{uuid.uuid4().hex[:8]}"
+
+        items_for_llm: list[ReviewForImputation] = [
+            ReviewForImputation(
+                review_id=rev_id,
+                review_text=text[:3900] if text else "Sin texto",
+                movie_title=r.get("movie_title"),
+            )
+            for r, (rev_id, text) in zip(reviews, reviews_map.items(), strict=False)
+        ]
+        req_msg = LlmImputationRequest(
+            payload=LlmImputationRequestPayload(batch_id=batch_id, reviews=items_for_llm)
+        )
+        out_msg = aio_pika.Message(
+            body=req_msg.model_dump_json().encode("utf-8"),
+            content_type="application/json",
+            correlation_id=correlation_id,
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+        )
+
+        try:
+            assert self.exchange is not None
+            await self.exchange.publish(out_msg, routing_key=QUEUE_LLM_REQUESTS)
+            logger.info(
+                f"Lote {batch_id} ({len(items_for_llm)} reseñas) publicado a {QUEUE_LLM_REQUESTS}"
+            )
+        except (aio_pika.exceptions.AMQPError, OSError, RuntimeError) as e:
+            return (
+                "timeout",
+                self._fallback_for_batch(reviews_map, reason_desc="fallo al publicar en broker"),
+                f"fallo al publicar en broker: {e}",
+            )
+
+        resp_data = None
+        try:
+            resp_data = await self._wait_for_dispatched_response(
+                correlation_id=correlation_id,
+                batch_id=batch_id,
+                timeout_sec=timeout_sec,
+            )
+        except (aio_pika.exceptions.AMQPError, OSError, RuntimeError) as e:
+            logger.warning(f"Excepción al consumir respuesta de {batch_id}: {e}.")
+
+        if resp_data is None:
+            return (
+                "timeout",
+                self._fallback_for_batch(reviews_map, reason_desc="timeout de respuesta LLM"),
+                f"timeout esperando llm-service en {batch_id}",
+            )
+
+        typed_resp = LlmImputationResponse.model_validate(resp_data)
+        logger.info(
+            f"Respuesta recibida para {batch_id}: "
+            f"{len(typed_resp.payload.results)} exitosos, "
+            f"{len(typed_resp.payload.failed)} fallidos."
+        )
+
+        fatal_error_keywords = (
+            "MISSING_API_KEY",
+            "INVALID_API_KEY",
+            "MODEL_NOT_FOUND",
+            "CLIENT_ERROR",
+        )
+        fatal_failure = next(
+            (
+                f
+                for f in typed_resp.payload.failed
+                if any(k in (f.detail or "") for k in fatal_error_keywords)
+            ),
+            None,
+        )
+
+        results: list[tuple[str, int | None, str, str]] = []
+        processed_ids: set[str] = set()
+        for res in typed_resp.payload.results:
+            if 1 <= res.rating <= 5:
+                results.append((res.review_id, res.rating, res.justification, "llm"))
+            else:
+                rating, just = classify_sentiment_lexical(reviews_map.get(res.review_id, ""))
+                results.append((res.review_id, rating, just, "fallback"))
+            processed_ids.add(res.review_id)
+
+        for fail in typed_resp.payload.failed:
+            rating, just = classify_sentiment_lexical(reviews_map.get(fail.review_id, ""))
+            results.append((fail.review_id, rating, just, "fallback"))
+            processed_ids.add(fail.review_id)
+
+        for rev_id in reviews_map:
+            if rev_id not in processed_ids:
+                rating, just = classify_sentiment_lexical(reviews_map.get(rev_id, ""))
+                results.append((rev_id, rating, just, "fallback"))
+
+        if fatal_failure:
+            return (
+                "fatal",
+                results,
+                f"error no reintentable del proveedor LLM: {fatal_failure.detail}",
+            )
+        return ("ok", results, None)
+
+    async def impute_batches(
+        self,
+        batches: list[list[dict[str, Any]]],
+        concurrency: int | None = None,
+        timeout: float | None = None,
+    ) -> list[list[tuple[str, int | None, str, str]]]:
+        """Procesa múltiples lotes en paralelo con corte consistente en orden de envío (AL-2)."""
+        if not batches:
+            return []
+
+        max_conc = max(1, concurrency if concurrency is not None else self.max_concurrency)
+        timeout_sec = timeout if timeout is not None else self.default_timeout
+
+        if self.circuit_open:
+            return [await self.impute_batch(b, timeout=timeout_sec) for b in batches]
+
+        if self.exchange is None or self.response_queue is None:
+            try:
+                await self.connect()
+            except (aio_pika.exceptions.AMQPError, OSError, ConnectionRefusedError) as e:
+                logger.warning(f"No se pudo conectar a RabbitMQ para imputación concurrente: {e}.")
+                self.circuit_open = True
+                self.circuit_open_reason = f"fallo de conexión con broker: {e}"
+                return [
+                    self._fallback_for_batch(
+                        {
+                            str(r.get("_id") or r.get("id")): str(
+                                r.get("text") or r.get("comment") or ""
+                            )
+                            for r in b
+                        },
+                        reason_desc="sin conexión RabbitMQ",
+                    )
+                    for b in batches
+                ]
+
+        if max_conc == 1:
+            return [await self.impute_batch(b, timeout=timeout_sec) for b in batches]
+
+        outcomes: dict[
+            int, tuple[str, list[tuple[str, int | None, str, str]], str | None]
+        ] = {}
+        tasks: dict[
+            int, asyncio.Task[tuple[str, list[tuple[str, int | None, str, str]], str | None]]
+        ] = {}
+        next_to_launch = 0
+        next_to_commit = 0
+
+        try:
+            while next_to_commit < len(batches):
+                while (
+                    not self.circuit_open
+                    and next_to_launch < len(batches)
+                    and len(tasks) < max_conc
+                ):
+                    idx = next_to_launch
+                    next_to_launch += 1
+                    tasks[idx] = asyncio.create_task(
+                        self._execute_single_batch_concurrent(batches[idx], timeout_sec)
+                    )
+
+                if self.circuit_open:
+                    for t in tasks.values():
+                        if not t.done():
+                            t.cancel()
+                    if tasks:
+                        await asyncio.gather(*tasks.values(), return_exceptions=True)
+                    tasks.clear()
+                    while next_to_commit < len(batches):
+                        if next_to_commit not in outcomes:
+                            rmap = {
+                                str(r.get("_id") or r.get("id")): str(
+                                    r.get("text") or r.get("comment") or ""
+                                )
+                                for r in batches[next_to_commit]
+                            }
+                            outcomes[next_to_commit] = (
+                                "fallback",
+                                self._fallback_for_batch(
+                                    rmap, reason_desc=self.circuit_open_reason
+                                ),
+                                None,
+                            )
+                        next_to_commit += 1
+                    break
+
+                if tasks:
+                    done, _ = await asyncio.wait(
+                        tasks.values(), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    completed_indices = [idx for idx, t in tasks.items() if t in done]
+                    for idx in completed_indices:
+                        t = tasks.pop(idx)
+                        try:
+                            outcomes[idx] = t.result()
+                        except Exception as ex:
+                            rmap = {
+                                str(r.get("_id") or r.get("id")): str(
+                                    r.get("text") or r.get("comment") or ""
+                                )
+                                for r in batches[idx]
+                            }
+                            outcomes[idx] = (
+                                "timeout",
+                                self._fallback_for_batch(rmap, reason_desc=str(ex)),
+                                str(ex),
+                            )
+
+                while next_to_commit in outcomes:
+                    kind, _, detail = outcomes[next_to_commit]
+                    if kind == "fatal":
+                        self.circuit_open = True
+                        self.circuit_open_reason = detail or "error fatal del proveedor LLM"
+                        logger.warning(
+                            f"Circuit breaker activado inmediatamente: {self.circuit_open_reason}"
+                        )
+                        next_to_commit += 1
+                        break
+                    if kind == "timeout":
+                        self.consecutive_failures += 1
+                        if self.consecutive_failures >= self.max_failures:
+                            self.circuit_open = True
+                            self.circuit_open_reason = (
+                                f"{self.consecutive_failures} timeouts consecutivos "
+                                "esperando llm-service"
+                            )
+                            logger.error(
+                                f"Circuit breaker ABIERTO para LLM: {self.circuit_open_reason}"
+                            )
+                            next_to_commit += 1
+                            break
+                    elif kind == "ok":
+                        self.consecutive_failures = 0
+                    next_to_commit += 1
+        finally:
+            await self._stop_dispatcher()
+
+        return [outcomes[i][1] for i in range(len(batches))]

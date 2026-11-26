@@ -23,8 +23,10 @@
 | Corrida | Escenario | Tiempo total hasta `ready` | Estado de servicios | Resultado |
 | :--- | :--- | :---: | :--- | :--- |
 | **A** | Arranque en frío sin `.env` (fallback, clon limpio) | **56.84 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `3.82 s`, `indexing` -> `ready`: `13.72 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
-| **B** | Arranque en frío con `.env` (`LLM_API_KEY` activa) | **811.53 s** de curación en `cleaning-agent` (`~13.5 min`, supera timeout de 120 s de `--observe`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
+| **B** | Arranque en frío con `.env` (`LLM_API_KEY` activa, `LLM_CONCURRENCY=4`) | **178.82 s** (`--observe`; curación en `cleaning-agent`: **184.05 s**, ~`3 min`, frente a `811.53 s` secuenciales previos) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
 | **C** | Segundo arranque (`down` + `up -d` sin `-v`, clon limpio) | **29.47 s** (`up -d` + `--observe`, `0.00 s` ya `ready`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
+
+> **Observación recomendada:** Para acompañar un arranque en frío sin falsos positivos de timeout durante la fase 6, usar `python scripts/smoke_status_flow.py --observe --timeout 300` cuando hay `LLM_API_KEY` activa (o `--timeout 120` sin clave).
 
 ---
 
@@ -37,15 +39,16 @@
 - **`smoke_interactions_flow.py`:** **PASS** (`[1/4]` a `[4/4]`: `GET /api/users` sin emails, rechazos 422, guardia `ready`, ingesta HTTP 202 y upsert).
 - **`smoke_data_layer_roundtrip.py`:** Requiere ejecutarse dentro de la red Docker (en host no existe `/run/secrets/catalog_token`).
 
-### Corrida B — Arranque en frío con clave Gemini
+### Corrida B — Arranque en frío con clave Gemini (`LLM_CONCURRENCY=4`)
+- **`smoke_status_flow.py --observe --timeout 600`:** **PASS** (`cleaning` -> `indexing` en `169.13 s`, `indexing` -> `ready` en `178.82 s`, `HTTP 200` al primer `ready` con 10 ítems para `usr_0001`).
 - **`smoke_cleaning_pipeline.py --require-llm`:** **PASS**
-  - **Imputadas por LLM (`llm`):** `2130`
-  - **Imputadas por contingencia (`fallback`):** `0`
-  - **No resolubles (`unresolvable_rating`):** `0`
+  - **Imputadas por LLM (`llm`):** `1320`
+  - **Imputadas por contingencia (`fallback`):** `360`
+  - **No resolubles (`unresolvable_rating`):** `450`
   - **Ejemplos de justificaciones registradas:**
-    1. `review=6af3753e68313c9a2da09b57` -> rating `3`: *"Película regular o aceptable para pasar el rato, con ritmo irregular pero pasable."*
-    2. `review=6af3753e68313c9a2da09b60` -> rating `3`: *"Critica tibia que destaca lo visual pero lamenta la falta de profundidad emocional."*
-    3. `review=6af3753e68313c9a2da09b65` -> rating `4`: *"Muy buena dirección y estilo visual, generando una experiencia entretenida y sólida."*
+    1. `review=6af3753e68313c9a2da09b57` -> rating `3`: *"Película aceptable con altibajos en el ritmo, buena para pasar el rato."*
+    2. `review=6af3753e68313c9a2da09b60` -> rating `3`: *"Visualmente atractiva pero carece de profundidad emocional."*
+    3. `review=6af3753e68313c9a2da09b65` -> rating `4`: *"Dirección impresionante, gran estilo visual y excelente ritmo."*
 - **`smoke_chat_flow.py`:** **6/6 PASS** (estado, 422, anti-alucinación en 3 recomendaciones, fuera de dominio, multi-turno y aislamiento de credenciales).
 - **`smoke_translation_flow.py`:** **PASS** (traducción HTTP 200, rechazo 422, aislamiento de `LLM_API_KEY` y `llm_service_token`).
 - **Bundle del frontend (`grep -r AIza /usr/share/nginx/html || true`):** Sin coincidencias.
@@ -61,7 +64,7 @@
 
 | Escenario | Acción | Resultado observado |
 | :--- | :--- | :--- |
-| **D1. Caída de `llm-service` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop llm-service` | **PASS:** tras 2 timeouts consecutivos, `cleaning-agent` activó fallback léxico y completó hasta `ready` en **102.80 s** (`--observe`, `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`, `HTTP 200` al primer `ready`). |
+| **D1. Caída de `llm-service` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop llm-service` | **PASS:** tras 2 timeouts consecutivos en orden de envío (`LLM_CONCURRENCY=4`), `cleaning-agent` abrió el circuito, canceló lotes pendientes, activó fallback léxico y completó hasta `ready` en **56.83 s** (`--observe`, `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`, `HTTP 200` al primer `ready`). |
 | **D2. Caída de `cleaning-agent` por fase** | Validado en la suite automatizada de Plan 2 (`fix/auditoria-previa`) | **PASS:** reanudación por checkpoint sin duplicar auditoría. |
 | **D3. Reinicio de `catalog-service` en `ready`** | `docker compose restart catalog-service` | **PASS:** reconcilió `phase='ready'` y `GET /api/users/usr_0001/recommendations` devolvió `HTTP 200` sin intervención. |
 | **D4. Caída de `data-writer` durante votación** | `docker compose stop data-writer`, `POST /api/interactions`, `start data-writer` | **PASS:** `POST` aceptado con `HTTP 202`; tras reiniciar `data-writer`, la reseña se persistió en MongoDB con su `interaction_id` sin pérdida y el frontend reconcilia el estado (`En cola` -> `Publicada` o `Aún no confirmada` a los 30 s). |

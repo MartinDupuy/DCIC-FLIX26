@@ -223,6 +223,7 @@ services:
     environment:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-flash-lite-latest}
+      LLM_CONCURRENCY: ${LLM_CONCURRENCY:-4}
     volumes:
       - secrets_llm:/run/secrets:ro
     networks:
@@ -250,6 +251,8 @@ services:
     image: dcic-flix26/cleaning-agent:latest
     container_name: flix-cleaning-agent
     restart: unless-stopped
+    environment:
+      LLM_CONCURRENCY: ${LLM_CONCURRENCY:-4}
     volumes:
       - secrets_cleaning:/run/secrets:ro
     networks:

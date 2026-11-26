@@ -52,9 +52,15 @@ La plataforma integra **Google Gemini** para la imputación semántica de califi
    - **Con clave activa:** `llm-service` reporta `api_key_configured: true` (modelo `gemini-flash-lite-latest`), `cleaning-agent` imputa con `imputation_method: "llm"` y adjunta `llm_justification` en cada registro.
    - **Sin clave o ante fallas del proveedor:** `llm-service` reporta `api_key_configured: false` y `cleaning-agent` activa su *circuit breaker* de inmediato, delegando al clasificador léxico local (`imputation_method: "fallback"`).
    - **Tablero `/audit`:** Separa explícitamente las métricas en tres tarjetas independientes: **Imputadas por LLM**, **Clasificador léxico de contingencia** y **Sin resolver** (`unresolvable_rating`), evitando mezclar reseñas sin señal afectiva con imputaciones reales.
-3. **Evidencia de la corrida con LLM:**
+3. **Evidencia de la corrida con LLM, concurrencia y tiempos esperados:**
+   - **Concurrencia (`LLM_CONCURRENCY`, default `4`):** `cleaning-agent` y `llm-service` procesan lotes de imputación en paralelo respetando el corte consistente del *circuit breaker* en orden de envío.
+   - **Tiempos esperados de arranque en frío hasta `ready`:**
+     - **Sin `LLM_API_KEY` (fallback léxico):** ~`14–57 s` en `--observe` (`13.72 s` con respuesta inmediata `MISSING_API_KEY`; `56.83 s` si `llm-service` está caído y dispara 2 timeouts consecutivos).
+     - **Con `LLM_API_KEY` activa (`LLM_CONCURRENCY=4`):** ~`3 min` (`178.82 s` en `--observe`; `184.05 s` de curación total en `cleaning-agent`, reduciendo los `811.53 s` secuenciales previos).
+     - **Segundo arranque (volúmenes preservados):** ~`29.5 s` totales (`0.00 s` en `--observe`, ya `ready`).
+   - **Procedimiento de observación recomendado:** Ejecutar `python scripts/smoke_status_flow.py --observe --timeout 300` (con clave activa) o `--timeout 120` (sin clave) para monitorear las transiciones `cleaning` -> `indexing` -> `ready` sin asumir falla prematura durante la fase 6.
    - **Verificación reproducible:** Ejecutar `python scripts/smoke_cleaning_pipeline.py --require-llm` una vez finalizada la curación. El script exige `llm > 0` sobre `imputed_rating`, imprime los conteos por método y lista hasta 3 justificaciones de ejemplo en formato Markdown.
-   - **Última medición en entorno sin clave (degradación verificada):** Fecha `2026-11-26`, modelo configurado `gemini-flash-lite-latest`, conteos: `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`. En una corrida limpia con clave activa (`docker compose down -v && docker compose up --build`), las imputaciones resolubles quedan registradas con `imputation_method: "llm"` y sus justificaciones en `/audit`.
+   - **Última medición con clave activa (`LLM_CONCURRENCY=4`, `2026-11-26`):** modelo `gemini-flash-lite-latest`, conteos: `llm: 1320`, `fallback: 360` (lotes que excedieron reintentos ante *rate limit* 429), `unresolvable_rating: 450`. Sin clave activa, la degradación verificada registra `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`.
 
 ---
 
@@ -117,9 +123,9 @@ Las corridas completas de arranque en frío (con y sin `LLM_API_KEY`), segundo a
 | Corrida | Escenario | Tiempo medido | Resultado |
 | :--- | :--- | :---: | :--- |
 | **A** | Arranque en frío sin `.env` (fallback, clon limpio `73afebd`) | **56.84 s** (`up --build -d` + `--observe`; `ready` en `13.72 s`) | Aprobada (0 violaciones, `HTTP 200` al primer `ready`) |
-| **B** | Arranque en frío con `LLM_API_KEY` | **811.53 s** de curación (`2.130` imputaciones LLM) | Aprobada (`smoke_chat_flow` 6/6, `smoke_translation_flow` OK, sin clave en bundle) |
+| **B** | Arranque en frío con `LLM_API_KEY` (`LLM_CONCURRENCY=4`) | **178.82 s** (`--observe`; curación en **184.05 s**, vs. `811.53 s` secuenciales) | Aprobada (`1.320` LLM / `360` fallback / `450` sin resolver, `smoke_chat_flow` 6/6, `smoke_translation_flow` OK) |
 | **C** | Segundo arranque (volúmenes preservados, clon limpio) | **29.47 s** totales | Aprobada (sin re-limpieza, `19.153` películas) |
-| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `102.80 s` / reconciliación `0.53 s` | Aprobada |
+| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `56.83 s` / reconciliación `0.53 s` | Aprobada |
 
 ---
 

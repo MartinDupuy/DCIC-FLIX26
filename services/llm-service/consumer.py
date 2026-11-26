@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from typing import Any
 
 import aio_pika
@@ -22,6 +23,7 @@ from provider import GeminiProvider
 from pydantic import ValidationError
 
 logger = setup_logger("llm-consumer")
+DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 class LlmConsumer:
@@ -31,7 +33,7 @@ class LlmConsumer:
         self,
         connection_url: str,
         provider: GeminiProvider,
-        prefetch_count: int = 1,
+        prefetch_count: int = DEFAULT_LLM_CONCURRENCY,
     ) -> None:
         self.connection_url = connection_url
         self.provider = provider
@@ -178,11 +180,26 @@ class LlmConsumer:
             self.is_running = True
             logger.info(f"Iniciando consumo en cola {QUEUE_LLM_REQUESTS}...")
 
-            async with self.queue.iterator() as queue_iter:
-                async for message in queue_iter:
-                    if self._stop_event.is_set():
-                        break
-                    await self.process_message(message)
+            sem = asyncio.Semaphore(max(1, self.prefetch_count))
+            in_flight: set[asyncio.Task[Any]] = set()
+
+            async def _handle(msg: aio_pika.abc.AbstractIncomingMessage) -> None:
+                async with sem:
+                    await self.process_message(msg)
+
+            try:
+                async with self.queue.iterator() as queue_iter:
+                    async for message in queue_iter:
+                        if self._stop_event.is_set():
+                            break
+                        await sem.acquire()
+                        sem.release()
+                        task = asyncio.create_task(_handle(message))
+                        in_flight.add(task)
+                        task.add_done_callback(in_flight.discard)
+            finally:
+                if in_flight:
+                    await asyncio.gather(*in_flight, return_exceptions=True)
         except asyncio.CancelledError:
             logger.info("Consumidor cancelado; cerrando ordenadamente...")
             raise
