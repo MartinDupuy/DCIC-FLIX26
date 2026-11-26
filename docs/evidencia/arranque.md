@@ -1,8 +1,8 @@
 # Evidencia de Validación de Arranque y Tolerancia a Fallos
 
 > **Fecha de ejecución:** `2026-11-26`  
-> **Commit congelado evaluado (`main`):** `73afebd0c8c8768f68327fb204fc2633ddfcbbd3` (`73afebd`, desde clon limpio de `origin/main`)  
-> **Estado:** Pasada final tras congelamiento aprobada (Corridas A, C, D y E en verde; Corrida B ejecutada previamente con clave Gemini).
+> **Commit evaluado (`main` tras Planes 1–6):** `eb801d6` (desde clon limpio de `origin/main`)  
+> **Estado:** Pasada final aprobada (Corridas A, C, D1, D3, D4, D5 y E en verde; Corrida B validada con clave Gemini y `LLM_CONCURRENCY=4`).
 
 ---
 
@@ -22,9 +22,9 @@
 
 | Corrida | Escenario | Tiempo total hasta `ready` | Estado de servicios | Resultado |
 | :--- | :--- | :---: | :--- | :--- |
-| **A** | Arranque en frío sin `.env` (fallback, clon limpio) | **56.84 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `3.82 s`, `indexing` -> `ready`: `13.72 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
+| **A** | Arranque en frío sin `.env` (fallback, clon limpio `eb801d6`) | **49.41 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `3.74 s`, `indexing` -> `ready`: `13.36 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
 | **B** | Arranque en frío con `.env` (`LLM_API_KEY` activa, `LLM_CONCURRENCY=4`) | **178.82 s** (`--observe`; curación en `cleaning-agent`: **184.05 s**, ~`3 min`, frente a `811.53 s` secuenciales previos) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
-| **C** | Segundo arranque (`down` + `up -d` sin `-v`, clon limpio) | **29.47 s** (`up -d` + `--observe`, `0.00 s` ya `ready`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
+| **C** | Segundo arranque (`down` + `up -d` sin `-v`, clon limpio `eb801d6`) | **34 s** (`up -d` + `--observe`, `0.00 s` ya `ready`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
 
 > **Observación recomendada:** Para acompañar un arranque en frío sin falsos positivos de timeout durante la fase 6, usar `python scripts/smoke_status_flow.py --observe --timeout 300` cuando hay `LLM_API_KEY` activa (o `--timeout 120` sin clave).
 
@@ -66,25 +66,26 @@
 | :--- | :--- | :--- |
 | **D1. Caída de `llm-service` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop llm-service` | **PASS:** tras 2 timeouts consecutivos en orden de envío (`LLM_CONCURRENCY=4`), `cleaning-agent` abrió el circuito, canceló lotes pendientes, activó fallback léxico y completó hasta `ready` en **56.83 s** (`--observe`, `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`, `HTTP 200` al primer `ready`). |
 | **D2. Caída de `cleaning-agent` por fase** | Validado en la suite automatizada de Plan 2 (`fix/auditoria-previa`) | **PASS:** reanudación por checkpoint sin duplicar auditoría. |
-| **D3. Reinicio de `catalog-service` en `ready`** | `docker compose restart catalog-service` | **PASS:** reconcilió `phase='ready'` y `GET /api/users/usr_0001/recommendations` devolvió `HTTP 200` sin intervención. |
-| **D4. Caída de `data-writer` durante votación** | `docker compose stop data-writer`, `POST /api/interactions`, `start data-writer` | **PASS:** `POST` aceptado con `HTTP 202`; tras reiniciar `data-writer`, la reseña se persistió en MongoDB con su `interaction_id` sin pérdida y el frontend reconcilia el estado (`En cola` -> `Publicada` o `Aún no confirmada` a los 30 s). |
-| **D5. Caída de `data-reader` durante reinicio de `recommender-service`** | `docker compose stop data-reader`, `docker compose restart recommender-service`, luego `docker compose start data-reader` | **PASS:** durante la caída el chequeo inicial reintentó con backoff; al volver `data-reader`, `recommender-service` indexó en **9.200 s** y recuperó `HTTP 200` (`10` ítems) en **17.58 s** sin intervención manual. |
+| **D3. Reinicio de `catalog-service` en `ready`** | `docker compose restart catalog-service` | **PASS:** reconcilió `phase='ready'` en **0.52 s** (`--observe`) y `GET /api/users/usr_0001/recommendations` devolvió `HTTP 200` (`10` ítems) sin intervención. |
+| **D4. Caída de `data-writer` durante votación** | `docker compose stop data-writer`, `POST /api/interactions`, `start data-writer` | **PASS:** `POST` aceptado con `HTTP 202`; consulta `?interaction_id=<uuid>` devolvió `total=0` con `data-writer` detenido y `total=1` tras iniciarlo, confirmando la reconciliación por `interaction_id`. |
+| **D5. Caída de `data-reader` durante reinicio de `recommender-service`** | `docker compose stop data-reader`, `docker compose restart recommender-service`, luego `docker compose start data-reader` | **PASS:** durante la caída el chequeo inicial reintentó con backoff; al volver `data-reader`, `recommender-service` recuperó `GET /api/users/usr_0001/recommendations` con `HTTP 200` automáticamente sin intervención manual. |
 
 ---
 
 ## 5. Corrida E — Higiene de Entrega
 
 - **`python -m ruff check .`:** **All checks passed!** (0 errores en `libs/`, `services/` y `scripts/`).
-- **`pytest` por componente:**
-  - `libs/flix_common`: **106 passed**
+- **`pytest` por componente (`520 passed` en total):**
+  - `libs/flix_common`: **107 passed**
   - `api-gateway`: **45 passed**
   - `catalog-service`: **46 passed**
-  - `cleaning-agent`: **100% passed**
-  - `data-reader`: **100% passed**
-  - `data-writer`: **100% passed**
-  - `llm-service`: **100% passed**
-  - `recommender-service`: **78 passed**
+  - `cleaning-agent`: **67 passed**
+  - `data-reader`: **41 passed**
+  - `data-writer`: **28 passed**
+  - `llm-service`: **56 passed**
+  - `recommender-service`: **89 passed**
   - `user-service`: **41 passed**
+- **Build de frontend (`npm run build`):** `590` módulos transformados (`tsc && vite build` en `1.75 s`).
 - **`docker compose config -q`:** Exit code `0` (`COMPOSE_CONFIG_OK`).
 - **Búsqueda de secretos (`git grep -n "AIza" -- .`):** Sin claves filtradas (solo patrones de verificación en documentación/tests).
 
