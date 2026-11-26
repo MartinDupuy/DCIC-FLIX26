@@ -1,5 +1,6 @@
 """Pruebas unitarias para deduplicación de películas e integridad referencial (Commit 2)."""
 
+import pytest
 from flix_common.contracts.audit import AnomalyType
 from rules.deduplication import deduplicate_movies
 from rules.integrity import find_orphan_reviews, resolve_vote_collisions
@@ -218,3 +219,42 @@ def test_resolve_vote_collisions() -> None:
         assert a.anomaly_type == AnomalyType.DUPLICATE_REVIEW
         assert a.entity_type == "review"
         assert a.after == {"canonical_review_id": "rev_latest"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="deduplicación actual fusiona sin sinopsis sin exigir evidencia",
+)
+def test_deduplicate_movies_without_plot_requires_identity_evidence() -> None:
+    movies = [
+        {"_id": "np_1", "title": "Mirage", "year": 2010, "directors": ["Director A"]},
+        {"_id": "np_2", "title": "Mirage", "year": 2010, "directors": ["Director B"]},
+    ]
+    canonical_map, dup_ids, _ = deduplicate_movies(movies)
+    assert canonical_map == {}
+    assert dup_ids == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="deduplicación actual extiende clúster único a películas sin sinopsis sin evidencia",
+)
+def test_deduplicate_single_plot_cluster_with_unplotted_requires_evidence() -> None:
+    movies = [
+        {
+            "_id": "sp_1",
+            "title": "Echo",
+            "year": 2015,
+            "plot": "A detective investigates a cold case in Oslo.",
+            "directors": ["Director A"],
+        },
+        {
+            "_id": "sp_2",
+            "title": "Echo",
+            "year": 2015,
+            "directors": ["Director B"],
+        },
+    ]
+    canonical_map, dup_ids, _ = deduplicate_movies(movies)
+    assert canonical_map == {}
+    assert dup_ids == []
