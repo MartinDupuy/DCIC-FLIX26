@@ -1,6 +1,6 @@
 import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -32,6 +32,54 @@ DATA_READER_URL = os.getenv("DATA_READER_URL", "http://data-reader:8000")
 recommender_state = RecommenderState()
 
 
+async def check_curation_on_startup(
+    state: RecommenderState,
+    client_factory: Callable[[], DataReaderClient] | None = None,
+    max_attempts: int = 5,
+    base_delay_s: float = 2.0,
+    max_delay_s: float = 20.0,
+) -> None:
+    """Consulta get_curation_state con backoff acotado para warm start (§4.B)."""
+    def _default_client() -> DataReaderClient:
+        token = load_secret_optional("recommender_token") or os.getenv("DATA_READER_TOKEN")
+        return DataReaderClient(base_url=DATA_READER_URL, token=token, timeout=5.0)
+
+    factory = client_factory or _default_client
+    for attempt in range(max_attempts):
+        if state.status != RecommenderStatus.WAITING:
+            return
+        try:
+            client = factory()
+            curation_state = await asyncio.to_thread(client.get_curation_state)
+            if curation_state and curation_state.get("completed") is True:
+                data_version = curation_state.get("data_version") or "v1"
+                logger.info(
+                    "Warm start: datos saneados en data-reader. Disparando carga..."
+                )
+                await state.trigger_indexing(
+                    trigger_source="warm_start",
+                    data_version=data_version,
+                )
+                return
+            logger.info(
+                "Cold start: datos aún no saneados. Esperando señal lifecycle.data.ready..."
+            )
+            return
+        except Exception as e:
+            if attempt + 1 >= max_attempts:
+                logger.warning(
+                    f"No se pudo consultar estado inicial de curación en data-reader "
+                    f"tras {max_attempts} intentos: {e}. Permaneciendo en 'waiting'."
+                )
+                return
+            delay = min(base_delay_s * (2**attempt), max_delay_s)
+            logger.warning(
+                f"data-reader no disponible en chequeo inicial ({attempt + 1}/{max_attempts}): "
+                f"{e}. Reintentando en {delay:.1f}s..."
+            )
+            await asyncio.sleep(delay)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info(f"Iniciando {SERVICE_NAME}...")
@@ -48,31 +96,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.consumer_task = consumer_task
 
     # 3. Verificar estado de curación para Warm Start (§4.B)
-    async def check_curation_on_startup() -> None:
-        try:
-            token = load_secret_optional("recommender_token") or os.getenv("DATA_READER_TOKEN")
-            client = DataReaderClient(base_url=DATA_READER_URL, token=token, timeout=5.0)
-            curation_state = await asyncio.to_thread(client.get_curation_state)
-            if curation_state and curation_state.get("completed") is True:
-                data_version = curation_state.get("data_version") or "v1"
-                logger.info(
-                    "Warm start: datos saneados en data-reader. Disparando carga..."
-                )
-                await recommender_state.trigger_indexing(
-                    trigger_source="warm_start",
-                    data_version=data_version,
-                )
-            else:
-                logger.info(
-                    "Cold start: datos aún no saneados. Esperando señal lifecycle.data.ready..."
-                )
-        except Exception as e:
-            logger.warning(
-                f"No se pudo consultar estado inicial de curación en data-reader: {e}. "
-                "Permaneciendo en estado 'waiting' hasta recibir evento."
-            )
-
-    asyncio.create_task(check_curation_on_startup())
+    startup_check_task = asyncio.create_task(check_curation_on_startup(recommender_state))
     recovery_task = asyncio.create_task(recommender_state.supervise_recovery())
 
     try:
@@ -80,9 +104,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         logger.info(f"Apagando {SERVICE_NAME}...")
         recommender_state.stop_recovery()
-        if not recovery_task.done():
-            recovery_task.cancel()
-            await asyncio.gather(recovery_task, return_exceptions=True)
+        for bg_task in (startup_check_task, recovery_task):
+            if not bg_task.done():
+                bg_task.cancel()
+                await asyncio.gather(bg_task, return_exceptions=True)
         consumer.stop()
         if not consumer_task.done():
             consumer_task.cancel()

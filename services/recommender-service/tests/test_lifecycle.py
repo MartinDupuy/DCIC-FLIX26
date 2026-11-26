@@ -312,3 +312,34 @@ async def test_recovery_calls_on_exhausted_after_max_cycles() -> None:
     assert exhausted_calls == 1
     assert state.recovery_attempts == 2
 
+
+@pytest.mark.anyio
+async def test_startup_curation_check_retries_and_triggers_warm_start() -> None:
+    from main import check_curation_on_startup
+
+    class FlakyDataReader:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_curation_state(self) -> dict[str, object]:
+            self.calls += 1
+            if self.calls <= 2:
+                raise ConnectionError("data-reader aún iniciando")
+            return {"completed": True, "data_version": "v_warm"}
+
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader)
+    reader = FlakyDataReader()
+
+    await check_curation_on_startup(
+        state=state,
+        client_factory=lambda: reader,  # type: ignore[arg-type,return-value]
+        max_attempts=4,
+        base_delay_s=0.01,
+        max_delay_s=0.02,
+    )
+
+    assert reader.calls == 3
+    assert state.status == RecommenderStatus.READY
+    assert state.data_version == "v_warm"
+
