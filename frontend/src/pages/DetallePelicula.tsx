@@ -11,9 +11,10 @@ import { FilaSimilares } from '../componentes/FilaSimilares';
 import { FormularioValoracion } from '../componentes/FormularioValoracion';
 import { Poster } from '../componentes/Poster';
 import { useIdioma } from '../contextos/IdiomaContext';
+import { useConfirmacionResena } from '../hooks/useConfirmacionResena';
 import { useEstadoSistema } from '../hooks/useEstadoSistema';
 import { useTraduccionPelicula } from '../hooks/useTraduccionPelicula';
-import type { ItemTraduccion, Resena, ResultadoItemTraduccion } from '../tipos';
+import type { ItemTraduccion, ResultadoItemTraduccion } from '../tipos';
 
 export default function DetallePelicula() {
   const { id } = useParams<{ id: string }>();
@@ -21,7 +22,13 @@ export default function DetallePelicula() {
   const [criterioOrden, setCriterioOrden] = useState<
     'date_desc' | 'date_asc' | 'rating_desc' | 'rating_asc'
   >('date_desc');
-  const [reviewProcesando, setReviewProcesando] = useState<Resena | null>(null);
+  const {
+    resenaEnCola,
+    estado: estadoConfirmacion,
+    iniciarSeguimiento,
+    verificarDeNuevo,
+    descartar,
+  } = useConfirmacionResena(id);
   const [mostrarOriginal, setMostrarOriginal] = useState<Record<string, boolean>>({});
 
   const { idioma, esOriginal, idiomaActualInfo, t, traducirListaGeneros } = useIdioma();
@@ -64,29 +71,15 @@ export default function DetallePelicula() {
     staleTime: 60_000,
   });
 
-  // Consulta de críticas paginadas con sondeo adaptativo si hay reseña procesando (E4-P7)
+  // Consulta de críticas paginadas
   const {
     data: resenasData,
     isLoading: cargandoResenas,
     isError: errorResenas,
-    refetch: refetchResenas,
   } = useQuery({
     queryKey: ['resenas', id, paginaResenas, sortBy, sortDir],
-    queryFn: async () => {
-      const res = await obtenerResenasPelicula(id!, paginaResenas, 10, sortBy, sortDir);
-      // Reconciliación E4-P7: si la reseña procesando ya aparece en la lista, limpiarla
-      if (reviewProcesando) {
-        const encontrada = res.items.some(
-          (item) => item.user_id === reviewProcesando.user_id
-        );
-        if (encontrada) {
-          setReviewProcesando(null);
-        }
-      }
-      return res;
-    },
+    queryFn: () => obtenerResenasPelicula(id!, paginaResenas, 10, sortBy, sortDir),
     enabled: Boolean(id && pelicula),
-    refetchInterval: reviewProcesando ? 1500 : false,
   });
 
   const sinopsis =
@@ -154,14 +147,6 @@ export default function DetallePelicula() {
 
   const cargandoTraduccion = cargandoSinopsis;
   const errorTraduccion = errorSinopsis;
-
-  const handleReviewEnviada = (nuevaReview: Resena) => {
-    setReviewProcesando(nuevaReview);
-    // Disparar refetch inmediato y programado
-    setTimeout(() => {
-      refetchResenas();
-    }, 1500);
-  };
 
   if (cargandoPelicula) {
     return (
@@ -367,7 +352,7 @@ export default function DetallePelicula() {
           {/* Formulario unificado de valoración (§7.4, E4-P6, E4-P7) */}
           <FormularioValoracion
             movieId={id!}
-            onReviewEnviada={handleReviewEnviada}
+            onReviewEnviada={iniciarSeguimiento}
           />
 
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -400,28 +385,66 @@ export default function DetallePelicula() {
 
           {/* Listado de reseñas */}
           <div className="mt-6 space-y-4">
-            {/* Reseña optimista en estado procesando (E4-P7) */}
-            {reviewProcesando && (
-              <article className="rounded-sm border-2 border-accent/40 bg-surface/90 p-4 shadow-md transition-all">
-                <div className="flex items-center justify-between gap-4">
+            {/* Reseña en cola / confirmada / vencida por interaction_id (RO-1..RO-4) */}
+            {resenaEnCola && estadoConfirmacion !== 'inactiva' && (
+              <article
+                className={`rounded-sm border-2 bg-surface/90 p-4 shadow-md transition-all ${
+                  estadoConfirmacion === 'no_confirmada'
+                    ? 'border-amber-500/60'
+                    : estadoConfirmacion === 'confirmada'
+                    ? 'border-emerald-500/60'
+                    : 'border-accent/40'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm text-fg">
-                      {reviewProcesando.user_name || t('usuario_tu')}
+                      {resenaEnCola.user_name || t('usuario_tu')}
                     </span>
                     <span className="rounded-sm bg-accent/20 px-2 py-0.5 text-xs font-bold text-accent-fg">
-                      ★ {reviewProcesando.rating} / 5
+                      ★ {resenaEnCola.rating} / 5
                     </span>
-                    <span className="flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider animate-pulse">
-                      <span className="size-1.5 rounded-full bg-white animate-ping" />
-                      {t('procesando')}
-                    </span>
+                    {estadoConfirmacion === 'en_cola' && (
+                      <span className="flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider animate-pulse">
+                        <span className="size-1.5 rounded-full bg-white animate-ping" />
+                        {t('resena_en_cola')}
+                      </span>
+                    )}
+                    {estadoConfirmacion === 'confirmada' && (
+                      <span className="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider">
+                        {t('resena_publicada')}
+                      </span>
+                    )}
+                    {estadoConfirmacion === 'no_confirmada' && (
+                      <span className="rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider">
+                        {t('resena_no_confirmada')}
+                      </span>
+                    )}
                   </div>
                   <time className="text-xs text-fg-subtle">{t('recien_enviado')}</time>
                 </div>
-                {reviewProcesando.comment && (
+                {resenaEnCola.comment && (
                   <p className="mt-2 text-sm text-fg leading-relaxed">
-                    {reviewProcesando.comment}
+                    {resenaEnCola.comment}
                   </p>
+                )}
+                {estadoConfirmacion === 'no_confirmada' && (
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={verificarDeNuevo}
+                      className="rounded-sm bg-accent px-3 py-1 text-xs font-semibold text-white hover:bg-accent/90"
+                    >
+                      {t('resena_verificar_de_nuevo')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={descartar}
+                      className="rounded-sm border border-line px-3 py-1 text-xs font-semibold text-fg-muted hover:bg-surface-hover"
+                    >
+                      {t('resena_descartar')}
+                    </button>
+                  </div>
                 )}
               </article>
             )}
