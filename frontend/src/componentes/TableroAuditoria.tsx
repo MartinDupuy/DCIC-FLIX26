@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AuditMetricGroup, AuditSummaryResponse } from '../api/auditoria';
+import { contarImputaciones } from '../utilidades/auditoria';
 
 interface TableroAuditoriaProps {
   resumen: AuditSummaryResponse;
@@ -11,8 +12,6 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
 
   let totalPeliculas = byEntity['movie'] || 0;
   let totalResenas = byEntity['review'] || 0;
-  let missingRule = 0;
-  let missingLlm = 0;
 
   if (Array.isArray(resumen.breakdown)) {
     for (const item of (resumen.breakdown as AuditMetricGroup[])) {
@@ -21,12 +20,6 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
       }
       if (!byEntity['review'] && item.entity_type === 'review') {
         totalResenas += item.count;
-      }
-      if (item.imputation_method === 'fallback' || item.imputation_method === 'rule' || item.imputation_method === 'rule_based') {
-        missingRule += item.count;
-      }
-      if (item.imputation_method === 'llm' || item.imputation_method === 'imputed_llm') {
-        missingLlm += item.count;
       }
     }
   } else if (resumen.breakdown && typeof resumen.breakdown === 'object') {
@@ -43,10 +36,11 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
         }
       }
     }
-    const missingMethods = rawBreakdown['missing_attributes']?.['movie'] || {};
-    missingRule = missingMethods['rule_based'] || missingMethods['rule'] || 0;
-    missingLlm = missingMethods['imputed_llm'] || missingMethods['llm'] || 0;
   }
+
+  const { llm: imputadasLlm, fallback: imputadasFallback, noResolubles } = contarImputaciones(
+    resumen.breakdown
+  );
 
   // Fallback si por entidad no se desagregó
   if (totalPeliculas === 0 && totalResenas === 0 && resumen.total_anomalies > 0) {
@@ -104,14 +98,19 @@ export function TableroAuditoria({ resumen }: TableroAuditoriaProps): React.Reac
             descripcion="Géneros / metadatos"
           />
           <TarjetaMetrica
-            titulo="Imputación Reglas"
-            valor={missingRule || byType['missing_rating'] || 0}
-            descripcion="Heurísticas / fallback"
+            titulo="Clasificador léxico de contingencia"
+            valor={imputadasFallback}
+            descripcion="Imputadas por fallback"
           />
           <TarjetaMetrica
-            titulo="Imputación LLM"
-            valor={missingLlm}
+            titulo="Imputadas por LLM"
+            valor={imputadasLlm}
             descripcion="Semántica generativa"
+          />
+          <TarjetaMetrica
+            titulo="Sin resolver"
+            valor={noResolubles || byType['unresolvable_rating'] || 0}
+            descripcion="Sin señal afectiva"
           />
           <TarjetaMetrica
             titulo="Año / Tipos"
