@@ -25,13 +25,13 @@ Cada plan sigue el ciclo de `skills/flix-commit-cycle/SKILL.md`: decisiones abie
 
 | Orden | Plan | Rama | Depende de | Cierre tentativo |
 | --- | --- | --- | --- | --- |
-| 1 | Estado del recomendador | `fix/estado-recomendador` | `main` | 26/11 |
-| 2 | Auditoría previa | `fix/auditoria-previa` | `main` (independiente del anterior) | 28/11 |
-| 3 | Evidencia del LLM | `fix/llm-evidencia` | `main`; necesita la clave del equipo | 29/11 |
-| 4 | Evaluación del recomendador | `fix/recomendador-evaluacion` | `main` | 01/12 |
-| 5 | SVD condicional | `fix/recomendador-svd-condicional` | plan 4 | 02/12 |
-| 6 | Validación de arranque, primera pasada | `docs/evidencia-arranque` | planes 1 a 5 integrados | 03/12 |
-| 7 | Congelamiento y pasada final | `docs/evidencia-arranque` | todo | congela 05/12 18:00; pasada final 06 o 07/12 |
+| 1 | Estado del recomendador | `fix/estado-recomendador` | `main` | 26/11 | X
+| 2 | Auditoría previa | `fix/auditoria-previa` | `main` (independiente del anterior) | 28/11 | X
+| 3 | Evidencia del LLM | `fix/llm-evidencia` | `main`; necesita la clave del equipo | 29/11 | X
+| 4 | Evaluación del recomendador | `fix/recomendador-evaluacion` | `main` | 01/12 | X
+| 5 | SVD condicional | `fix/recomendador-svd-condicional` | plan 4 | 02/12 | X
+| 6 | Validación de arranque, primera pasada | `docs/evidencia-arranque` | planes 1 a 5 integrados | 03/12 | X
+| 7 | Congelamiento y pasada final | `docs/evidencia-arranque` | todo | congela 05/12 18:00; pasada final 06 o 07/12 | X
 
 Los planes 1 y 2 tocan servicios distintos (catálogo y agente de limpieza) y pueden avanzar en paralelo en ramas independientes. Los planes 1, 3, 4, 5 y 6 editan el `README.md`: conviene mergear en el orden de la tabla e integrar `main` antes de cada merge para evitar conflictos de texto.
 
