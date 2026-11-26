@@ -1,4 +1,8 @@
-from diagnostics import _calculate_quantiles, compute_dataset_diagnostics
+from diagnostics import (
+    _calculate_quantiles,
+    compute_dataset_diagnostics,
+    preference_signal_report,
+)
 from domain import Movie, Review
 
 
@@ -69,3 +73,66 @@ def test_compute_dataset_diagnostics_synthetic() -> None:
     assert u_q["min"] == 1.0  # u2 tiene 1 reseña
     assert u_q["max"] == 2.0  # u1 tiene 2 reseñas
     assert u_q["median"] == 1.5
+
+
+def test_preference_signal_report_no_signal() -> None:
+    movies = [
+        Movie(id=f"m_a{i}", title=f"Action {i}", genres=["Action"], imdb_rating=5.0)
+        for i in range(6)
+    ] + [
+        Movie(id=f"m_c{i}", title=f"Comedy {i}", genres=["Comedy"], imdb_rating=5.0)
+        for i in range(6)
+    ]
+    reviews = []
+    for u in range(6):
+        reviews.append(
+            Review(id=f"ra_{u}", user_id=f"u{u}", movie_id=f"m_a{u}", rating=4.0)
+        )
+        reviews.append(
+            Review(id=f"rc_{u}", user_id=f"u{u}", movie_id=f"m_c{u}", rating=4.0)
+        )
+
+    rep = preference_signal_report(movies, reviews, permutations=100, seed=42)
+    assert rep["users_evaluated"] == 6
+    assert rep["real_concentration"] == 0.5
+    assert rep["p_value"] > 0.2
+
+
+def test_preference_signal_report_strong_signal() -> None:
+    movies = [
+        Movie(id=f"m_a{i}", title=f"Action {i}", genres=["Action"], imdb_rating=9.0)
+        for i in range(6)
+    ] + [
+        Movie(id=f"m_c{i}", title=f"Comedy {i}", genres=["Comedy"], imdb_rating=3.0)
+        for i in range(6)
+    ]
+    reviews = []
+    # u0..u2 solo ven Action con rating 5; u3..u5 solo ven Comedy con rating 1
+    for u in range(3):
+        for i in range(2):
+            reviews.append(
+                Review(
+                    id=f"ra_{u}_{i}",
+                    user_id=f"u{u}",
+                    movie_id=f"m_a{u * 2 + i}",
+                    rating=5.0,
+                )
+            )
+    for u in range(3, 6):
+        for i in range(2):
+            reviews.append(
+                Review(
+                    id=f"rc_{u}_{i}",
+                    user_id=f"u{u}",
+                    movie_id=f"m_c{(u - 3) * 2 + i}",
+                    rating=1.0,
+                )
+            )
+
+    rep = preference_signal_report(movies, reviews, permutations=100, seed=42)
+    assert rep["users_evaluated"] == 6
+    assert rep["real_concentration"] == 1.0
+    assert rep["permuted_concentration_mean"] < 0.85
+    assert rep["p_value"] <= 0.05
+    assert rep["rating_imdb_correlation"] > 0.9
+

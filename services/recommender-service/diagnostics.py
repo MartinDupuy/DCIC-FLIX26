@@ -11,9 +11,11 @@ Calcula métricas estructurales de la matriz de utilidad usuario-película:
 
 import gzip
 import json
+import math
+import random
 import statistics
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -216,6 +218,116 @@ def format_diagnostics_report(diag: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _mean_genre_concentration(
+    user_movie_pairs: list[tuple[str, str]],
+    movie_genres: dict[str, list[str]],
+) -> tuple[float, int]:
+    by_user: dict[str, list[str]] = defaultdict(list)
+    for uid, mid in user_movie_pairs:
+        if mid in movie_genres:
+            by_user[uid].append(mid)
+
+    concentrations: list[float] = []
+    for mids in by_user.values():
+        if len(mids) < 2:
+            continue
+        counts: Counter[str] = Counter()
+        for mid in mids:
+            for g in movie_genres[mid]:
+                counts[g] += 1
+        total = sum(counts.values())
+        if total > 0:
+            concentrations.append(sum((c / total) ** 2 for c in counts.values()))
+
+    if not concentrations:
+        return 0.0, 0
+    return float(statistics.mean(concentrations)), len(concentrations)
+
+
+def preference_signal_report(
+    movies: list[Movie],
+    reviews: list[Review],
+    permutations: int = 200,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Evalúa la señal de preferencias de usuarios frente a un modelo nulo permutado.
+
+    Nota de fuente (FIX-Q6): con --offline se ejecuta sobre los archivos crudos
+    dataset/movies.json.gz y dataset/reviews.json.gz; en modo conectado utiliza los
+    datos curados provistos por data-reader.
+    """
+    movie_genres = {m.id: list(m.genres) for m in movies if m.genres}
+    pairs = [(r.user_id, r.movie_id) for r in reviews if r.movie_id in movie_genres]
+
+    real_conc, users_evaluated = _mean_genre_concentration(pairs, movie_genres)
+
+    rng = random.Random(seed)
+    uids = [u for u, _ in pairs]
+    mids = [m for _, m in pairs]
+    perm_concs: list[float] = []
+
+    if pairs and permutations > 0 and users_evaluated > 0:
+        for _ in range(permutations):
+            shuffled_mids = list(mids)
+            rng.shuffle(shuffled_mids)
+            c, _ = _mean_genre_concentration(list(zip(uids, shuffled_mids)), movie_genres)
+            perm_concs.append(c)
+
+    perm_mean = float(statistics.mean(perm_concs)) if perm_concs else real_conc
+    exceeds = sum(1 for c in perm_concs if c >= real_conc)
+    p_value = (exceeds + 1) / (len(perm_concs) + 1) if perm_concs else 1.0
+
+    movie_imdb = {m.id: float(m.imdb_rating) for m in movies if m.imdb_rating is not None}
+    rating_pairs = [
+        (float(r.rating), movie_imdb[r.movie_id])
+        for r in reviews
+        if r.rating is not None and r.movie_id in movie_imdb
+    ]
+
+    corr = 0.0
+    if len(rating_pairs) >= 2:
+        xs = [p[0] for p in rating_pairs]
+        ys = [p[1] for p in rating_pairs]
+        mx = statistics.mean(xs)
+        my = statistics.mean(ys)
+        num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+        den_x = math.sqrt(sum((x - mx) ** 2 for x in xs))
+        den_y = math.sqrt(sum((y - my) ** 2 for y in ys))
+        if den_x > 0 and den_y > 0:
+            corr = num / (den_x * den_y)
+
+    return {
+        "users_evaluated": users_evaluated,
+        "real_concentration": real_conc,
+        "permuted_concentration_mean": perm_mean,
+        "p_value": p_value,
+        "permutations": permutations,
+        "seed": seed,
+        "rating_imdb_correlation": corr,
+        "rating_pairs_count": len(rating_pairs),
+    }
+
+
+def format_preference_signal_markdown(report: dict[str, Any]) -> str:
+    """Formatea el informe de señal de preferencias en Markdown."""
+    lines = [
+        "## Informe de Señal de Preferencias del Dataset",
+        "",
+        f"- **Usuarios evaluados (>=2 reseñas con género):** {report['users_evaluated']:,}",
+        f"- **Concentración real de géneros:** {report['real_concentration']:.4f}",
+        (
+            f"- **Concentración permutada ({report['permutations']} perm., "
+            f"seed={report['seed']}):** {report['permuted_concentration_mean']:.4f}"
+        ),
+        f"- **p-valor empírico:** {report['p_value']:.4f}",
+        (
+            f"- **Correlación rating usuario vs. IMDb ({report['rating_pairs_count']:,} "
+            f"pares):** {report['rating_imdb_correlation']:.4f}"
+        ),
+    ]
+    return "\n".join(lines)
+
+
 def load_dataset_offline() -> tuple[list[Movie], list[Review]]:
     """Carga de contingencia directa desde los archivos comprimidos del dataset."""
     root_dir = Path(__file__).resolve().parent.parent.parent
@@ -244,7 +356,7 @@ def load_dataset_offline() -> tuple[list[Movie], list[Review]]:
     return movies, reviews
 
 
-def run_diagnostics(force_offline: bool = False) -> int:
+def run_diagnostics(force_offline: bool = False, include_signal: bool = False) -> int:
     """Punto de entrada ejecutable del informe de diagnóstico."""
     print("Iniciando carga de datos para diagnóstico...")
     movies: list[Movie] = []
@@ -287,9 +399,13 @@ def run_diagnostics(force_offline: bool = False) -> int:
     diag = compute_dataset_diagnostics(movies, reviews)
     report = format_diagnostics_report(diag)
     print("\n" + report)
+    if include_signal:
+        sig = preference_signal_report(movies, reviews)
+        print("\n" + format_preference_signal_markdown(sig))
     return 0
 
 
 if __name__ == "__main__":
     offline_mode = "--offline" in sys.argv
-    sys.exit(run_diagnostics(force_offline=offline_mode))
+    signal_mode = "--signal" in sys.argv
+    sys.exit(run_diagnostics(force_offline=offline_mode, include_signal=signal_mode))
