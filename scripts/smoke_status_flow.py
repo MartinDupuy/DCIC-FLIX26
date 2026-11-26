@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/test_status_flow.py.
+"""scripts/smoke_status_flow.py.
 
 Script de validación de punta a punta (e2e) del flujo de ciclo de vida
 y auditoría del sistema (E3b) a través del API Gateway / Nginx Frontend.
@@ -11,17 +11,23 @@ Verifica:
 3. Detalle de auditoría (/api/audit/details): soporte de cursor, filtros y protección
    estricta de PII (omisión total de user_email).
 4. Invisibilidad de ruta /audit: comprobación estática de ausencia de enlaces en el frontend.
+5. Modo --observe: muestrea /api/status hasta ready, valida invariantes de transición
+   y comprueba que las recomendaciones respondan 200 al alcanzar ready.
 """
 
+import argparse
 import json
 import os
 import re
 import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+PHASE_ORDER = {"cleaning": 0, "indexing": 1, "ready": 2}
 
 
 def get_json(url: str) -> tuple[int, dict | list | None]:
@@ -166,11 +172,129 @@ def test_audit_details_and_pii(base_url: str) -> bool:
     return True
 
 
+def validate_status_sequence(samples: list[dict]) -> list[str]:
+    """Valida invariantes (I1, I2, I3) sobre una secuencia de muestras de /api/status."""
+    violations: list[str] = []
+    max_phase_order = -1
+    max_progress = -1
+
+    for idx, sample in enumerate(samples):
+        phase = sample.get("phase")
+        progress = sample.get("progress")
+        recommender_ready = sample.get("recommender_ready")
+
+        if phase not in PHASE_ORDER:
+            violations.append(f"Muestra {idx}: fase inválida '{phase}'")
+            continue
+
+        if phase == "ready" and recommender_ready is not True:
+            violations.append(
+                f"Muestra {idx} (I1): phase == 'ready' con recommender_ready == {recommender_ready}"
+            )
+
+        current_order = PHASE_ORDER[phase]
+        if current_order < max_phase_order:
+            violations.append(
+                f"Muestra {idx} (I2): retroceso de fase hacia '{phase}'"
+            )
+        else:
+            max_phase_order = current_order
+
+        if isinstance(progress, int):
+            if progress < max_progress:
+                violations.append(
+                    f"Muestra {idx} (I3): progreso retrocedió de {max_progress}% a {progress}%"
+                )
+            else:
+                max_progress = progress
+        else:
+            violations.append(f"Muestra {idx}: progreso no entero ({progress})")
+
+    return violations
+
+
+def observe_status_flow(
+    base_url: str,
+    timeout_s: float = 120.0,
+    interval_s: float = 0.5,
+    user_id: str = "usr_0001",
+) -> int:
+    """Observa /api/status cada 0.5 s hasta ready, valida invariantes y prueba recomendaciones."""
+    print(f"\n--- Modo --observe: monitoreando {base_url}/status (timeout={timeout_s}s) ---")
+    start = time.monotonic()
+    samples: list[dict] = []
+    last_key: tuple | None = None
+
+    while True:
+        elapsed = time.monotonic() - start
+        code, data = get_json(f"{base_url}/status")
+        if code == 200 and isinstance(data, dict):
+            samples.append(data)
+            key = (data.get("phase"), data.get("progress"), data.get("recommender_ready"))
+            if key != last_key:
+                ts = datetime.now(UTC).strftime("%H:%M:%S.%f")[:-3]
+                print(
+                    f"[{ts}] +{elapsed:6.2f}s  phase={key[0]!r:<10} "
+                    f"progress={key[1]}%  recommender_ready={key[2]}"
+                )
+                last_key = key
+
+            if data.get("phase") == "ready":
+                print(f"[OK] Sistema alcanzó 'ready' en {elapsed:.2f}s ({len(samples)} muestras).")
+                break
+        elif code != 0:
+            ts = datetime.now(UTC).strftime("%H:%M:%S.%f")[:-3]
+            print(f"[{ts}] +{elapsed:6.2f}s  /api/status HTTP {code}")
+
+        if elapsed >= timeout_s:
+            print(f"[FAIL] Timeout ({timeout_s}s) esperando que el sistema alcance 'ready'.")
+            return 1
+
+        time.sleep(interval_s)
+
+    violations = validate_status_sequence(samples)
+    if violations:
+        for v in violations:
+            print(f"[FAIL] Invariante violado: {v}")
+        return 1
+    print("[OK] Todas las invariantes de secuencia (I1, I2, I3) cumplidas.")
+
+    rec_code, rec_data = get_json(f"{base_url}/users/{user_id}/recommendations")
+    if rec_code != 200 or not isinstance(rec_data, list):
+        print(
+            f"[FAIL] GET /users/{user_id}/recommendations tras ready "
+            f"retornó HTTP {rec_code}: {rec_data}"
+        )
+        return 1
+    print(
+        f"[OK] Recomendaciones operativas al primer 'ready' "
+        f"(HTTP 200, {len(rec_data)} ítems para {user_id})."
+    )
+    return 0
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Validación e2e de ciclo de vida y auditoría")
+    parser.add_argument(
+        "--observe",
+        action="store_true",
+        help="Muestrea /api/status cada 0.5 s hasta ready y valida invariantes",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="Tiempo máximo de espera en modo --observe (segundos)",
+    )
+    args = parser.parse_args()
+
     base_url = os.getenv("GATEWAY_URL", "http://localhost:8080/api").rstrip("/")
     print("=" * 70)
     print(f"DCIC-Flix26: Validación e2e de Ciclo de Vida y Auditoría ({base_url})")
     print("=" * 70)
+
+    if args.observe:
+        return observe_status_flow(base_url, timeout_s=args.timeout)
 
     # 1. Comprobación estática
     test_static_navigation_invisibility()
