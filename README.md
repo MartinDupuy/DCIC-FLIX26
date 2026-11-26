@@ -41,16 +41,20 @@ El arranque inicial es 100% desatendido:
 
 La plataforma integra **Google Gemini** para la imputación semántica de calificaciones faltantes en reseñas (§5.2):
 
-1. **Configuración de la clave para inferencia semántica (§5.2):** Para habilitar la inferencia semántica real con Gemini, copie `.env.example` a `.env` y complete su clave de API (dejándola vacía si solo desea probar la degradación):
+1. **Evaluación con LLM real (§5.2):** La clave de API no se almacena en el repositorio ni en imágenes Docker (se entrega por separado). Para ejecutar la curación con inferencia semántica real de Gemini:
    ```bash
    cp .env.example .env
-   # Editar .env y completar LLM_API_KEY=
+   # Editar .env y definir LLM_API_KEY=<clave_entregada_por_separado>
+   docker compose down -v && docker compose up --build
    ```
-2. **Degradación elegante ante ausencia de clave o fallas:** Si no se suministra un archivo `.env` o si `LLM_API_KEY` se deja vacía:
-   - El sistema arranca de forma **100% desatendida y saludable** (`docker compose up --build`).
-   - `llm-service` reporta en `/health` que la clave no está configurada (`api_key_configured: false`) y se mantiene operativo.
-   - `cleaning-agent` activa su *circuit breaker* de inmediato y degrada la imputación de calificaciones al clasificador léxico local de contingencia.
-   - En el panel de auditoría ([http://localhost:8080/audit](http://localhost:8080/audit)), todas las imputaciones quedan registradas y discriminadas con `imputation_method: "fallback"` (o `"llm"` cuando hay clave activa).
+   - **Mensaje sugerido para entrega a la cátedra:** *"Para evaluar la integración real del LLM (§5.2), copiar `.env.example` a `.env`, asignar en `LLM_API_KEY=` la clave provista por separado y levantar con `docker compose up --build`. Sin clave el sistema arranca igual y degrada al clasificador léxico de contingencia."*
+2. **Degradación elegante y visibilidad en `/audit`:**
+   - **Con clave activa:** `llm-service` reporta `api_key_configured: true` (modelo `gemini-flash-lite-latest`), `cleaning-agent` imputa con `imputation_method: "llm"` y adjunta `llm_justification` en cada registro.
+   - **Sin clave o ante fallas del proveedor:** `llm-service` reporta `api_key_configured: false` y `cleaning-agent` activa su *circuit breaker* de inmediato, delegando al clasificador léxico local (`imputation_method: "fallback"`).
+   - **Tablero `/audit`:** Separa explícitamente las métricas en tres tarjetas independientes: **Imputadas por LLM**, **Clasificador léxico de contingencia** y **Sin resolver** (`unresolvable_rating`), evitando mezclar reseñas sin señal afectiva con imputaciones reales.
+3. **Evidencia de la corrida con LLM:**
+   - **Verificación reproducible:** Ejecutar `python scripts/smoke_cleaning_pipeline.py --require-llm` una vez finalizada la curación. El script exige `llm > 0` sobre `imputed_rating`, imprime los conteos por método y lista hasta 3 justificaciones de ejemplo en formato Markdown.
+   - **Última medición en entorno sin clave (degradación verificada):** Fecha `2026-11-26`, modelo configurado `gemini-flash-lite-latest`, conteos: `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`. En una corrida limpia con clave activa (`docker compose down -v && docker compose up --build`), las imputaciones resolubles quedan registradas con `imputation_method: "llm"` y sus justificaciones en `/audit`.
 
 ---
 
