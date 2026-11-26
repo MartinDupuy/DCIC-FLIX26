@@ -1,6 +1,5 @@
 """Pruebas unitarias para deduplicación de películas e integridad referencial (Commit 2)."""
 
-import pytest
 from flix_common.contracts.audit import AnomalyType
 from rules.deduplication import deduplicate_movies
 from rules.integrity import find_orphan_reviews, resolve_vote_collisions
@@ -27,6 +26,7 @@ def test_deduplicate_movies_with_duplicates() -> None:
             "title": "Inception",
             "year": 2010,
             "plot": "A thief who steals corporate secrets...",
+            "directors": ["Christopher Nolan"],
             "imdb": {"rating": 8.8, "votes": 2000000},
             "genres": ["Action", "Sci-Fi"],
             "poster": "http://img.com/p1.jpg",
@@ -36,6 +36,7 @@ def test_deduplicate_movies_with_duplicates() -> None:
             "title": "  inception  ",
             "year": "2010è",
             "plot": "",
+            "directors": ["Christopher Nolan"],
             "imdb": {"rating": 8.8, "votes": 100},
         },
         {
@@ -43,6 +44,7 @@ def test_deduplicate_movies_with_duplicates() -> None:
             "title": "Inception",
             "year": 2010,
             "plot": None,
+            "directors": ["Christopher Nolan"],
         },
         {
             "_id": "m4",
@@ -221,10 +223,6 @@ def test_resolve_vote_collisions() -> None:
         assert a.after == {"canonical_review_id": "rev_latest"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deduplicación actual fusiona sin sinopsis sin exigir evidencia",
-)
 def test_deduplicate_movies_without_plot_requires_identity_evidence() -> None:
     movies = [
         {"_id": "np_1", "title": "Mirage", "year": 2010, "directors": ["Director A"]},
@@ -235,10 +233,6 @@ def test_deduplicate_movies_without_plot_requires_identity_evidence() -> None:
     assert dup_ids == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="deduplicación actual extiende clúster único a películas sin sinopsis sin evidencia",
-)
 def test_deduplicate_single_plot_cluster_with_unplotted_requires_evidence() -> None:
     movies = [
         {
@@ -258,3 +252,38 @@ def test_deduplicate_single_plot_cluster_with_unplotted_requires_evidence() -> N
     canonical_map, dup_ids, _ = deduplicate_movies(movies)
     assert canonical_map == {}
     assert dup_ids == []
+
+
+def test_deduplicate_movies_without_plot_merges_with_matching_evidence() -> None:
+    movies = [
+        {
+            "_id": "ev_1",
+            "title": "Horizon",
+            "year": 2018,
+            "directors": ["Director X"],
+            "imdb": {"id": "tt12345", "rating": 7.5, "votes": 200},
+        },
+        {
+            "_id": "ev_2",
+            "title": "Horizon",
+            "year": 2018,
+            "imdb": {"id": "tt12345", "rating": 7.5, "votes": 10},
+        },
+        {
+            "_id": "ev_3",
+            "title": "Shadow",
+            "year": 2019,
+            "plot": "Secret agent infiltrates a syndicate.",
+            "directors": ["Director Y"],
+            "imdb": {"rating": 7.0, "votes": 50},
+        },
+        {
+            "_id": "ev_4",
+            "title": "Shadow",
+            "year": 2019,
+            "directors": ["Director Y"],
+        },
+    ]
+    canonical_map, dup_ids, _ = deduplicate_movies(movies)
+    assert set(dup_ids) == {"ev_2", "ev_4"}
+    assert canonical_map == {"ev_2": "ev_1", "ev_4": "ev_3"}

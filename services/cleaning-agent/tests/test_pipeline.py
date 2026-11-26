@@ -202,6 +202,7 @@ def test_pipeline_cold_start_full_flow() -> None:
             "year": "1999",
             "genres": "Action, Sci-Fi",
             "runtime": "136 min",
+            "directors": ["Wachowskis"],
         },
         # Película duplicada 2 (canónica: tiene plot y poster)
         {
@@ -211,6 +212,7 @@ def test_pipeline_cold_start_full_flow() -> None:
             "genres": ["Action", "Sci-Fi"],
             "plot": "Neo escapes the matrix",
             "poster": "http://img.jpg",
+            "directors": ["Wachowskis"],
         },
         # Película válida independiente
         {"_id": "m2", "title": "Inception", "year": 2010, "genres": ["Sci-Fi"]},
