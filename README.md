@@ -297,22 +297,22 @@ Implementación propia con `scipy.sparse.linalg.svds` (`random_state=42`) y punt
   - SVD primario ($w_{\text{svd}}=1.0, w_{\text{content}}=0.0$): cobertura colapsa un **$-92.3\%$** (apenas 265 títulos únicos recomendados a 1.000 usuarios).
 - **Dictamen N5:** **NO ADOPTADA** la incorporación de SVD en la mezcla final ($w_{\text{svd}} = 0.0$ por defecto). El módulo `svd_model.py` y la grilla `--svd-grid` se conservan como experimento reproducible, pero en tiempo de ejecución el servicio omite el entrenamiento de PureSVD cuando $w_{\text{svd}} = 0$.
 
-### 5. Tabla Real de Resultados y Confirmación Ciega en Test
+### 5. Tabla Real de Resultados y Confirmación en Test (Reevaluada tras Paridad y Cero Fuga)
 
-La configuración final adoptada preserva la estrategia **A+ Contenido Puro ($w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$)**, asegurando la máxima cobertura y diversidad del catálogo.
+La configuración final adoptada preserva la estrategia **A+ Contenido Puro ($w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$)** y comparte exactamente el mismo perfil (`profile.py`, incluyendo atenuación $0.5$ para imputadas), ranking y relleno popular que producción. La mitad de reporte se reevaluó una vez tras corregir la fuga temporal y el desempate por punto medio en la harness (`evaluate.py --offline --report`):
 
-| Partición | Modelo / Estrategia | HitRate@10 | NDCG@10 | Coverage@10 | Películas Únicas | Percentil medio (IC 95%) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Ajuste (Pares)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1729** | **3.430** | **0.5140 [0.4976, 0.5313]** |
-| Ajuste (Pares) | Popularidad Bayesiana | 0.0040 | 0.0015 | 0.0006 | 12 | 0.7515 [0.7330, 0.7704] |
-| Ajuste (Pares) | PureSVD Aislado ($k=10$) | 0.0050 | 0.0033 | 0.0134 | 265 | — |
-| Ajuste (Pares) | Azar Uniforme (Random) | 0.0010 | 0.0004 | 0.3937 | 7.812 | 0.5016 [0.4844, 0.5193] |
-| **Informe (Impares / Ciega)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1659** | **3.292** | **0.4897 [0.4716, 0.5042]** |
-| Informe (Impares / Ciega) | Popularidad Bayesiana | 0.0030 | 0.0012 | 0.0007 | 13 | 0.7615 [0.7414, 0.7803] |
-| Informe (Impares / Ciega) | PureSVD Aislado ($k=10$) | 0.0060 | 0.0020 | 0.0134 | 266 | — |
-| Informe (Impares / Ciega) | Azar Uniforme (Random) | 0.0000 | 0.0000 | 0.3974 | 7.885 | 0.4886 [0.4704, 0.5068] |
+| Partición | Modelo / Estrategia | HitRate@10 | NDCG@10 | Coverage@10 | Películas Únicas | Relleno Pop. | Percentil medio (IC 95%) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Ajuste (Pares)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1742** | **3.456** | **0.0%** | **0.4974 [0.4790, 0.5153]** |
+| Ajuste (Pares) | Popularidad Bayesiana | 0.0060 | 0.0028 | 0.0006 | 12 | — | 0.7627 [0.7438, 0.7806] |
+| Ajuste (Pares) | PureSVD Aislado ($k=10$) | 0.0050 | 0.0033 | 0.0134 | 265 | — | — |
+| Ajuste (Pares) | Azar Uniforme (Random) | 0.0000 | 0.0000 | 0.3949 | 7.835 | — | 0.5000 [0.4828, 0.5177] |
+| **Informe (Impares)** | **A+ Contenido Puro (Adoptada)** | **0.0010** | **0.0010** | **0.1720** | **3.412** | **0.0%** | **0.5051 [0.4877, 0.5230]** |
+| Informe (Impares) | Popularidad Bayesiana | 0.0050 | 0.0028 | 0.0007 | 13 | — | 0.7948 [0.7778, 0.8130] |
+| Informe (Impares) | PureSVD Aislado ($k=10$) | 0.0060 | 0.0020 | 0.0134 | 266 | — | — |
+| Informe (Impares) | Azar Uniforme (Random) | 0.0010 | 0.0005 | 0.3963 | 7.863 | — | 0.4992 [0.4801, 0.5167] |
 
-*Confirmación de Test:* En la mitad de reporte no vista, la configuración A+ preserva la diversidad del catálogo (3.292 películas únicas frente a 13 títulos repetidos de popularidad). No obstante, su percentil medio del positivo retenido (`0.4897`, IC 95% `[0.4716, 0.5042]`) es estadísticamente indistinguible del azar (`0.4886`, IC 95% `[0.4704, 0.5068]`), lo que es consistente con la ausencia de señal de preferencias en el dataset provisto.
+*Lectura de métricas:* `HitRate@10` y `NDCG@10` miden acierto y orden en el top-10; `Coverage@10` mide diversidad de catálogo (no calidad predictiva); `Percentil medio` ubica la película retenida sobre todo el catálogo no visto con desempate por punto medio. Sobre este dataset, `HitRate@10` (`0.0000`/`0.0010`), `NDCG@10` (`0.0000`/`0.0010`) y el percentil medio de A+ (`0.4974`/`0.5051`) son estadísticamente indistinguibles del azar (`0.5000`/`0.4992`), lo que coincide con la ausencia de señal de preferencias medida por `diagnostics.py --signal` (`p = 0.7612`, `r = 0.0034`). A su vez, `tests/test_evaluate_signal.py` demuestra que la harness sí discrimina (`HitRate@10` y percentil $> 0.80$) cuando existe señal sintética de género y vuelve al azar al permutarla.
 
 ### 6. Explicabilidad Multi-Fuente y Contratos Frontend (Commits 8 y 9 - Decisión N10)
 
