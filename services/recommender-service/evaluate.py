@@ -16,6 +16,7 @@ import sys
 import time
 import zlib
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from profile import build_user_profile_from_reviews
 from typing import Any, Literal
 
@@ -59,33 +60,64 @@ class EvalUserRecord:
     split: str  # 'tune' o 'report'
 
 
+def _parse_review_date(raw_date: datetime | str | None) -> datetime | None:
+    """Normaliza fechas de reseñas (datetime o ISO string) a datetime UTC."""
+    if raw_date is None:
+        return None
+    if isinstance(raw_date, datetime):
+        if raw_date.tzinfo is None:
+            return raw_date.replace(tzinfo=timezone.utc)
+        return raw_date.astimezone(timezone.utc)
+    if isinstance(raw_date, str):
+        text = raw_date.strip()
+        if not text:
+            return None
+        normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+        try:
+            dt = datetime.fromisoformat(normalized)
+            if dt.tzinfo is None:
+                return dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+                try:
+                    return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+    return None
+
+
 def partition_dataset(
     movies: list[Movie],
     reviews: list[Review],
     min_train_reviews: int = MIN_TRAIN_REVIEWS,
     pos_threshold: float = POSITIVE_RATING_THRESHOLD,
 ) -> tuple[list[Review], list[EvalUserRecord], dict[str, int]]:
-    """Genera la partición hold-out temporal con ground truth positivo original (N3).
+    """Genera la partición hold-out temporal estricta con ground truth positivo original (N3).
 
     Garantiza:
     1. Solo reseñas originales (is_imputed=False) y con rating >= pos_threshold se retienen.
-    2. Si hay empates en la fecha máxima, desempata con hash estable de (user_id, movie_id).
-    3. Usuarios con menos de min_train_reviews quedan en entrenamiento pero no en test.
-    4. Ninguna reseña retenida forma parte del conjunto de entrenamiento global.
+    2. Las fechas se normalizan a UTC; desempate determinístico por hash de (user_id, movie_id).
+    3. Solo reseñas estrictamente anteriores a la retenida (o sin fecha) entran al entrenamiento;
+       las reseñas posteriores salen también de train_reviews_global para evitar fuga temporal.
+    4. Usuarios con menos de min_train_reviews quedan en entrenamiento pero no en test.
     """
     catalog_movie_ids = {m.id for m in movies}
     user_reviews_map: dict[str, list[Review]] = {}
+    undated_reviews_count = 0
     for r in reviews:
         if r.movie_id in catalog_movie_ids:
             user_reviews_map.setdefault(r.user_id, []).append(r)
+        if _parse_review_date(r.date) is None:
+            undated_reviews_count += 1
 
     held_out_review_ids: set[str] = set()
+    excluded_future_review_ids: set[str] = set()
     eval_records: list[EvalUserRecord] = []
 
     sorted_uids = sorted(user_reviews_map.keys())
     for uid in sorted_uids:
         u_revs = user_reviews_map[uid]
-        # Filtrar candidatas: positivas, originales y en catálogo
         candidates = [
             r
             for r in u_revs
@@ -94,22 +126,34 @@ def partition_dataset(
         if not candidates:
             continue
 
-        # Ordenar por fecha descendente; desempate determinístico por CRC32
-        candidates.sort(
-            key=lambda r: (
-                str(r.date or ""),
-                zlib.crc32(f"{r.user_id}:{r.movie_id}".encode("utf-8")),
-            ),
-            reverse=True,
-        )
+        def _candidate_sort_key(r: Review) -> tuple[int, float, int]:
+            dt = _parse_review_date(r.date)
+            crc = zlib.crc32(f"{r.user_id}:{r.movie_id}".encode("utf-8"))
+            if dt is None:
+                return (0, 0.0, crc)
+            return (1, dt.timestamp(), crc)
+
+        candidates.sort(key=_candidate_sort_key, reverse=True)
 
         target_review = candidates[0]
-        user_train = [r for r in u_revs if r.id != target_review.id]
+        target_dt = _parse_review_date(target_review.date)
+
+        user_train: list[Review] = []
+        user_future_ids: list[str] = []
+        for r in u_revs:
+            if r.id == target_review.id:
+                continue
+            r_dt = _parse_review_date(r.date)
+            if target_dt is not None and r_dt is not None and r_dt >= target_dt:
+                user_future_ids.append(r.id)
+                continue
+            user_train.append(r)
 
         if len(user_train) < min_train_reviews:
             continue
 
         held_out_review_ids.add(target_review.id)
+        excluded_future_review_ids.update(user_future_ids)
         split = get_user_split(uid)
         eval_records.append(
             EvalUserRecord(
@@ -121,8 +165,12 @@ def partition_dataset(
             )
         )
 
-    # Conjunto de entrenamiento global para construir todos los índices
-    train_reviews_global = [r for r in reviews if r.id not in held_out_review_ids]
+    # Conjunto de entrenamiento global sin reseñas retenidas ni posteriores (EV-2)
+    train_reviews_global = [
+        r
+        for r in reviews
+        if r.id not in held_out_review_ids and r.id not in excluded_future_review_ids
+    ]
 
     tune_count = sum(1 for rec in eval_records if rec.split == "tune")
     report_count = sum(1 for rec in eval_records if rec.split == "report")
@@ -133,6 +181,8 @@ def partition_dataset(
         "tune_users": tune_count,
         "report_users": report_count,
         "held_out_reviews_count": len(held_out_review_ids),
+        "excluded_future_reviews_count": len(excluded_future_review_ids),
+        "undated_reviews_count": undated_reviews_count,
         "train_reviews_count": len(train_reviews_global),
     }
 

@@ -95,13 +95,22 @@ def test_partition_no_data_leakage_and_original_only() -> None:
             date="2024-01-01",
             is_imputed=False,
         ),
-        # Más reciente pero es IMPUTADA -> NO debe ser retenida
+        # Más reciente pero es IMPUTADA -> NO debe ser retenida ni entrar al train (fuga temporal)
         Review(
             id="r_imputed_recent",
             movie_id="m6",
             user_id="u_valid_02",
             rating=5.0,
             date="2026-05-01",
+            is_imputed=True,
+        ),
+        # Imputada ANTERIOR -> debe permanecer en el entrenamiento
+        Review(
+            id="r_imputed_prior",
+            movie_id="m5",
+            user_id="u_valid_02",
+            rating=4.5,
+            date="2024-06-01",
             is_imputed=True,
         ),
         # Más reciente ORIGINAL -> ESTA debe ser la retenida
@@ -124,18 +133,55 @@ def test_partition_no_data_leakage_and_original_only() -> None:
     # 1. Comprobación de elegibilidad
     assert stats["eligible_users"] == 1
     assert stats["total_users"] == 2
+    assert stats["excluded_future_reviews_count"] == 1
+    assert stats["undated_reviews_count"] == 3
     rec = eval_records[0]
     assert rec.user_id == "u_valid_02"
     assert rec.target_movie_id == "m7"
     assert rec.test_review.id == "r_target_orig"
     assert rec.split == "tune"  # 02 es par
 
-    # 2. Comprobación estricta de CERO FUGA DE INFORMACIÓN (N3)
+    # 2. Comprobación estricta de CERO FUGA DE INFORMACIÓN (N3 + EV-2)
     train_ids = {r.id for r in train_reviews}
+    user_train_ids = {r.id for r in rec.train_reviews}
     assert "r_target_orig" not in train_ids, "Fuga de datos: la reseña retenida está en el train"
-    assert "r_imputed_recent" in train_ids, "La reseña imputada debe quedar en el entrenamiento"
+    assert "r_imputed_recent" not in train_ids, "Fuga temporal: reseña posterior en train global"
+    assert "r_imputed_recent" not in user_train_ids, "Fuga temporal: reseña posterior en perfil"
+    assert "r_imputed_prior" in train_ids and "r_imputed_prior" in user_train_ids
     assert "s1" in train_ids
-    assert len(train_reviews) == len(reviews) - 1
+    assert len(train_reviews) == len(reviews) - 2
+
+
+def test_partition_dataset_mixed_datetime_and_iso_strings() -> None:
+    from datetime import datetime, timezone
+
+    movies = [Movie(id=f"m{i}", title=f"M{i}") for i in range(1, 8)]
+    reviews = [
+        Review(id="r1", movie_id="m1", user_id="u_02", rating=4.0, date=datetime(2020, 1, 1)),
+        Review(id="r2", movie_id="m2", user_id="u_02", rating=4.0, date="2021-01-01T10:00:00Z"),
+        Review(
+            id="r3",
+            movie_id="m3",
+            user_id="u_02",
+            rating=4.0,
+            date=datetime(2022, 1, 1, tzinfo=timezone.utc),
+        ),
+        Review(id="r4", movie_id="m4", user_id="u_02", rating=4.0, date="2023-01-01 12:00:00"),
+        Review(id="r5", movie_id="m5", user_id="u_02", rating=4.0, date="2024-01-01"),
+        Review(id="r6", movie_id="m6", user_id="u_02", rating=5.0, date="2025-01-01T00:00:00Z"),
+        Review(
+            id="r7_future_neg",
+            movie_id="m7",
+            user_id="u_02",
+            rating=1.0,
+            date=datetime(2025, 6, 1, tzinfo=timezone.utc),
+        ),
+    ]
+    train_reviews, eval_records, stats = partition_dataset(movies, reviews, min_train_reviews=5)
+    assert len(eval_records) == 1
+    assert eval_records[0].test_review.id == "r6"
+    assert {r.id for r in train_reviews}.isdisjoint({"r6", "r7_future_neg"})
+    assert stats["excluded_future_reviews_count"] == 1
 
 
 def test_paired_comparison_and_adoption_verdict() -> None:
