@@ -95,13 +95,22 @@ def test_partition_no_data_leakage_and_original_only() -> None:
             date="2024-01-01",
             is_imputed=False,
         ),
-        # Más reciente pero es IMPUTADA -> NO debe ser retenida
+        # Más reciente pero es IMPUTADA -> NO debe ser retenida ni entrar al train (fuga temporal)
         Review(
             id="r_imputed_recent",
             movie_id="m6",
             user_id="u_valid_02",
             rating=5.0,
             date="2026-05-01",
+            is_imputed=True,
+        ),
+        # Imputada ANTERIOR -> debe permanecer en el entrenamiento
+        Review(
+            id="r_imputed_prior",
+            movie_id="m5",
+            user_id="u_valid_02",
+            rating=4.5,
+            date="2024-06-01",
             is_imputed=True,
         ),
         # Más reciente ORIGINAL -> ESTA debe ser la retenida
@@ -124,18 +133,55 @@ def test_partition_no_data_leakage_and_original_only() -> None:
     # 1. Comprobación de elegibilidad
     assert stats["eligible_users"] == 1
     assert stats["total_users"] == 2
+    assert stats["excluded_future_reviews_count"] == 1
+    assert stats["undated_reviews_count"] == 3
     rec = eval_records[0]
     assert rec.user_id == "u_valid_02"
     assert rec.target_movie_id == "m7"
     assert rec.test_review.id == "r_target_orig"
     assert rec.split == "tune"  # 02 es par
 
-    # 2. Comprobación estricta de CERO FUGA DE INFORMACIÓN (N3)
+    # 2. Comprobación estricta de CERO FUGA DE INFORMACIÓN (N3 + EV-2)
     train_ids = {r.id for r in train_reviews}
+    user_train_ids = {r.id for r in rec.train_reviews}
     assert "r_target_orig" not in train_ids, "Fuga de datos: la reseña retenida está en el train"
-    assert "r_imputed_recent" in train_ids, "La reseña imputada debe quedar en el entrenamiento"
+    assert "r_imputed_recent" not in train_ids, "Fuga temporal: reseña posterior en train global"
+    assert "r_imputed_recent" not in user_train_ids, "Fuga temporal: reseña posterior en perfil"
+    assert "r_imputed_prior" in train_ids and "r_imputed_prior" in user_train_ids
     assert "s1" in train_ids
-    assert len(train_reviews) == len(reviews) - 1
+    assert len(train_reviews) == len(reviews) - 2
+
+
+def test_partition_dataset_mixed_datetime_and_iso_strings() -> None:
+    from datetime import datetime, timezone
+
+    movies = [Movie(id=f"m{i}", title=f"M{i}") for i in range(1, 8)]
+    reviews = [
+        Review(id="r1", movie_id="m1", user_id="u_02", rating=4.0, date=datetime(2020, 1, 1)),
+        Review(id="r2", movie_id="m2", user_id="u_02", rating=4.0, date="2021-01-01T10:00:00Z"),
+        Review(
+            id="r3",
+            movie_id="m3",
+            user_id="u_02",
+            rating=4.0,
+            date=datetime(2022, 1, 1, tzinfo=timezone.utc),
+        ),
+        Review(id="r4", movie_id="m4", user_id="u_02", rating=4.0, date="2023-01-01 12:00:00"),
+        Review(id="r5", movie_id="m5", user_id="u_02", rating=4.0, date="2024-01-01"),
+        Review(id="r6", movie_id="m6", user_id="u_02", rating=5.0, date="2025-01-01T00:00:00Z"),
+        Review(
+            id="r7_future_neg",
+            movie_id="m7",
+            user_id="u_02",
+            rating=1.0,
+            date=datetime(2025, 6, 1, tzinfo=timezone.utc),
+        ),
+    ]
+    train_reviews, eval_records, stats = partition_dataset(movies, reviews, min_train_reviews=5)
+    assert len(eval_records) == 1
+    assert eval_records[0].test_review.id == "r6"
+    assert {r.id for r in train_reviews}.isdisjoint({"r6", "r7_future_neg"})
+    assert stats["excluded_future_reviews_count"] == 1
 
 
 def test_paired_comparison_and_adoption_verdict() -> None:
@@ -173,3 +219,88 @@ def test_percentile_rank_and_bootstrap_ci() -> None:
     assert (lo1, hi1) == (lo2, hi2)
     assert 0.2 <= lo1 <= float(np.mean(values)) <= hi1 <= 1.0
     assert compute_bootstrap_ci([], n_boot=200, seed=42) == (0.0, 0.0)
+
+
+def test_evaluate_content_matches_production_ranking_and_pop_fill() -> None:
+    from content_index import ContentIndex
+    from evaluate import EvalUserRecord, evaluate_content_model
+    from popularity import PopularityIndex
+    from user_recommender import UserRecommenderIndex
+
+    movies = [
+        Movie(
+            id="m_seen",
+            title="Space Alpha",
+            genres=["Sci-Fi"],
+            plot="space rocket orbit",
+            imdb_rating=7.0,
+            imdb_votes=100,
+        ),
+        Movie(
+            id="m_sim",
+            title="Space Beta",
+            genres=["Sci-Fi"],
+            plot="space rocket galaxy",
+            imdb_rating=7.0,
+            imdb_votes=100,
+        ),
+        Movie(
+            id="m_pop",
+            title="Comedy Hit",
+            genres=["Comedy"],
+            plot="wedding slapstick laugh",
+            imdb_rating=9.0,
+            imdb_votes=5000,
+        ),
+        Movie(
+            id="m_other",
+            title="Drama Indie",
+            genres=["Drama"],
+            plot="quiet village winter",
+            imdb_rating=6.0,
+            imdb_votes=50,
+        ),
+    ]
+    train_revs = [Review(id="r1", user_id="u1", movie_id="m_seen", rating=5.0)]
+    c_idx = ContentIndex(movies)
+    p_idx = PopularityIndex(movies, min_votes=10.0)
+    prod = UserRecommenderIndex(c_idx, p_idx, train_revs, top_n=3)
+    prod_ids = [r.movie_id for r in prod.get_recommendations("u1", limit=3) or []]
+    assert prod_ids == ["m_sim", "m_pop", "m_other"]
+
+    # Evaluar con m_pop como target: debe acertar gracias al relleno popular de producción
+    rec = EvalUserRecord(
+        user_id="u1",
+        target_movie_id="m_pop",
+        test_review=Review(id="r_test", user_id="u1", movie_id="m_pop", rating=5.0),
+        train_reviews=train_revs,
+        split="tune",
+    )
+    res = evaluate_content_model(movies, [rec], c_idx, k=3, popularity_index=p_idx)
+    assert res.hit_rate == pytest.approx(1.0)
+    assert res.pop_fill_ratio > 0.0
+
+
+def test_percentile_rank_midpoint_with_exact_ties() -> None:
+    from content_index import ContentIndex
+    from evaluate import EvalUserRecord, evaluate_content_model
+
+    # Todas las películas con texto distinto al visto tendrán sim=0.0 (empate exacto)
+    movies = [
+        Movie(id="m_seen", title="Space Rocket", genres=["Sci-Fi"], plot="rocket orbit"),
+        Movie(id="m_tie1", title="Drama One", genres=["Drama"], plot="winter village"),
+        Movie(id="m_tie2", title="Comedy Two", genres=["Comedy"], plot="wedding party"),
+        Movie(id="m_tie3", title="Horror Three", genres=["Horror"], plot="haunted ghost"),
+    ]
+    c_idx = ContentIndex(movies)
+    rec = EvalUserRecord(
+        user_id="u1",
+        target_movie_id="m_tie2",
+        test_review=Review(id="r_test", user_id="u1", movie_id="m_tie2", rating=5.0),
+        train_reviews=[Review(id="r1", user_id="u1", movie_id="m_seen", rating=5.0)],
+        split="tune",
+    )
+    res = evaluate_content_model(movies, [rec], c_idx, k=2)
+    # 3 candidatas empatadas en 0.0 -> punto medio = 1 + 0 + 2/2 = 2.0 -> percentil = 0.5
+    assert res.mean_percentile == pytest.approx(0.5)
+    assert res.hit_rate == pytest.approx(0.0)

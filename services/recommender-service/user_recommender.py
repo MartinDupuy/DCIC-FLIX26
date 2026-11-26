@@ -1,5 +1,6 @@
 import time
 from dataclasses import dataclass, field
+from profile import build_user_profile_from_reviews
 from typing import Any
 
 import numpy as np
@@ -15,7 +16,6 @@ from fusion import (
 )
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
-from sklearn.preprocessing import normalize
 from svd_model import SVDCollaborativeModel
 
 logger = setup_logger("recommender-service.user_recommender")
@@ -45,6 +45,46 @@ def _compute_shared_attributes(
     directors = sorted(list(set(source_movie.directors) & set(rec_movie.directors)))
     cast = sorted(list(set(source_movie.cast) & set(rec_movie.cast)))
     return genres, directors, cast
+
+
+def rank_content_with_popularity_fallback(
+    sim_row: np.ndarray,
+    seen_ids: set[str],
+    movie_id_to_idx: dict[str, int],
+    idx_to_movie_id: list[str],
+    popularity_index: PopularityIndex | None,
+    top_n: int,
+) -> tuple[list[tuple[int, float]], list[tuple[str, float]]]:
+    """Selecciona top-N por contenido y completa con popularidad si faltan ítems."""
+    n_movies = len(idx_to_movie_id)
+    scores = sim_row.copy()
+    for seen_id in seen_ids:
+        seen_idx = movie_id_to_idx.get(seen_id)
+        if seen_idx is not None:
+            scores[seen_idx] = -1.0
+
+    valid_k = min(top_n, max(0, n_movies - len(seen_ids)))
+    content_pairs: list[tuple[int, float]] = []
+    if valid_k > 0:
+        candidate_indices = np.argpartition(scores, -valid_k)[-valid_k:]
+        candidate_scores = scores[candidate_indices]
+        pos_mask = candidate_scores > 0.0
+        if np.any(pos_mask):
+            cand_pos_indices = candidate_indices[pos_mask]
+            cand_pos_scores = candidate_scores[pos_mask]
+            order = np.lexsort((cand_pos_indices, -cand_pos_scores))
+            for c_idx, c_score in zip(
+                cand_pos_indices[order], cand_pos_scores[order], strict=True
+            ):
+                content_pairs.append((int(c_idx), float(c_score)))
+
+    pop_pairs: list[tuple[str, float]] = []
+    if len(content_pairs) < top_n and popularity_index is not None:
+        needed = top_n - len(content_pairs)
+        already = seen_ids | {idx_to_movie_id[c_idx] for c_idx, _ in content_pairs}
+        pop_pairs = popularity_index.get_top_popular(limit=needed, exclude_ids=already)
+
+    return content_pairs, pop_pairs
 
 
 class UserRecommenderIndex:
@@ -113,16 +153,16 @@ class UserRecommenderIndex:
         n_movies = matrix.shape[0]
 
         # 1. Agrupar reseñas por usuario (separando matriz de vistas totales)
-        user_history: dict[str, list[tuple[str, float]]] = {}
+        user_review_history: dict[str, list[Review]] = {}
         all_user_seen: dict[str, set[str]] = {}
         user_full_reviews: dict[str, list[Review]] = {}
         for r in self.reviews:
             all_user_seen.setdefault(r.user_id, set()).add(r.movie_id)
             user_full_reviews.setdefault(r.user_id, []).append(r)
             if r.rating is not None and r.movie_id in movie_id_to_idx:
-                user_history.setdefault(r.user_id, []).append((r.movie_id, float(r.rating)))
+                user_review_history.setdefault(r.user_id, []).append(r)
 
-        unique_users = sorted(user_history.keys())
+        unique_users = sorted(user_review_history.keys())
         self.user_count = len(unique_users)
 
         # 2. Procesar perfiles por lotes de usuarios
@@ -135,34 +175,16 @@ class UserRecommenderIndex:
             user_weighted_movies: dict[str, list[tuple[str, float]]] = {}
 
             for uid in batch_uids:
-                history = user_history[uid]
-                ratings = [item[1] for item in history]
-                mean_rating = sum(ratings) / len(ratings)
-
-                # Rating centrado en la media personal, descartando <= 0
-                weighted = [
-                    (mid, r - mean_rating)
-                    for mid, r in history
-                    if (r - mean_rating) > 0.0
-                ]
-
-                # Fallback para usuario con 1 reseña o calificaciones idénticas
-                if not weighted:
-                    weighted = [(mid, 1.0) for mid, r in history if r >= 3.0]
-
+                weighted, profile_vec = build_user_profile_from_reviews(
+                    user_review_history[uid],
+                    matrix,
+                    movie_id_to_idx,
+                )
                 if not weighted:
                     continue
 
                 user_weighted_movies[uid] = weighted
-
-                # Construir vector del perfil sumando vectores de contenido ponderados
-                profile_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-                for mid, w in weighted:
-                    m_idx = movie_id_to_idx[mid]
-                    profile_vec = profile_vec + (matrix[m_idx] * w)
-
-                if profile_vec.nnz > 0:
-                    profile_vec = normalize(profile_vec, norm="l2", copy=False)
+                if profile_vec is not None:
                     profile_rows.append(profile_vec)
                     active_uids.append(uid)
 
@@ -224,28 +246,20 @@ class UserRecommenderIndex:
                     )
                     sorted_sources = [dom_src for _, _, dom_src in top_fused]
                 else:
-                    # Exclusión de películas ya vistas por el usuario
-                    for seen_id in seen_ids:
-                        seen_idx = movie_id_to_idx.get(seen_id)
-                        if seen_idx is not None:
-                            sim_row[seen_idx] = -1.0
-
-                    # Selección top-N
-                    valid_k = min(self.top_n, max(0, n_movies - len(seen_ids)))
-                    if valid_k > 0:
-                        candidate_indices = np.argpartition(sim_row, -valid_k)[-valid_k:]
-                        candidate_scores = sim_row[candidate_indices]
-                        pos_mask = candidate_scores > 0.0
-
-                        cand_pos_indices = candidate_indices[pos_mask]
-                        cand_pos_scores = candidate_scores[pos_mask]
-                        order = np.lexsort((cand_pos_indices, -cand_pos_scores))
-                        sorted_indices = cand_pos_indices[order]
-                        sorted_scores = cand_pos_scores[order]
-                    else:
-                        sorted_indices = np.array([], dtype=np.int32)
-                        sorted_scores = np.array([], dtype=np.float32)
-
+                    content_pairs, _ = rank_content_with_popularity_fallback(
+                        sim_row=sim_row,
+                        seen_ids=seen_ids,
+                        movie_id_to_idx=movie_id_to_idx,
+                        idx_to_movie_id=idx_to_movie_id,
+                        popularity_index=None,
+                        top_n=self.top_n,
+                    )
+                    sorted_indices = np.array(
+                        [c_idx for c_idx, _ in content_pairs], dtype=np.int32
+                    )
+                    sorted_scores = np.array(
+                        [c_score for _, c_score in content_pairs], dtype=np.float32
+                    )
                     sorted_sources = ["content"] * len(sorted_indices)
 
                 recs: list[UserRecommendationItem] = []

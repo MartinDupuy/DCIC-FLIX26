@@ -16,6 +16,8 @@ import sys
 import time
 import zlib
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from profile import build_user_profile_from_reviews
 from typing import Any, Literal
 
 import numpy as np
@@ -24,8 +26,8 @@ from domain import Movie, Review
 from fusion import compute_rrf_single_user
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
-from sklearn.preprocessing import normalize
 from svd_model import SVDCollaborativeModel
+from user_recommender import rank_content_with_popularity_fallback
 
 DEFAULT_K = 10
 MIN_TRAIN_REVIEWS = 5
@@ -59,33 +61,64 @@ class EvalUserRecord:
     split: str  # 'tune' o 'report'
 
 
+def _parse_review_date(raw_date: datetime | str | None) -> datetime | None:
+    """Normaliza fechas de reseñas (datetime o ISO string) a datetime UTC."""
+    if raw_date is None:
+        return None
+    if isinstance(raw_date, datetime):
+        if raw_date.tzinfo is None:
+            return raw_date.replace(tzinfo=timezone.utc)
+        return raw_date.astimezone(timezone.utc)
+    if isinstance(raw_date, str):
+        text = raw_date.strip()
+        if not text:
+            return None
+        normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+        try:
+            dt = datetime.fromisoformat(normalized)
+            if dt.tzinfo is None:
+                return dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+                try:
+                    return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+    return None
+
+
 def partition_dataset(
     movies: list[Movie],
     reviews: list[Review],
     min_train_reviews: int = MIN_TRAIN_REVIEWS,
     pos_threshold: float = POSITIVE_RATING_THRESHOLD,
 ) -> tuple[list[Review], list[EvalUserRecord], dict[str, int]]:
-    """Genera la partición hold-out temporal con ground truth positivo original (N3).
+    """Genera la partición hold-out temporal estricta con ground truth positivo original (N3).
 
     Garantiza:
     1. Solo reseñas originales (is_imputed=False) y con rating >= pos_threshold se retienen.
-    2. Si hay empates en la fecha máxima, desempata con hash estable de (user_id, movie_id).
-    3. Usuarios con menos de min_train_reviews quedan en entrenamiento pero no en test.
-    4. Ninguna reseña retenida forma parte del conjunto de entrenamiento global.
+    2. Las fechas se normalizan a UTC; desempate determinístico por hash de (user_id, movie_id).
+    3. Solo reseñas estrictamente anteriores a la retenida (o sin fecha) entran al entrenamiento;
+       las reseñas posteriores salen también de train_reviews_global para evitar fuga temporal.
+    4. Usuarios con menos de min_train_reviews quedan en entrenamiento pero no en test.
     """
     catalog_movie_ids = {m.id for m in movies}
     user_reviews_map: dict[str, list[Review]] = {}
+    undated_reviews_count = 0
     for r in reviews:
         if r.movie_id in catalog_movie_ids:
             user_reviews_map.setdefault(r.user_id, []).append(r)
+        if _parse_review_date(r.date) is None:
+            undated_reviews_count += 1
 
     held_out_review_ids: set[str] = set()
+    excluded_future_review_ids: set[str] = set()
     eval_records: list[EvalUserRecord] = []
 
     sorted_uids = sorted(user_reviews_map.keys())
     for uid in sorted_uids:
         u_revs = user_reviews_map[uid]
-        # Filtrar candidatas: positivas, originales y en catálogo
         candidates = [
             r
             for r in u_revs
@@ -94,22 +127,34 @@ def partition_dataset(
         if not candidates:
             continue
 
-        # Ordenar por fecha descendente; desempate determinístico por CRC32
-        candidates.sort(
-            key=lambda r: (
-                str(r.date or ""),
-                zlib.crc32(f"{r.user_id}:{r.movie_id}".encode("utf-8")),
-            ),
-            reverse=True,
-        )
+        def _candidate_sort_key(r: Review) -> tuple[int, float, int]:
+            dt = _parse_review_date(r.date)
+            crc = zlib.crc32(f"{r.user_id}:{r.movie_id}".encode("utf-8"))
+            if dt is None:
+                return (0, 0.0, crc)
+            return (1, dt.timestamp(), crc)
+
+        candidates.sort(key=_candidate_sort_key, reverse=True)
 
         target_review = candidates[0]
-        user_train = [r for r in u_revs if r.id != target_review.id]
+        target_dt = _parse_review_date(target_review.date)
+
+        user_train: list[Review] = []
+        user_future_ids: list[str] = []
+        for r in u_revs:
+            if r.id == target_review.id:
+                continue
+            r_dt = _parse_review_date(r.date)
+            if target_dt is not None and r_dt is not None and r_dt >= target_dt:
+                user_future_ids.append(r.id)
+                continue
+            user_train.append(r)
 
         if len(user_train) < min_train_reviews:
             continue
 
         held_out_review_ids.add(target_review.id)
+        excluded_future_review_ids.update(user_future_ids)
         split = get_user_split(uid)
         eval_records.append(
             EvalUserRecord(
@@ -121,8 +166,12 @@ def partition_dataset(
             )
         )
 
-    # Conjunto de entrenamiento global para construir todos los índices
-    train_reviews_global = [r for r in reviews if r.id not in held_out_review_ids]
+    # Conjunto de entrenamiento global sin reseñas retenidas ni posteriores (EV-2)
+    train_reviews_global = [
+        r
+        for r in reviews
+        if r.id not in held_out_review_ids and r.id not in excluded_future_review_ids
+    ]
 
     tune_count = sum(1 for rec in eval_records if rec.split == "tune")
     report_count = sum(1 for rec in eval_records if rec.split == "report")
@@ -133,6 +182,8 @@ def partition_dataset(
         "tune_users": tune_count,
         "report_users": report_count,
         "held_out_reviews_count": len(held_out_review_ids),
+        "excluded_future_reviews_count": len(excluded_future_review_ids),
+        "undated_reviews_count": undated_reviews_count,
         "train_reviews_count": len(train_reviews_global),
     }
 
@@ -149,12 +200,12 @@ def compute_ndcg(rank: int | None, k: int = DEFAULT_K) -> float:
     return float(1.0 / np.log2(rank + 1)) if (rank is not None and 1 <= rank <= k) else 0.0
 
 
-def compute_percentile_rank(rank: int | None, n_candidates: int) -> float:
+def compute_percentile_rank(rank: float | None, n_candidates: int) -> float:
     """Calcula el percentil del positivo retenido: 1 - (rank - 1) / (n_candidates - 1)."""
     if rank is None or n_candidates <= 1 or rank < 1:
         return 0.0
-    clamped_rank = min(rank, n_candidates)
-    return float(1.0 - (clamped_rank - 1) / (n_candidates - 1))
+    clamped_rank = min(float(rank), float(n_candidates))
+    return float(1.0 - (clamped_rank - 1.0) / (n_candidates - 1))
 
 
 def compute_bootstrap_ci(
@@ -186,6 +237,7 @@ class ModelEvaluationResult:
     n_users: int
     mean_percentile: float = 0.0
     percentile_ci: tuple[float, float] = (0.0, 0.0)
+    pop_fill_ratio: float = 0.0
 
 
 def evaluate_content_model(
@@ -194,6 +246,7 @@ def evaluate_content_model(
     content_index: ContentIndex,
     k: int = DEFAULT_K,
     batch_size: int = 500,
+    popularity_index: PopularityIndex | None = None,
 ) -> ModelEvaluationResult:
     """Evalúa el modelo A+ basado en contenido vectorizado."""
     matrix = content_index.matrix
@@ -218,6 +271,8 @@ def evaluate_content_model(
     ndcgs: list[float] = []
     percentiles: list[float] = []
     recommended_movies_set: set[str] = set()
+    total_pop_filled = 0
+    total_slots = 0
 
     n_eval = len(eval_users)
     for b_start in range(0, n_eval, batch_size):
@@ -228,32 +283,12 @@ def evaluate_content_model(
         active_indices: list[int] = []
 
         for rel_idx, rec in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
-            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
-
-            # Calificaciones centradas ponderadas por confianza (N2: w_i = 0.5 si imputada)
-            weighted: list[tuple[str, float]] = []
-            for r in rec.train_reviews:
-                diff = float(r.rating or 0.0) - mean_r
-                if diff > 0.0:
-                    conf = 0.5 if r.is_imputed else 1.0
-                    weighted.append((r.movie_id, diff * conf))
-
-            if not weighted:
-                # Fallback para notas uniformes o bajas
-                for r in rec.train_reviews:
-                    if float(r.rating or 0.0) >= 3.0:
-                        conf = 0.5 if r.is_imputed else 1.0
-                        weighted.append((r.movie_id, 1.0 * conf))
-
-            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-            for mid, w in weighted:
-                m_idx = movie_id_to_idx.get(mid)
-                if m_idx is not None:
-                    p_vec = p_vec + (matrix[m_idx] * w)
-
-            if p_vec.nnz > 0:
-                p_vec = normalize(p_vec, norm="l2", copy=False)
+            _, p_vec = build_user_profile_from_reviews(
+                rec.train_reviews,
+                matrix,
+                movie_id_to_idx,
+            )
+            if p_vec is not None:
                 profile_rows.append(p_vec)
                 active_indices.append(rel_idx)
 
@@ -267,7 +302,7 @@ def evaluate_content_model(
             train_seen_ids = set(r.movie_id for r in rec.train_reviews)
             target_id = rec.target_movie_id
             rank: int | None = None
-            full_rank: int | None = None
+            full_rank: float | None = None
             n_candidates = max(0, n_movies - len(train_seen_ids))
 
             if rel_idx in active_indices and batch_sim is not None:
@@ -282,23 +317,29 @@ def evaluate_content_model(
                 t_idx = movie_id_to_idx.get(target_id)
                 if t_idx is not None and target_id not in train_seen_ids:
                     t_score = sim_row[t_idx]
-                    full_rank = 1 + int(np.sum(sim_row > t_score))
+                    strictly_better = int(np.sum(sim_row > t_score))
+                    n_ties = max(0, int(np.sum(sim_row == t_score)) - 1)
+                    full_rank = 1.0 + strictly_better + (n_ties / 2.0)
+            else:
+                sim_row = np.zeros(n_movies, dtype=np.float32)
 
-                take_k = min(k, n_candidates)
-                if take_k > 0:
-                    cand_indices = np.argpartition(sim_row, -take_k)[-take_k:]
-                    cand_scores = sim_row[cand_indices]
-                    pos_mask = cand_scores > 0.0
-                    if np.any(pos_mask):
-                        c_pos_indices = cand_indices[pos_mask]
-                        c_pos_scores = cand_scores[pos_mask]
-                        sort_order = np.lexsort((c_pos_indices, -c_pos_scores))
-                        top_indices = c_pos_indices[sort_order]
-                        for rank_pos, c_idx in enumerate(top_indices, start=1):
-                            m_id = idx_to_movie_id[c_idx]
-                            recommended_movies_set.add(m_id)
-                            if m_id == target_id and rank is None:
-                                rank = rank_pos
+            content_pairs, pop_pairs = rank_content_with_popularity_fallback(
+                sim_row=sim_row,
+                seen_ids=train_seen_ids,
+                movie_id_to_idx=movie_id_to_idx,
+                idx_to_movie_id=idx_to_movie_id,
+                popularity_index=popularity_index,
+                top_n=k,
+            )
+            ranked_ids = [idx_to_movie_id[c_idx] for c_idx, _ in content_pairs] + [
+                mid for mid, _ in pop_pairs
+            ]
+            total_pop_filled += len(pop_pairs)
+            total_slots += min(k, n_candidates)
+            for rank_pos, m_id in enumerate(ranked_ids, start=1):
+                recommended_movies_set.add(m_id)
+                if m_id == target_id and rank is None:
+                    rank = rank_pos
 
             hits.append(compute_hit_rate(rank, k))
             ndcgs.append(compute_ndcg(rank, k))
@@ -309,6 +350,7 @@ def evaluate_content_model(
     cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
     mean_pct = float(np.mean(percentiles)) if percentiles else 0.0
     pct_ci = compute_bootstrap_ci(percentiles)
+    pop_fill_ratio = (total_pop_filled / total_slots) if total_slots > 0 else 0.0
 
     return ModelEvaluationResult(
         name="content",
@@ -318,9 +360,10 @@ def evaluate_content_model(
         ndcg_per_user=ndcgs,
         hits_per_user=hits,
         recommended_unique_movies=len(recommended_movies_set),
-        n_users=n_eval,
+        n_users=len(eval_users),
         mean_percentile=mean_pct,
         percentile_ci=pct_ci,
+        pop_fill_ratio=pop_fill_ratio,
     )
 
 
@@ -489,30 +532,12 @@ def evaluate_rrf_model(
         active_indices: list[int] = []
 
         for rel_idx, rec in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
-            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
-
-            weighted: list[tuple[str, float]] = []
-            for r in rec.train_reviews:
-                diff = float(r.rating or 0.0) - mean_r
-                if diff > 0.0:
-                    conf = 0.5 if r.is_imputed else 1.0
-                    weighted.append((r.movie_id, diff * conf))
-
-            if not weighted:
-                for r in rec.train_reviews:
-                    if float(r.rating or 0.0) >= 3.0:
-                        conf = 0.5 if r.is_imputed else 1.0
-                        weighted.append((r.movie_id, 1.0 * conf))
-
-            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-            for mid, w in weighted:
-                m_idx = movie_id_to_idx.get(mid)
-                if m_idx is not None:
-                    p_vec = p_vec + (matrix[m_idx] * w)
-
-            if p_vec.nnz > 0:
-                p_vec = normalize(p_vec, norm="l2", copy=False)
+            _, p_vec = build_user_profile_from_reviews(
+                rec.train_reviews,
+                matrix,
+                movie_id_to_idx,
+            )
+            if p_vec is not None:
                 profile_rows.append(p_vec)
                 active_indices.append(rel_idx)
 
@@ -669,9 +694,9 @@ def format_protocol_markdown(
         "",
         (
             f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | "
-            "Películas Únicas | Percentil medio (IC 95%) |"
+            "Películas Únicas | Relleno Pop. | Percentil medio (IC 95%) |"
         ),
-        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
 
     for key in ["content", "popularity", "random"]:
@@ -681,10 +706,11 @@ def format_protocol_markdown(
                 f"{res.mean_percentile:.4f} "
                 f"[{res.percentile_ci[0]:.4f}, {res.percentile_ci[1]:.4f}]"
             )
+            fill_str = f"{res.pop_fill_ratio * 100:.1f}%" if key == "content" else "—"
             lines.append(
                 f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
                 f"{res.ndcg:.4f} | {res.coverage:.4f} | "
-                f"{res.recommended_unique_movies:,} | {pct_str} |"
+                f"{res.recommended_unique_movies:,} | {fill_str} | {pct_str} |"
             )
 
     # Comparación pareada de Contenido vs Popularidad sobre Tune
@@ -706,9 +732,9 @@ def format_protocol_markdown(
             "",
             (
                 f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | "
-                "Películas Únicas | Percentil medio (IC 95%) |"
+                "Películas Únicas | Relleno Pop. | Percentil medio (IC 95%) |"
             ),
-            "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
         ])
         for key in ["content", "popularity", "random"]:
             if key in report_results:
@@ -717,10 +743,11 @@ def format_protocol_markdown(
                     f"{res.mean_percentile:.4f} "
                     f"[{res.percentile_ci[0]:.4f}, {res.percentile_ci[1]:.4f}]"
                 )
+                fill_str = f"{res.pop_fill_ratio * 100:.1f}%" if key == "content" else "—"
                 lines.append(
                     f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
                     f"{res.ndcg:.4f} | {res.coverage:.4f} | "
-                    f"{res.recommended_unique_movies:,} | {pct_str} |"
+                    f"{res.recommended_unique_movies:,} | {fill_str} | {pct_str} |"
                 )
 
     return "\n".join(lines)
@@ -962,30 +989,12 @@ def evaluate_content_svd_fusion(
         active_indices: list[int] = []
 
         for rel_idx, rec in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
-            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
-
-            weighted: list[tuple[str, float]] = []
-            for r in rec.train_reviews:
-                diff = float(r.rating or 0.0) - mean_r
-                if diff > 0.0:
-                    conf = 0.5 if r.is_imputed else 1.0
-                    weighted.append((r.movie_id, diff * conf))
-
-            if not weighted:
-                for r in rec.train_reviews:
-                    if float(r.rating or 0.0) >= 3.0:
-                        conf = 0.5 if r.is_imputed else 1.0
-                        weighted.append((r.movie_id, 1.0 * conf))
-
-            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-            for mid, w in weighted:
-                m_idx = movie_id_to_idx.get(mid)
-                if m_idx is not None:
-                    p_vec = p_vec + (matrix[m_idx] * w)
-
-            if p_vec.nnz > 0:
-                p_vec = normalize(p_vec, norm="l2", copy=False)
+            _, p_vec = build_user_profile_from_reviews(
+                rec.train_reviews,
+                matrix,
+                movie_id_to_idx,
+            )
+            if p_vec is not None:
                 profile_rows.append(p_vec)
                 active_indices.append(rel_idx)
 
@@ -1194,7 +1203,9 @@ def run_evaluation(
 
     # 5. Evaluar modelos sobre la mitad par
     tune_results: dict[str, ModelEvaluationResult] = {
-        "content": evaluate_content_model(movies, tune_users, content_index, k=k),
+        "content": evaluate_content_model(
+            movies, tune_users, content_index, k=k, popularity_index=popularity_index
+        ),
         "popularity": evaluate_popularity_model(movies, tune_users, popularity_index, k=k),
         "random": evaluate_random_model(movies, tune_users, k=k),
     }
@@ -1202,7 +1213,9 @@ def run_evaluation(
     report_results: dict[str, ModelEvaluationResult] | None = None
     if include_report:
         report_results = {
-            "content": evaluate_content_model(movies, report_users, content_index, k=k),
+            "content": evaluate_content_model(
+                movies, report_users, content_index, k=k, popularity_index=popularity_index
+            ),
             "popularity": evaluate_popularity_model(movies, report_users, popularity_index, k=k),
             "random": evaluate_random_model(movies, report_users, k=k),
         }
