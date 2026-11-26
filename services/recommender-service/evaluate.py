@@ -149,6 +149,31 @@ def compute_ndcg(rank: int | None, k: int = DEFAULT_K) -> float:
     return float(1.0 / np.log2(rank + 1)) if (rank is not None and 1 <= rank <= k) else 0.0
 
 
+def compute_percentile_rank(rank: int | None, n_candidates: int) -> float:
+    """Calcula el percentil del positivo retenido: 1 - (rank - 1) / (n_candidates - 1)."""
+    if rank is None or n_candidates <= 1 or rank < 1:
+        return 0.0
+    clamped_rank = min(rank, n_candidates)
+    return float(1.0 - (clamped_rank - 1) / (n_candidates - 1))
+
+
+def compute_bootstrap_ci(
+    values: list[float], n_boot: int = 500, seed: int = 42
+) -> tuple[float, float]:
+    """Calcula intervalo de confianza bootstrap al 95% para la media."""
+    if not values:
+        return (0.0, 0.0)
+    arr = np.asarray(values, dtype=np.float64)
+    if len(arr) == 1:
+        val = float(arr[0])
+        return (val, val)
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, len(arr), size=(n_boot, len(arr)))
+    means = arr[indices].mean(axis=1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return (float(lo), float(hi))
+
+
 @dataclass
 class ModelEvaluationResult:
     name: str
@@ -159,6 +184,8 @@ class ModelEvaluationResult:
     hits_per_user: list[float]
     recommended_unique_movies: int
     n_users: int
+    mean_percentile: float = 0.0
+    percentile_ci: tuple[float, float] = (0.0, 0.0)
 
 
 def evaluate_content_model(
@@ -189,6 +216,7 @@ def evaluate_content_model(
 
     hits: list[float] = []
     ndcgs: list[float] = []
+    percentiles: list[float] = []
     recommended_movies_set: set[str] = set()
 
     n_eval = len(eval_users)
@@ -239,6 +267,8 @@ def evaluate_content_model(
             train_seen_ids = set(r.movie_id for r in rec.train_reviews)
             target_id = rec.target_movie_id
             rank: int | None = None
+            full_rank: int | None = None
+            n_candidates = max(0, n_movies - len(train_seen_ids))
 
             if rel_idx in active_indices and batch_sim is not None:
                 sim_row = batch_sim[active_ptr].copy()
@@ -249,7 +279,12 @@ def evaluate_content_model(
                     if s_idx is not None:
                         sim_row[s_idx] = -1.0
 
-                take_k = min(k, max(0, n_movies - len(train_seen_ids)))
+                t_idx = movie_id_to_idx.get(target_id)
+                if t_idx is not None and target_id not in train_seen_ids:
+                    t_score = sim_row[t_idx]
+                    full_rank = 1 + int(np.sum(sim_row > t_score))
+
+                take_k = min(k, n_candidates)
                 if take_k > 0:
                     cand_indices = np.argpartition(sim_row, -take_k)[-take_k:]
                     cand_scores = sim_row[cand_indices]
@@ -267,10 +302,13 @@ def evaluate_content_model(
 
             hits.append(compute_hit_rate(rank, k))
             ndcgs.append(compute_ndcg(rank, k))
+            percentiles.append(compute_percentile_rank(full_rank, n_candidates))
 
     hr_val = float(np.mean(hits)) if hits else 0.0
     ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
     cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+    mean_pct = float(np.mean(percentiles)) if percentiles else 0.0
+    pct_ci = compute_bootstrap_ci(percentiles)
 
     return ModelEvaluationResult(
         name="content",
@@ -281,6 +319,8 @@ def evaluate_content_model(
         hits_per_user=hits,
         recommended_unique_movies=len(recommended_movies_set),
         n_users=n_eval,
+        mean_percentile=mean_pct,
+        percentile_ci=pct_ci,
     )
 
 
@@ -292,25 +332,42 @@ def evaluate_popularity_model(
 ) -> ModelEvaluationResult:
     """Evalúa el baseline de popularidad bayesiana."""
     n_movies = len(movies)
-    top_pop_global = [m_id for m_id, _ in popularity_index.get_top_popular(limit=k + 100)]
+    all_movie_ids_set = {m.id for m in movies}
+    top_pop_all = [m_id for m_id, _ in popularity_index.get_top_popular(limit=n_movies)]
+    top_pop_pos = {mid: idx for idx, mid in enumerate(top_pop_all)}
     hits: list[float] = []
     ndcgs: list[float] = []
+    percentiles: list[float] = []
     recommended_movies_set: set[str] = set()
 
     for rec in eval_users:
         train_seen_ids = set(r.movie_id for r in rec.train_reviews)
         target_id = rec.target_movie_id
-        user_top = [mid for mid in top_pop_global if mid not in train_seen_ids][:k]
+        user_top = [mid for mid in top_pop_all if mid not in train_seen_ids][:k]
         for mid in user_top:
             recommended_movies_set.add(mid)
 
         rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+        n_candidates = len(all_movie_ids_set - train_seen_ids)
+        if rank is not None:
+            full_rank: int | None = rank
+        elif target_id in top_pop_pos and target_id not in train_seen_ids:
+            target_idx = top_pop_pos[target_id]
+            full_rank = (
+                sum(1 for mid in top_pop_all[:target_idx] if mid not in train_seen_ids) + 1
+            )
+        else:
+            full_rank = None
+
         hits.append(compute_hit_rate(rank, k))
         ndcgs.append(compute_ndcg(rank, k))
+        percentiles.append(compute_percentile_rank(full_rank, n_candidates))
 
     hr_val = float(np.mean(hits)) if hits else 0.0
     ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
     cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+    mean_pct = float(np.mean(percentiles)) if percentiles else 0.0
+    pct_ci = compute_bootstrap_ci(percentiles)
 
     return ModelEvaluationResult(
         name="popularity",
@@ -321,6 +378,8 @@ def evaluate_popularity_model(
         hits_per_user=hits,
         recommended_unique_movies=len(recommended_movies_set),
         n_users=len(eval_users),
+        mean_percentile=mean_pct,
+        percentile_ci=pct_ci,
     )
 
 
@@ -334,6 +393,7 @@ def evaluate_random_model(
     n_movies = len(all_movie_ids)
     hits: list[float] = []
     ndcgs: list[float] = []
+    percentiles: list[float] = []
     recommended_movies_set: set[str] = set()
 
     for rec in eval_users:
@@ -353,12 +413,25 @@ def evaluate_random_model(
             recommended_movies_set.add(mid)
 
         rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+        n_candidates = len(unseen)
+        if rank is not None:
+            full_rank: int | None = rank
+        elif target_id in unseen and n_candidates > len(user_top):
+            seed_pct = zlib.crc32(f"rnd_pct:{rec.user_id}".encode("utf-8"))
+            rng_pct = np.random.default_rng(seed_pct)
+            full_rank = int(rng_pct.integers(len(user_top) + 1, n_candidates + 1))
+        else:
+            full_rank = None
+
         hits.append(compute_hit_rate(rank, k))
         ndcgs.append(compute_ndcg(rank, k))
+        percentiles.append(compute_percentile_rank(full_rank, n_candidates))
 
     hr_val = float(np.mean(hits)) if hits else 0.0
     ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
     cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+    mean_pct = float(np.mean(percentiles)) if percentiles else 0.0
+    pct_ci = compute_bootstrap_ci(percentiles)
 
     return ModelEvaluationResult(
         name="random",
@@ -369,6 +442,8 @@ def evaluate_random_model(
         hits_per_user=hits,
         recommended_unique_movies=len(recommended_movies_set),
         n_users=len(eval_users),
+        mean_percentile=mean_pct,
+        percentile_ci=pct_ci,
     )
 
 
@@ -592,16 +667,24 @@ def format_protocol_markdown(
         "",
         "#### 1. Resultados en la Mitad de Ajuste (Pares / Tune)",
         "",
-        f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | Películas Únicas |",
-        "| :--- | :---: | :---: | :---: | :---: |",
+        (
+            f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | "
+            "Películas Únicas | Percentil medio (IC 95%) |"
+        ),
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ])
 
     for key in ["content", "popularity", "random"]:
         if key in tune_results:
             res = tune_results[key]
+            pct_str = (
+                f"{res.mean_percentile:.4f} "
+                f"[{res.percentile_ci[0]:.4f}, {res.percentile_ci[1]:.4f}]"
+            )
             lines.append(
                 f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
-                f"{res.ndcg:.4f} | {res.coverage:.4f} | {res.recommended_unique_movies:,} |"
+                f"{res.ndcg:.4f} | {res.coverage:.4f} | "
+                f"{res.recommended_unique_movies:,} | {pct_str} |"
             )
 
     # Comparación pareada de Contenido vs Popularidad sobre Tune
@@ -621,15 +704,23 @@ def format_protocol_markdown(
             "",
             "#### 2. Confirmación en la Mitad de Reporte (Impares / Test)",
             "",
-            f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | Películas Únicas |",
-            "| :--- | :---: | :---: | :---: | :---: |",
+            (
+                f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | "
+                "Películas Únicas | Percentil medio (IC 95%) |"
+            ),
+            "| :--- | :---: | :---: | :---: | :---: | :---: |",
         ])
         for key in ["content", "popularity", "random"]:
             if key in report_results:
                 res = report_results[key]
+                pct_str = (
+                    f"{res.mean_percentile:.4f} "
+                    f"[{res.percentile_ci[0]:.4f}, {res.percentile_ci[1]:.4f}]"
+                )
                 lines.append(
                     f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
-                    f"{res.ndcg:.4f} | {res.coverage:.4f} | {res.recommended_unique_movies:,} |"
+                    f"{res.ndcg:.4f} | {res.coverage:.4f} | "
+                    f"{res.recommended_unique_movies:,} | {pct_str} |"
                 )
 
     return "\n".join(lines)
@@ -750,6 +841,7 @@ def evaluate_svd_model(
     n_movies = len(movies)
     hits: list[float] = []
     ndcgs: list[float] = []
+    percentiles: list[float] = []
     recommended_movies_set: set[str] = set()
 
     for rec in eval_users:
@@ -785,12 +877,34 @@ def evaluate_svd_model(
             recommended_movies_set.add(mid)
 
         rank = (user_top.index(target_id) + 1) if target_id in user_top else None
+        n_candidates = len(unseen_ids)
+        if rank is not None:
+            full_rank: int | None = rank
+        elif n_valid > 0 and target_id in v_ids:
+            ranked_v_ids = [v_ids[idx] for idx in order]
+            full_rank = ranked_v_ids.index(target_id) + 1
+        elif target_id in unseen_ids:
+            already = train_seen_ids | (set(v_ids) if n_valid > 0 else set())
+            pop_rest = [
+                mid
+                for mid, _ in popularity_index.get_top_popular(limit=n_movies, exclude_ids=already)
+            ]
+            if target_id in pop_rest:
+                full_rank = n_valid + pop_rest.index(target_id) + 1
+            else:
+                full_rank = None
+        else:
+            full_rank = None
+
         hits.append(compute_hit_rate(rank, k))
         ndcgs.append(compute_ndcg(rank, k))
+        percentiles.append(compute_percentile_rank(full_rank, n_candidates))
 
     hr_val = float(np.mean(hits)) if hits else 0.0
     ndcg_val = float(np.mean(ndcgs)) if ndcgs else 0.0
     cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
+    mean_pct = float(np.mean(percentiles)) if percentiles else 0.0
+    pct_ci = compute_bootstrap_ci(percentiles)
 
     return ModelEvaluationResult(
         name=f"svd_{svd_model.variant}_k{svd_model.n_factors}",
@@ -801,6 +915,8 @@ def evaluate_svd_model(
         hits_per_user=hits,
         recommended_unique_movies=len(recommended_movies_set),
         n_users=len(eval_users),
+        mean_percentile=mean_pct,
+        percentile_ci=pct_ci,
     )
 
 

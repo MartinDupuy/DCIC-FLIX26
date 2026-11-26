@@ -2,9 +2,11 @@ import numpy as np
 import pytest
 from domain import Movie, Review
 from evaluate import (
+    compute_bootstrap_ci,
     compute_hit_rate,
     compute_ndcg,
     compute_paired_comparison,
+    compute_percentile_rank,
     evaluate_random_model,
     get_user_numeric_id,
     get_user_split,
@@ -156,3 +158,18 @@ def test_paired_comparison_and_adoption_verdict() -> None:
     cand.coverage = 0.35  # (0.35 - 0.50) / 0.50 = -30%
     comp_cov = compute_paired_comparison(cand, base)
     assert "NO ADOPTABLE (Degradación de cobertura" in comp_cov["verdict"]
+
+
+def test_percentile_rank_and_bootstrap_ci() -> None:
+    """Verifica el cálculo del percentil del positivo retenido y su IC bootstrap."""
+    assert compute_percentile_rank(1, 100) == pytest.approx(1.0)
+    assert compute_percentile_rank(100, 100) == pytest.approx(0.0)
+    assert compute_percentile_rank(None, 100) == pytest.approx(0.0)
+    assert compute_percentile_rank(1, 1) == pytest.approx(0.0)
+
+    values = [0.2, 0.4, 0.6, 0.8, 1.0]
+    lo1, hi1 = compute_bootstrap_ci(values, n_boot=200, seed=42)
+    lo2, hi2 = compute_bootstrap_ci(values, n_boot=200, seed=42)
+    assert (lo1, hi1) == (lo2, hi2)
+    assert 0.2 <= lo1 <= float(np.mean(values)) <= hi1 <= 1.0
+    assert compute_bootstrap_ci([], n_boot=200, seed=42) == (0.0, 0.0)
