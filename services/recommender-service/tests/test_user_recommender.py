@@ -288,3 +288,79 @@ def test_user_recommender_dominant_source_reasons() -> None:
     assert enriched_cold[0]["reason"]["strategy"] == "popular"
 
 
+def _build_separated_genre_catalog() -> list[Movie]:
+    catalog: list[Movie] = []
+    specs = [
+        ("Action", "Director Action", "explosive chase tactical mission rescue", 8.5, 1000),
+        ("Comedy", "Director Comedy", "hilarious slapstick wedding misadventure", 7.5, 800),
+        ("Horror", "Director Horror", "haunted mansion cursed ghost terror", 7.0, 600),
+    ]
+    for genre, director, plot_kw, rating, votes in specs:
+        for i in range(12):
+            catalog.append(
+                Movie(
+                    id=f"{genre.lower()}_{i}",
+                    title=f"{genre} Film {i}",
+                    genres=[genre],
+                    directors=[director],
+                    plot=f"{plot_kw} episode {i}",
+                    imdb_rating=rating,
+                    imdb_votes=votes + i,
+                )
+            )
+    return catalog
+
+
+def test_sanity_user_genre_preference_recommendations() -> None:
+    movies = _build_separated_genre_catalog()
+    seen_ids = {"action_0", "action_1"}
+    reviews = [
+        Review(id="r1", user_id="u_act", movie_id="action_0", rating=5.0),
+        Review(id="r2", user_id="u_act", movie_id="action_1", rating=5.0),
+    ]
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=50.0)
+    user_idx = UserRecommenderIndex(content_idx, pop_idx, reviews, top_n=10)
+
+    recs = user_idx.get_recommendations("u_act", limit=10)
+    assert recs is not None
+    assert len(recs) == 10
+    rec_ids = {r.movie_id for r in recs}
+    assert rec_ids.isdisjoint(seen_ids)
+
+    movies_by_id = {m.id: m for m in movies}
+    action_count = sum(1 for r in recs if "Action" in movies_by_id[r.movie_id].genres)
+    assert action_count >= 8
+
+
+def test_sanity_similar_movies_same_genre_and_excludes_self() -> None:
+    from neighbors import NeighborsIndex
+
+    movies = _build_separated_genre_catalog()
+    content_idx = ContentIndex(movies)
+    neighbors_idx = NeighborsIndex(content_idx, top_k=10)
+
+    similars = neighbors_idx.get_similar_ids("horror_0", limit=10)
+    sim_ids = [mid for mid, _ in similars]
+    assert "horror_0" not in sim_ids
+    assert len(sim_ids) == 10
+
+    movies_by_id = {m.id: m for m in movies}
+    assert all("Horror" in movies_by_id[mid].genres for mid in sim_ids)
+
+
+def test_sanity_user_without_history_gets_popularity_fallback() -> None:
+    movies = _build_separated_genre_catalog()
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=50.0)
+    user_idx = UserRecommenderIndex(
+        content_idx, pop_idx, [], known_user_ids={"u_no_history"}, top_n=10
+    )
+
+    recs = user_idx.get_recommendations("u_no_history", limit=10)
+    assert recs is not None
+    assert len(recs) == 10
+    assert all(r.strategy == "popular" for r in recs)
+
+
+
