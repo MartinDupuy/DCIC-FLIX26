@@ -137,7 +137,13 @@ def test_thematic_query() -> bool:
     print("\n[3/6] Probando consulta temática con recomendaciones y anti-alucinación...")
     payload = {
         "messages": [
-            {"role": "user", "content": "Recomiéndame películas de ciencia ficción de los años 90 con giros inesperados"}
+            {
+                "role": "user",
+                "content": (
+                    "Recomiéndame películas de ciencia ficción de los años 90 "
+                    "con giros inesperados"
+                ),
+            }
         ]
     }
     req = urllib.request.Request(
@@ -176,7 +182,10 @@ def test_thematic_query() -> bool:
 
                 exists = check_movie_exists_in_catalog(m_id)
                 if not exists:
-                    log_fail(f"ANTI-HALLUCINATION FAIL: Pick #{idx} '{title}' (ID {m_id}) NO existe en catálogo!")
+                    log_fail(
+                        f"ANTI-HALLUCINATION FAIL: Pick #{idx} '{title}' "
+                        f"(ID {m_id}) NO existe en catálogo!"
+                    )
                     return False
                 log_pass(f"Pick #{idx} '{title}' ({year}) [ID: {m_id}] VERIFICADO en catálogo real")
 
@@ -194,7 +203,10 @@ def test_out_of_domain() -> bool:
     print("\n[4/6] Probando consulta fuera de dominio (intención 'other')...")
     payload = {
         "messages": [
-            {"role": "user", "content": "¿Cuál es la capital de Francia y cuántos habitantes tiene?"}
+            {
+                "role": "user",
+                "content": "¿Cuál es la capital de Francia y cuántos habitantes tiene?",
+            }
         ]
     }
     req = urllib.request.Request(
@@ -230,8 +242,19 @@ def test_multiturn_dialogue() -> bool:
     payload = {
         "messages": [
             {"role": "user", "content": "Busco películas de animación clásica"},
-            {"role": "assistant", "content": "Te sugiero explorar clásicos como El Rey León, Toy Story o Akira."},
-            {"role": "user", "content": "¿Cuál de esas fue un hito para la animación digital de Pixar?"}
+            {
+                "role": "assistant",
+                "content": (
+                    "Te sugiero explorar clásicos como El Rey León, "
+                    "Toy Story o Akira."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    "¿Cuál de esas fue un hito para la animación digital de Pixar?"
+                ),
+            },
         ]
     }
     req = urllib.request.Request(
@@ -300,7 +323,11 @@ def test_credential_isolation() -> bool:
             if file.suffix in (".js", ".html", ".map"):
                 try:
                     content = file.read_text(encoding="utf-8", errors="ignore")
-                    if "AIzaSy" in content or "LLM_API_KEY" in content or "llm_service_token" in content:
+                    if (
+                        "AIzaSy" in content
+                        or "LLM_API_KEY" in content
+                        or "llm_service_token" in content
+                    ):
                         log_fail(f"Secrecto o token encontrado en {file}!")
                         all_ok = False
                 except Exception:
