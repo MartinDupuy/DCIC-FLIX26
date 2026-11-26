@@ -47,6 +47,46 @@ def _compute_shared_attributes(
     return genres, directors, cast
 
 
+def rank_content_with_popularity_fallback(
+    sim_row: np.ndarray,
+    seen_ids: set[str],
+    movie_id_to_idx: dict[str, int],
+    idx_to_movie_id: list[str],
+    popularity_index: PopularityIndex | None,
+    top_n: int,
+) -> tuple[list[tuple[int, float]], list[tuple[str, float]]]:
+    """Selecciona top-N por contenido y completa con popularidad si faltan ítems."""
+    n_movies = len(idx_to_movie_id)
+    scores = sim_row.copy()
+    for seen_id in seen_ids:
+        seen_idx = movie_id_to_idx.get(seen_id)
+        if seen_idx is not None:
+            scores[seen_idx] = -1.0
+
+    valid_k = min(top_n, max(0, n_movies - len(seen_ids)))
+    content_pairs: list[tuple[int, float]] = []
+    if valid_k > 0:
+        candidate_indices = np.argpartition(scores, -valid_k)[-valid_k:]
+        candidate_scores = scores[candidate_indices]
+        pos_mask = candidate_scores > 0.0
+        if np.any(pos_mask):
+            cand_pos_indices = candidate_indices[pos_mask]
+            cand_pos_scores = candidate_scores[pos_mask]
+            order = np.lexsort((cand_pos_indices, -cand_pos_scores))
+            for c_idx, c_score in zip(
+                cand_pos_indices[order], cand_pos_scores[order], strict=True
+            ):
+                content_pairs.append((int(c_idx), float(c_score)))
+
+    pop_pairs: list[tuple[str, float]] = []
+    if len(content_pairs) < top_n and popularity_index is not None:
+        needed = top_n - len(content_pairs)
+        already = seen_ids | {idx_to_movie_id[c_idx] for c_idx, _ in content_pairs}
+        pop_pairs = popularity_index.get_top_popular(limit=needed, exclude_ids=already)
+
+    return content_pairs, pop_pairs
+
+
 class UserRecommenderIndex:
     """Índice de recomendaciones personalizadas por usuario (top-N) con explicaciones.
 
@@ -206,28 +246,20 @@ class UserRecommenderIndex:
                     )
                     sorted_sources = [dom_src for _, _, dom_src in top_fused]
                 else:
-                    # Exclusión de películas ya vistas por el usuario
-                    for seen_id in seen_ids:
-                        seen_idx = movie_id_to_idx.get(seen_id)
-                        if seen_idx is not None:
-                            sim_row[seen_idx] = -1.0
-
-                    # Selección top-N
-                    valid_k = min(self.top_n, max(0, n_movies - len(seen_ids)))
-                    if valid_k > 0:
-                        candidate_indices = np.argpartition(sim_row, -valid_k)[-valid_k:]
-                        candidate_scores = sim_row[candidate_indices]
-                        pos_mask = candidate_scores > 0.0
-
-                        cand_pos_indices = candidate_indices[pos_mask]
-                        cand_pos_scores = candidate_scores[pos_mask]
-                        order = np.lexsort((cand_pos_indices, -cand_pos_scores))
-                        sorted_indices = cand_pos_indices[order]
-                        sorted_scores = cand_pos_scores[order]
-                    else:
-                        sorted_indices = np.array([], dtype=np.int32)
-                        sorted_scores = np.array([], dtype=np.float32)
-
+                    content_pairs, _ = rank_content_with_popularity_fallback(
+                        sim_row=sim_row,
+                        seen_ids=seen_ids,
+                        movie_id_to_idx=movie_id_to_idx,
+                        idx_to_movie_id=idx_to_movie_id,
+                        popularity_index=None,
+                        top_n=self.top_n,
+                    )
+                    sorted_indices = np.array(
+                        [c_idx for c_idx, _ in content_pairs], dtype=np.int32
+                    )
+                    sorted_scores = np.array(
+                        [c_score for _, c_score in content_pairs], dtype=np.float32
+                    )
                     sorted_sources = ["content"] * len(sorted_indices)
 
                 recs: list[UserRecommendationItem] = []

@@ -27,6 +27,7 @@ from fusion import compute_rrf_single_user
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
 from svd_model import SVDCollaborativeModel
+from user_recommender import rank_content_with_popularity_fallback
 
 DEFAULT_K = 10
 MIN_TRAIN_REVIEWS = 5
@@ -236,6 +237,7 @@ class ModelEvaluationResult:
     n_users: int
     mean_percentile: float = 0.0
     percentile_ci: tuple[float, float] = (0.0, 0.0)
+    pop_fill_ratio: float = 0.0
 
 
 def evaluate_content_model(
@@ -244,6 +246,7 @@ def evaluate_content_model(
     content_index: ContentIndex,
     k: int = DEFAULT_K,
     batch_size: int = 500,
+    popularity_index: PopularityIndex | None = None,
 ) -> ModelEvaluationResult:
     """Evalúa el modelo A+ basado en contenido vectorizado."""
     matrix = content_index.matrix
@@ -268,6 +271,8 @@ def evaluate_content_model(
     ndcgs: list[float] = []
     percentiles: list[float] = []
     recommended_movies_set: set[str] = set()
+    total_pop_filled = 0
+    total_slots = 0
 
     n_eval = len(eval_users)
     for b_start in range(0, n_eval, batch_size):
@@ -313,22 +318,26 @@ def evaluate_content_model(
                 if t_idx is not None and target_id not in train_seen_ids:
                     t_score = sim_row[t_idx]
                     full_rank = 1 + int(np.sum(sim_row > t_score))
+            else:
+                sim_row = np.zeros(n_movies, dtype=np.float32)
 
-                take_k = min(k, n_candidates)
-                if take_k > 0:
-                    cand_indices = np.argpartition(sim_row, -take_k)[-take_k:]
-                    cand_scores = sim_row[cand_indices]
-                    pos_mask = cand_scores > 0.0
-                    if np.any(pos_mask):
-                        c_pos_indices = cand_indices[pos_mask]
-                        c_pos_scores = cand_scores[pos_mask]
-                        sort_order = np.lexsort((c_pos_indices, -c_pos_scores))
-                        top_indices = c_pos_indices[sort_order]
-                        for rank_pos, c_idx in enumerate(top_indices, start=1):
-                            m_id = idx_to_movie_id[c_idx]
-                            recommended_movies_set.add(m_id)
-                            if m_id == target_id and rank is None:
-                                rank = rank_pos
+            content_pairs, pop_pairs = rank_content_with_popularity_fallback(
+                sim_row=sim_row,
+                seen_ids=train_seen_ids,
+                movie_id_to_idx=movie_id_to_idx,
+                idx_to_movie_id=idx_to_movie_id,
+                popularity_index=popularity_index,
+                top_n=k,
+            )
+            ranked_ids = [idx_to_movie_id[c_idx] for c_idx, _ in content_pairs] + [
+                mid for mid, _ in pop_pairs
+            ]
+            total_pop_filled += len(pop_pairs)
+            total_slots += min(k, n_candidates)
+            for rank_pos, m_id in enumerate(ranked_ids, start=1):
+                recommended_movies_set.add(m_id)
+                if m_id == target_id and rank is None:
+                    rank = rank_pos
 
             hits.append(compute_hit_rate(rank, k))
             ndcgs.append(compute_ndcg(rank, k))
@@ -339,6 +348,7 @@ def evaluate_content_model(
     cov_val = (len(recommended_movies_set) / n_movies) if n_movies > 0 else 0.0
     mean_pct = float(np.mean(percentiles)) if percentiles else 0.0
     pct_ci = compute_bootstrap_ci(percentiles)
+    pop_fill_ratio = (total_pop_filled / total_slots) if total_slots > 0 else 0.0
 
     return ModelEvaluationResult(
         name="content",
@@ -348,9 +358,10 @@ def evaluate_content_model(
         ndcg_per_user=ndcgs,
         hits_per_user=hits,
         recommended_unique_movies=len(recommended_movies_set),
-        n_users=n_eval,
+        n_users=len(eval_users),
         mean_percentile=mean_pct,
         percentile_ci=pct_ci,
+        pop_fill_ratio=pop_fill_ratio,
     )
 
 
@@ -681,9 +692,9 @@ def format_protocol_markdown(
         "",
         (
             f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | "
-            "Películas Únicas | Percentil medio (IC 95%) |"
+            "Películas Únicas | Relleno Pop. | Percentil medio (IC 95%) |"
         ),
-        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
     ])
 
     for key in ["content", "popularity", "random"]:
@@ -693,10 +704,11 @@ def format_protocol_markdown(
                 f"{res.mean_percentile:.4f} "
                 f"[{res.percentile_ci[0]:.4f}, {res.percentile_ci[1]:.4f}]"
             )
+            fill_str = f"{res.pop_fill_ratio * 100:.1f}%" if key == "content" else "—"
             lines.append(
                 f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
                 f"{res.ndcg:.4f} | {res.coverage:.4f} | "
-                f"{res.recommended_unique_movies:,} | {pct_str} |"
+                f"{res.recommended_unique_movies:,} | {fill_str} | {pct_str} |"
             )
 
     # Comparación pareada de Contenido vs Popularidad sobre Tune
@@ -718,9 +730,9 @@ def format_protocol_markdown(
             "",
             (
                 f"| Modelo / Estrategia | HitRate@{k} | NDCG@{k} | Coverage@{k} | "
-                "Películas Únicas | Percentil medio (IC 95%) |"
+                "Películas Únicas | Relleno Pop. | Percentil medio (IC 95%) |"
             ),
-            "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
         ])
         for key in ["content", "popularity", "random"]:
             if key in report_results:
@@ -729,10 +741,11 @@ def format_protocol_markdown(
                     f"{res.mean_percentile:.4f} "
                     f"[{res.percentile_ci[0]:.4f}, {res.percentile_ci[1]:.4f}]"
                 )
+                fill_str = f"{res.pop_fill_ratio * 100:.1f}%" if key == "content" else "—"
                 lines.append(
                     f"| **{res.name.capitalize()}** | {res.hit_rate:.4f} | "
                     f"{res.ndcg:.4f} | {res.coverage:.4f} | "
-                    f"{res.recommended_unique_movies:,} | {pct_str} |"
+                    f"{res.recommended_unique_movies:,} | {fill_str} | {pct_str} |"
                 )
 
     return "\n".join(lines)
@@ -1188,7 +1201,9 @@ def run_evaluation(
 
     # 5. Evaluar modelos sobre la mitad par
     tune_results: dict[str, ModelEvaluationResult] = {
-        "content": evaluate_content_model(movies, tune_users, content_index, k=k),
+        "content": evaluate_content_model(
+            movies, tune_users, content_index, k=k, popularity_index=popularity_index
+        ),
         "popularity": evaluate_popularity_model(movies, tune_users, popularity_index, k=k),
         "random": evaluate_random_model(movies, tune_users, k=k),
     }
@@ -1196,7 +1211,9 @@ def run_evaluation(
     report_results: dict[str, ModelEvaluationResult] | None = None
     if include_report:
         report_results = {
-            "content": evaluate_content_model(movies, report_users, content_index, k=k),
+            "content": evaluate_content_model(
+                movies, report_users, content_index, k=k, popularity_index=popularity_index
+            ),
             "popularity": evaluate_popularity_model(movies, report_users, popularity_index, k=k),
             "random": evaluate_random_model(movies, report_users, k=k),
         }

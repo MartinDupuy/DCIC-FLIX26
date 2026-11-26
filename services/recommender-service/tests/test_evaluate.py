@@ -219,3 +219,63 @@ def test_percentile_rank_and_bootstrap_ci() -> None:
     assert (lo1, hi1) == (lo2, hi2)
     assert 0.2 <= lo1 <= float(np.mean(values)) <= hi1 <= 1.0
     assert compute_bootstrap_ci([], n_boot=200, seed=42) == (0.0, 0.0)
+
+
+def test_evaluate_content_matches_production_ranking_and_pop_fill() -> None:
+    from content_index import ContentIndex
+    from evaluate import EvalUserRecord, evaluate_content_model
+    from popularity import PopularityIndex
+    from user_recommender import UserRecommenderIndex
+
+    movies = [
+        Movie(
+            id="m_seen",
+            title="Space Alpha",
+            genres=["Sci-Fi"],
+            plot="space rocket orbit",
+            imdb_rating=7.0,
+            imdb_votes=100,
+        ),
+        Movie(
+            id="m_sim",
+            title="Space Beta",
+            genres=["Sci-Fi"],
+            plot="space rocket galaxy",
+            imdb_rating=7.0,
+            imdb_votes=100,
+        ),
+        Movie(
+            id="m_pop",
+            title="Comedy Hit",
+            genres=["Comedy"],
+            plot="wedding slapstick laugh",
+            imdb_rating=9.0,
+            imdb_votes=5000,
+        ),
+        Movie(
+            id="m_other",
+            title="Drama Indie",
+            genres=["Drama"],
+            plot="quiet village winter",
+            imdb_rating=6.0,
+            imdb_votes=50,
+        ),
+    ]
+    train_revs = [Review(id="r1", user_id="u1", movie_id="m_seen", rating=5.0)]
+    c_idx = ContentIndex(movies)
+    p_idx = PopularityIndex(movies, min_votes=10.0)
+    prod = UserRecommenderIndex(c_idx, p_idx, train_revs, top_n=3)
+    prod_ids = [r.movie_id for r in prod.get_recommendations("u1", limit=3) or []]
+    assert prod_ids == ["m_sim", "m_pop", "m_other"]
+
+    # Evaluar con m_pop como target: debe acertar gracias al relleno popular de producción
+    rec = EvalUserRecord(
+        user_id="u1",
+        target_movie_id="m_pop",
+        test_review=Review(id="r_test", user_id="u1", movie_id="m_pop", rating=5.0),
+        train_reviews=train_revs,
+        split="tune",
+    )
+    res = evaluate_content_model(movies, [rec], c_idx, k=3, popularity_index=p_idx)
+    assert res.hit_rate == pytest.approx(1.0)
+    assert res.pop_fill_ratio > 0.0
