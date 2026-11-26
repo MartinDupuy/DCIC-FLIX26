@@ -1,4 +1,3 @@
-import os
 import threading
 from datetime import UTC, datetime
 
@@ -19,14 +18,8 @@ PHASE_ORDER = {
 class CatalogStateMachine:
     """Máquina de estados en memoria para el catálogo con monotonía y seguridad de hilos."""
 
-    def __init__(self, recommender_required: bool | None = None) -> None:
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        if recommender_required is not None:
-            self.recommender_required = recommender_required
-        else:
-            env_val = os.getenv("RECOMMENDER_REQUIRED", "false").lower()
-            self.recommender_required = env_val in ("1", "true", "yes")
-
         self._state = SystemState(
             phase=SystemPhase.CLEANING,
             progress=0,
@@ -41,6 +34,17 @@ class CatalogStateMachine:
         with self._lock:
             return self._state.model_copy()
 
+    def _apply_curation_ready(self) -> None:
+        self._state.curation_completed = True
+        self._state.progress = 100
+        if self._state.recommender_ready:
+            self._state.phase = SystemPhase.READY
+            self._state.detail = "Recomendador e índices listos. Sistema operativo"
+        elif PHASE_ORDER[self._state.phase] < PHASE_ORDER[SystemPhase.INDEXING]:
+            self._state.phase = SystemPhase.INDEXING
+            self._state.detail = "Datos listos. Indexando modelo de recomendaciones"
+        self._state.updated_at = datetime.now(UTC)
+
     def reconcile_from_curation(
         self, curation_completed: bool, phase_hint: str = "completed"
     ) -> None:
@@ -48,22 +52,7 @@ class CatalogStateMachine:
         with self._lock:
             if not curation_completed:
                 return
-
-            self._state.curation_completed = True
-            self._state.progress = 100
-
-            if not self.recommender_required:
-                self._state.phase = SystemPhase.READY
-                self._state.recommender_ready = True
-                self._state.detail = "Datos de curación listos. Sistema operativo"
-            else:
-                if PHASE_ORDER[self._state.phase] < PHASE_ORDER[SystemPhase.INDEXING]:
-                    self._state.phase = SystemPhase.INDEXING
-                    self._state.detail = (
-                        "Curación completada. Esperando inicialización del recomendador"
-                    )
-
-            self._state.updated_at = datetime.now(UTC)
+            self._apply_curation_ready()
 
     def on_cleaning_progress(self, step: str, percentage: float, message: str = "") -> None:
         """Registra un evento de progreso de curación."""
@@ -86,31 +75,24 @@ class CatalogStateMachine:
         with self._lock:
             self._state.curation_completed = True
             self._state.progress = 100
-            self._state.detail = "Curación de datos finalizada"
+            if self._state.recommender_ready:
+                self._state.phase = SystemPhase.READY
+                self._state.detail = "Recomendador e índices listos. Sistema operativo"
+            else:
+                self._state.detail = "Curación de datos finalizada"
             self._state.updated_at = datetime.now(UTC)
 
     def on_data_ready(self, dataset_version: str | None = None) -> None:
         """Registra la señal de datos listos en base de datos."""
         with self._lock:
-            self._state.curation_completed = True
-            self._state.progress = 100
-
-            if not self.recommender_required:
-                self._state.phase = SystemPhase.READY
-                self._state.recommender_ready = True
-                self._state.detail = "Datos e índices preparados. Plataforma en estado operativo"
-            else:
-                if PHASE_ORDER[self._state.phase] < PHASE_ORDER[SystemPhase.INDEXING]:
-                    self._state.phase = SystemPhase.INDEXING
-                    self._state.detail = "Datos listos. Indexando modelo de recomendaciones"
-
-            self._state.updated_at = datetime.now(UTC)
+            self._apply_curation_ready()
 
     def on_recommender_ready(self) -> None:
         """Registra la señal de que el recomendador está operativo."""
         with self._lock:
             self._state.recommender_ready = True
-            self._state.phase = SystemPhase.READY
-            self._state.progress = 100
-            self._state.detail = "Recomendador e índices listos. Sistema operativo"
+            if self._state.curation_completed:
+                self._state.phase = SystemPhase.READY
+                self._state.progress = 100
+                self._state.detail = "Recomendador e índices listos. Sistema operativo"
             self._state.updated_at = datetime.now(UTC)
