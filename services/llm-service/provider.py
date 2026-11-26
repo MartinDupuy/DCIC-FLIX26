@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import random
 from typing import Any
 
@@ -24,6 +25,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 DEFAULT_LLM_MODEL = "gemini-2.5-flash"
+DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 class GeminiProvider:
@@ -38,6 +40,7 @@ class GeminiProvider:
         connect_timeout: float = 10.0,
         max_retries: int = 3,
         base_delay: float = 2.0,
+        max_concurrency: int = DEFAULT_LLM_CONCURRENCY,
     ):
         self.api_key = api_key.strip() if api_key else None
         chosen_model = model.strip() if model else DEFAULT_LLM_MODEL
@@ -46,6 +49,8 @@ class GeminiProvider:
         self.timeout = httpx.Timeout(timeout, connect=connect_timeout)
         self.max_retries = max_retries
         self.base_delay = base_delay
+        self.max_concurrency = max(1, max_concurrency)
+        self._semaphore = asyncio.Semaphore(self.max_concurrency)
 
     def _calculate_backoff(self, attempt: int) -> float:
         """Calcula el tiempo de espera exponencial con jitter."""
@@ -108,7 +113,8 @@ class GeminiProvider:
                         f"Invocando Gemini API para lote {batch_id} "
                         f"(intento {attempt}/{self.max_retries})"
                     )
-                    resp = await client.post(url, json=payload, headers=headers)
+                    async with self._semaphore:
+                        resp = await client.post(url, json=payload, headers=headers)
 
                     # 200 OK: Respuesta exitosa
                     if resp.status_code == 200:
@@ -311,7 +317,8 @@ class GeminiProvider:
                     logger.debug(
                         f"Invocando Gemini API complete (intento {attempt}/{self.max_retries})"
                     )
-                    resp = await client.post(url, json=payload, headers=headers)
+                    async with self._semaphore:
+                        resp = await client.post(url, json=payload, headers=headers)
 
                     if resp.status_code == 200:
                         body: dict[str, Any] = resp.json()

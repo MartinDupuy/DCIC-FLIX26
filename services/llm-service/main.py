@@ -43,6 +43,7 @@ RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
 LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
 LLM_API_KEY = os.getenv("LLM_API_KEY")
+LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 @asynccontextmanager
@@ -64,14 +65,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # 2. Inicializar GeminiProvider, Translator, CatalogClient, ChatOrchestrator y LlmConsumer
     api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-    provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+    provider = GeminiProvider(
+        api_key=api_key_clean,
+        model=LLM_MODEL,
+        max_concurrency=LLM_CONCURRENCY,
+    )
     translator = Translator(provider=provider)
     catalog_client = CatalogClient()
     chat_orchestrator = ChatOrchestrator(
         provider=provider,
         catalog_client=catalog_client,
     )
-    consumer = LlmConsumer(connection_url=amqp_url, provider=provider)
+    consumer = LlmConsumer(
+        connection_url=amqp_url,
+        provider=provider,
+        prefetch_count=LLM_CONCURRENCY,
+    )
 
     app.state.consumer = consumer
     app.state.provider = provider

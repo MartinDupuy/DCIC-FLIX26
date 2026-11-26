@@ -271,3 +271,85 @@ def test_consumer_publish_failure_triggers_nack_requeue(
     assert incoming.nacked is True
     assert incoming.nack_requeue is True
     assert incoming.acked is False
+
+
+@pytest.mark.anyio
+async def test_consumer_concurrent_processing_bounds_concurrency_and_preserves_event_id() -> None:
+    active = 0
+    max_active = 0
+
+    async def fake_generate(reviews: list[ReviewForImputation], batch_id: str) -> tuple[Any, None]:
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.03)
+        active -= 1
+        return (
+            LlmImputationResponsePayload(
+                batch_id=batch_id,
+                results=[
+                    ImputedRating(review_id=r.review_id, rating=4, justification="Sólido")
+                    for r in reviews
+                ],
+            ),
+            None,
+        )
+
+    provider = GeminiProvider(api_key="test_key", max_concurrency=3)
+    provider.generate_ratings = fake_generate  # type: ignore[method-assign]
+    consumer = LlmConsumer(connection_url="amqp://test", provider=provider, prefetch_count=3)
+    exchange = FakeExchange()
+    consumer.exchange = exchange  # type: ignore[assignment]
+
+    messages: list[FakeIncomingMessage] = []
+    expected_corrs: dict[str, str] = {}
+    for i in range(5):
+        req = LlmImputationRequest(
+            payload=LlmImputationRequestPayload(
+                batch_id=f"batch_{i}",
+                reviews=[ReviewForImputation(review_id=f"r_{i}", review_text="Buen film")],
+            )
+        )
+        expected_corrs[f"batch_{i}"] = f"corr_{i}"
+        messages.append(
+            FakeIncomingMessage(
+                body=req.model_dump_json().encode("utf-8"),
+                correlation_id=f"corr_{i}",
+            )
+        )
+
+    class FakeQueueIterator:
+        async def __aenter__(self) -> "FakeQueueIterator":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        def __aiter__(self) -> "FakeQueueIterator":
+            self._idx = 0
+            return self
+
+        async def __anext__(self) -> FakeIncomingMessage:
+            if self._idx >= len(messages):
+                raise StopAsyncIteration
+            msg = messages[self._idx]
+            self._idx += 1
+            return msg
+
+    class FakeQueue:
+        def iterator(self) -> FakeQueueIterator:
+            return FakeQueueIterator()
+
+    consumer.is_connected = True
+    consumer.queue = FakeQueue()  # type: ignore[assignment]
+    consumer.close = AsyncMock()  # type: ignore[method-assign]
+
+    await consumer.run()
+
+    assert 1 < max_active <= 3
+    assert all(m.acked for m in messages)
+    assert len(exchange.published_messages) == 5
+    for pub_msg, routing_key in exchange.published_messages:
+        assert routing_key == QUEUE_LLM_RESPONSES
+        parsed = LlmImputationResponse.model_validate_json(pub_msg.body.decode("utf-8"))
+        assert pub_msg.correlation_id == expected_corrs[parsed.payload.batch_id]
