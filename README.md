@@ -106,6 +106,7 @@ Fallos típicos y cómo resolverlos:
 ## 📌 Alcance Real del Sistema
 
 - **Cubierto en esta entrega:** Orquestación completa en un único comando (`docker compose up --build`), aislamiento de redes (`edge`, `backend`, `messaging`, `data`, `egress`) y secretos por servicio, pipeline de curación idempotente de 6 fases con auditoría antes/después en `/audit`, catálogo con búsqueda y filtros, recomendaciones basadas en contenido (estrategia A+) y películas similares con latencia `p99 < 10 ms`, valoraciones asíncronas vía RabbitMQ e integración opcional con Google Gemini (imputación semántica, traducción y chat) con degradación elegante sin clave.
+- **Regla de deduplicación (`cleaning-agent`):** Agrupa por `(título normalizado, año)` y subagrupa por sinopsis; cuando falta sinopsis, solo fusiona si coincide `imdb.id` o el conjunto normalizado de `directors` (conservando sin fusionar los casos ambiguos; `689` duplicadas purgadas sobre el dataset provisto).
 - **Límites conocidos:** Las nuevas reseñas enviadas en sesión se reflejan en recomendaciones tras un nuevo ciclo de curación/reindexado; PureSVD se mantiene como experimento offline (`--svd-grid`) con peso `0.0` en producción dada la ausencia de señal de preferencias en el dataset provisto.
 
 ### Evidencia de Arranque y Tolerancia a Fallos
