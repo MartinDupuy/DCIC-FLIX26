@@ -106,6 +106,48 @@ class CleaningPipeline:
     async def _fetch_all_reviews(self) -> list[dict[str, Any]]:
         return await asyncio.to_thread(self._fetch_all_reviews_sync)
 
+    def _fetch_existing_imputation_decisions_sync(self) -> dict[str, int | float | None]:
+        """Recupera decisiones previas de imputación desde audit_log para reanudar fase 6."""
+        decisions: dict[str, int | float | None] = {}
+        get_details = getattr(self.reader, "get_audit_details", None)
+        if not callable(get_details):
+            return decisions
+
+        for anomaly_val in (
+            AnomalyType.IMPUTED_RATING.value,
+            AnomalyType.UNRESOLVABLE_RATING.value,
+        ):
+            cursor: str | None = None
+            while True:
+                q_params: dict[str, Any] = {
+                    "anomaly_type": anomaly_val,
+                    "entity_type": "review",
+                    "limit": MAX_BATCH_SIZE,
+                }
+                if cursor:
+                    q_params["after"] = cursor
+                resp = get_details(query_params=q_params)
+                batch = resp.get("items", []) if isinstance(resp, dict) else []
+                next_cursor = resp.get("next_cursor") if isinstance(resp, dict) else None
+                for item in batch:
+                    if not isinstance(item, dict):
+                        continue
+                    eid = str(item.get("entity_id") or "").strip()
+                    if not eid:
+                        continue
+                    if anomaly_val == AnomalyType.IMPUTED_RATING.value:
+                        after = item.get("after") or {}
+                        rating = after.get("rating") if isinstance(after, dict) else None
+                        if rating is not None:
+                            decisions[eid] = rating
+                    else:
+                        decisions[eid] = None
+                if not next_cursor or not batch:
+                    break
+                cursor = next_cursor
+
+        return decisions
+
     async def run(self) -> dict[str, Any]:
         """Ejecuta el ciclo de vida completo de curación."""
         logger.info("Iniciando verificación de estado de curación...")
@@ -198,6 +240,8 @@ class CleaningPipeline:
                         )
                     )
 
+            if movie_audits:
+                await self._save_audits_in_batches(movie_audits)
             if movie_items:
                 for i in range(0, len(movie_items), MAX_BATCH_SIZE):
                     chunk = movie_items[i : i + MAX_BATCH_SIZE]
@@ -205,7 +249,6 @@ class CleaningPipeline:
                         self.writer.bulk_update_movies,
                         BulkUpdateMoviesParams(items=chunk),
                     )
-                await self._save_audits_in_batches(movie_audits)
 
             raw_reviews = await self._fetch_all_reviews()
             review_items: list[BulkUpdateReviewItem] = []
@@ -224,6 +267,8 @@ class CleaningPipeline:
                         )
                     )
 
+            if review_audits:
+                await self._save_audits_in_batches(review_audits)
             if review_items:
                 for i in range(0, len(review_items), MAX_BATCH_SIZE):
                     chunk = review_items[i : i + MAX_BATCH_SIZE]
@@ -231,7 +276,6 @@ class CleaningPipeline:
                         self.writer.bulk_update_reviews,
                         BulkUpdateReviewsParams(items=chunk),
                     )
-                await self._save_audits_in_batches(review_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -255,6 +299,9 @@ class CleaningPipeline:
             current_movies = await self._fetch_all_movies()
             canonical_map, dup_ids, dup_audits = deduplicate_movies(current_movies)
 
+            if dup_audits:
+                await self._save_audits_in_batches(dup_audits)
+
             if canonical_map:
                 mappings = [
                     MovieRepointMapping(old_movie_id=old_id, canonical_movie_id=canon_id)
@@ -273,7 +320,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="movie", ids=chunk_ids),
                     )
-                await self._save_audits_in_batches(dup_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -299,6 +345,9 @@ class CleaningPipeline:
             current_reviews = await self._fetch_all_reviews()
             _, orphan_ids, orphan_audits = find_orphan_reviews(current_reviews, valid_movie_ids)
 
+            if orphan_audits:
+                await self._save_audits_in_batches(orphan_audits)
+
             if orphan_ids:
                 for i in range(0, len(orphan_ids), MAX_BATCH_SIZE):
                     chunk_orphans = orphan_ids[i : i + MAX_BATCH_SIZE]
@@ -306,7 +355,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="review", ids=chunk_orphans),
                     )
-                await self._save_audits_in_batches(orphan_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -349,6 +397,9 @@ class CleaningPipeline:
                         )
                     )
 
+            if trash_audits:
+                await self._save_audits_in_batches(trash_audits)
+
             if trash_ids:
                 for i in range(0, len(trash_ids), MAX_BATCH_SIZE):
                     chunk_trash = trash_ids[i : i + MAX_BATCH_SIZE]
@@ -356,7 +407,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="review", ids=chunk_trash),
                     )
-                await self._save_audits_in_batches(trash_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -382,6 +432,9 @@ class CleaningPipeline:
             valid_reviews = await self._fetch_all_reviews()
             _, collision_ids, collision_audits = resolve_vote_collisions(valid_reviews)
 
+            if collision_audits:
+                await self._save_audits_in_batches(collision_audits)
+
             if collision_ids:
                 for i in range(0, len(collision_ids), MAX_BATCH_SIZE):
                     chunk_cols = collision_ids[i : i + MAX_BATCH_SIZE]
@@ -389,7 +442,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="review", ids=chunk_cols),
                     )
-                await self._save_audits_in_batches(collision_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -420,70 +472,101 @@ class CleaningPipeline:
             ]
 
             if pending_imputation:
-                all_movies = await self._fetch_all_movies()
-                movie_titles_map = {
-                    str(m.get("_id") or m.get("id")): m.get("title") for m in all_movies
-                }
+                existing_decisions = await asyncio.to_thread(
+                    self._fetch_existing_imputation_decisions_sync
+                )
+                already_decided_updates: list[BulkUpdateReviewItem] = []
+                remaining_imputation: list[dict[str, Any]] = []
+
                 for r in pending_imputation:
-                    m_id = str(r.get("movie_id"))
-                    r["movie_title"] = movie_titles_map.get(m_id, "")
-
-                for i in range(0, len(pending_imputation), self.llm_batch_size):
-                    chunk = pending_imputation[i : i + self.llm_batch_size]
-                    imputation_results = await self.orchestrator.impute_batch(chunk)
-
-                    impute_audits: list[AuditEntry] = []
-                    impute_items: list[BulkUpdateReviewItem] = []
-
-                    for rev_id, rating, just, method in imputation_results:
-                        if rating is not None:
-                            desc = (
-                                f"Rating imputado semánticamente por LLM ({method}): {rating}"
-                                if method == "llm"
-                                else (
-                                    f"Rating imputado por clasificador léxico de contingencia "
-                                    f"({method}): {rating}"
-                                )
-                            )
-                            impute_audits.append(
-                                AuditEntry(
-                                    anomaly_type=AnomalyType.IMPUTED_RATING,
-                                    entity_type="review",
-                                    entity_id=rev_id,
-                                    description=desc,
-                                    before={"rating": None},
-                                    after={"rating": rating},
-                                    llm_justification=just,
-                                    imputation_method=method,
-                                )
-                            )
-                            impute_items.append(
+                    rev_id = str(r.get("_id") or r.get("id"))
+                    if rev_id in existing_decisions:
+                        decided_rating = existing_decisions[rev_id]
+                        if decided_rating is not None:
+                            already_decided_updates.append(
                                 BulkUpdateReviewItem(
                                     id=rev_id,
-                                    set=ReviewUpdateFields(rating=rating),
+                                    set=ReviewUpdateFields(rating=decided_rating),
                                 )
                             )
-                        else:
-                            impute_audits.append(
-                                AuditEntry(
-                                    anomaly_type=AnomalyType.UNRESOLVABLE_RATING,
-                                    entity_type="review",
-                                    entity_id=rev_id,
-                                    description="Reseña con rating no resoluble tras evaluación",
-                                    before={"rating": None},
-                                    after={"rating": None},
-                                    llm_justification=just,
-                                    imputation_method=method,
-                                )
-                            )
+                    else:
+                        remaining_imputation.append(r)
 
-                    if impute_items:
+                if already_decided_updates:
+                    for i in range(0, len(already_decided_updates), MAX_BATCH_SIZE):
+                        chunk_upd = already_decided_updates[i : i + MAX_BATCH_SIZE]
                         await asyncio.to_thread(
                             self.writer.bulk_update_reviews,
-                            BulkUpdateReviewsParams(items=impute_items),
+                            BulkUpdateReviewsParams(items=chunk_upd),
                         )
-                    if impute_audits:
-                        await self._save_audits_in_batches(impute_audits)
+
+                if remaining_imputation:
+                    all_movies = await self._fetch_all_movies()
+                    movie_titles_map = {
+                        str(m.get("_id") or m.get("id")): m.get("title") for m in all_movies
+                    }
+                    for r in remaining_imputation:
+                        m_id = str(r.get("movie_id"))
+                        r["movie_title"] = movie_titles_map.get(m_id, "")
+
+                    for i in range(0, len(remaining_imputation), self.llm_batch_size):
+                        chunk = remaining_imputation[i : i + self.llm_batch_size]
+                        imputation_results = await self.orchestrator.impute_batch(chunk)
+
+                        impute_audits: list[AuditEntry] = []
+                        impute_items: list[BulkUpdateReviewItem] = []
+
+                        for rev_id, rating, just, method in imputation_results:
+                            if rating is not None:
+                                desc = (
+                                    f"Rating imputado semánticamente por LLM ({method}): {rating}"
+                                    if method == "llm"
+                                    else (
+                                        f"Rating imputado por clasificador léxico de contingencia "
+                                        f"({method}): {rating}"
+                                    )
+                                )
+                                impute_audits.append(
+                                    AuditEntry(
+                                        anomaly_type=AnomalyType.IMPUTED_RATING,
+                                        entity_type="review",
+                                        entity_id=rev_id,
+                                        description=desc,
+                                        before={"rating": None},
+                                        after={"rating": rating},
+                                        llm_justification=just,
+                                        imputation_method=method,
+                                    )
+                                )
+                                impute_items.append(
+                                    BulkUpdateReviewItem(
+                                        id=rev_id,
+                                        set=ReviewUpdateFields(rating=rating),
+                                    )
+                                )
+                            else:
+                                impute_audits.append(
+                                    AuditEntry(
+                                        anomaly_type=AnomalyType.UNRESOLVABLE_RATING,
+                                        entity_type="review",
+                                        entity_id=rev_id,
+                                        description=(
+                                        "Reseña con rating no resoluble tras evaluación"
+                                    ),
+                                        before={"rating": None},
+                                        after={"rating": None},
+                                        llm_justification=just,
+                                        imputation_method=method,
+                                    )
+                                )
+
+                        if impute_audits:
+                            await self._save_audits_in_batches(impute_audits)
+                        if impute_items:
+                            await asyncio.to_thread(
+                                self.writer.bulk_update_reviews,
+                                BulkUpdateReviewsParams(items=impute_items),
+                            )
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,

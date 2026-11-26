@@ -293,6 +293,11 @@ Medido mediante `scripts/measure_recommender_latency.py` contra el puerto públi
 - **Estados de Transición:** `waiting` $\rightarrow$ `building` $\rightarrow$ `ready` (o `failed` con reintentos acotados y backoff exponencial).
 - **Warm Start en Memoria (P12):** En un segundo arranque con la base ya curada, el sistema transita brevemente por `indexing` mientras reconstruye todos los índices (contenido, vecinos, popularidad, SVD y recomendaciones personalizadas para 2.002 usuarios), alcanzando `ready` en **~8.4–9.5 segundos** (medido de punta a punta con `scripts/smoke_status_flow.py --observe` en **9.48 s**) con un consumo de memoria inferior a 200 MiB.
 - **Reinicio Aislado del Recomendador:** La máquina de estados del catálogo es estrictamente monótona (`ready` no retrocede). Si `recommender-service` se reinicia de forma aislada con el sistema ya operativo, responderá temporalmente `503 recommender_not_ready` durante ~8–9 s mientras reconstruye los índices en memoria.
+- **Tolerancia a Caídas y Consistencia de Auditoría (`cleaning-agent`):**
+  - El pipeline ejecuta **auditar primero y escribir después** en todas las fases (1 a 6), persiste un *checkpoint* por fase en `curation_state.phase` y utiliza inserciones idempotentes (`$setOnInsert` sobre `(entity_type, entity_id, anomaly_type)`) en `audit_log`.
+  - Si el agente se reinicia a mitad de una fase, la reanudación repite la fase sobre datos aún intactos (o aplica las mutaciones faltantes) sin perder el estado *"antes"* ni duplicar registros de auditoría.
+  - En la **fase 6** (imputación semántica), antes de invocar al LLM consulta las auditorías `imputed_rating` y `unresolvable_rating` ya existentes para aplicar directamente el rating auditado y evitar divergencias o llamadas redundantes.
+  - *Limitación conocida:* si la curación fuera abortada definitivamente sin reiniciar, `audit_log` podría conservar entradas de la última fase incompleta aún no aplicadas sobre los documentos; en operación normal (`restart: unless-stopped`), el reinicio automático completa la escritura y sana el estado.
 - **Desbloqueo Reactivo en Frontend:** La interfaz muestra el banner de progreso durante `cleaning` e `indexing` y desbloquea las secciones de recomendación en tiempo real mediante el sondeo de `/api/status` (`recommender_ready: true`).
 
 ### 9. Límites Conocidos y Posibles Mejoras
