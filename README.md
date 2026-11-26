@@ -108,6 +108,17 @@ Fallos típicos y cómo resolverlos:
 - **Cubierto en esta entrega:** Orquestación completa en un único comando (`docker compose up --build`), aislamiento de redes (`edge`, `backend`, `messaging`, `data`, `egress`) y secretos por servicio, pipeline de curación idempotente de 6 fases con auditoría antes/después en `/audit`, catálogo con búsqueda y filtros, recomendaciones basadas en contenido (estrategia A+) y películas similares con latencia `p99 < 10 ms`, valoraciones asíncronas vía RabbitMQ e integración opcional con Google Gemini (imputación semántica, traducción y chat) con degradación elegante sin clave.
 - **Límites conocidos:** Las nuevas reseñas enviadas en sesión se reflejan en recomendaciones tras un nuevo ciclo de curación/reindexado; PureSVD se mantiene como experimento offline (`--svd-grid`) con peso `0.0` en producción dada la ausencia de señal de preferencias en el dataset provisto.
 
+### Evidencia de Arranque y Tolerancia a Fallos
+
+Las corridas completas de arranque en frío (con y sin `LLM_API_KEY`), segundo arranque, pruebas de caídas, higiene de entrega y entorno de medición están registradas en [docs/evidencia/arranque.md](docs/evidencia/arranque.md):
+
+| Corrida | Escenario | Tiempo medido | Resultado |
+| :--- | :--- | :---: | :--- |
+| **A** | Arranque en frío sin `.env` (fallback) | **56.34 s** (`up --build -d` + `--observe`) | Aprobada con hallazgo de sincronización `ready` |
+| **B** | Arranque en frío con `LLM_API_KEY` | **811.53 s** de curación (`2.130` imputaciones LLM) | Aprobada (`chat` 6/6, `translate` OK, sin clave en bundle) |
+| **C** | Segundo arranque (volúmenes preservados) | **29.28 s** totales (`9.69 s` indexación en memoria) | Aprobada (sin re-limpieza, `19.153` películas) |
+| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `108.48 s` / reconciliación `0.00 s` | Aprobada |
+
 ---
 
 ## 🔍 Verificación automatizada de redes y aislamiento
