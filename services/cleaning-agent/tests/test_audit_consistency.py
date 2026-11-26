@@ -1,6 +1,10 @@
 """Pruebas unitarias para scripts/smoke_cleaning_pipeline.py (validación de consistencia)."""
 
-from scripts.smoke_cleaning_pipeline import validate_audit_consistency
+from scripts.smoke_cleaning_pipeline import (
+    extract_imputation_counts,
+    validate_audit_consistency,
+    validate_llm_provenance,
+)
 
 
 def test_validate_audit_consistency_success():
@@ -62,3 +66,38 @@ def test_validate_audit_consistency_detects_false_positives():
     assert any("duplicate_movie esperado exactamente 689" in e for e in errors)
     assert any("trash_review esperado >= 1491" in e for e in errors)
     assert any("Total películas sobrevivientes esperado 19153" in e for e in errors)
+
+
+def test_validate_llm_provenance_all_llm():
+    summary = {
+        "breakdown": [
+            {"anomaly_type": "imputed_rating", "imputation_method": "llm", "count": 900},
+            {"anomaly_type": "unresolvable_rating", "imputation_method": "llm", "count": 50},
+        ]
+    }
+    assert extract_imputation_counts(summary) == {"llm": 900, "fallback": 0, "unresolvable": 50}
+    assert validate_llm_provenance(summary, require_llm=True) == []
+
+
+def test_validate_llm_provenance_mixed_llm_and_fallback():
+    summary = {
+        "breakdown": [
+            {"anomaly_type": "imputed_rating", "imputation_method": "llm", "count": 500},
+            {"anomaly_type": "imputed_rating", "imputation_method": "fallback", "count": 430},
+        ]
+    }
+    assert validate_llm_provenance(summary, require_llm=True) == []
+
+
+def test_validate_llm_provenance_only_fallback_and_unresolvable():
+    summary = {
+        "breakdown": [
+            {"anomaly_type": "imputed_rating", "imputation_method": "fallback", "count": 930},
+            {"anomaly_type": "unresolvable_rating", "imputation_method": "llm", "count": 1200},
+        ]
+    }
+    assert validate_llm_provenance(summary, require_llm=False) == []
+    violations = validate_llm_provenance(summary, require_llm=True)
+    assert len(violations) == 1
+    assert "llm=0" in violations[0]
+

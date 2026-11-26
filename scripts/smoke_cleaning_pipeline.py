@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""scripts/test_cleaning_pipeline.py.
+"""scripts/smoke_cleaning_pipeline.py.
 
 Script de prueba de integración para validar el pipeline completo de curación
-de cleaning-agent en Docker, verificando:
+de cleaning-agent en Docker o vía API Gateway, verificando:
 1. Health y conectividad del servicio cleaning-agent.
 2. Cold start: ejecución del pipeline de 7 fases, estado completed=True,
    persistencia de auditoría y métricas macro.
 3. Warm start: segundo arranque detecta completed=True sin re-saneamiento.
+4. Modo --require-llm: exige imputaciones reales con método 'llm' e imprime
+   conteos y 3 justificaciones de ejemplo en formato Markdown.
 """
 
+import argparse
 import json
 import os
 import sys
@@ -104,6 +107,41 @@ def validate_audit_consistency(
     return errors
 
 
+def extract_imputation_counts(audit_summary: dict[str, Any]) -> dict[str, int]:
+    """Extrae conteos de imputación por método sin mezclar unresolvable_rating."""
+    counts = {"llm": 0, "fallback": 0, "unresolvable": 0}
+    breakdown = audit_summary.get("breakdown")
+    if isinstance(breakdown, list):
+        for item in breakdown:
+            if not isinstance(item, dict):
+                continue
+            anom = item.get("anomaly_type")
+            method = item.get("imputation_method")
+            count = int(item.get("count") or 0)
+            if anom == "unresolvable_rating":
+                counts["unresolvable"] += count
+            elif anom == "imputed_rating":
+                if method == "llm":
+                    counts["llm"] += count
+                elif method == "fallback":
+                    counts["fallback"] += count
+    return counts
+
+
+def validate_llm_provenance(
+    audit_summary: dict[str, Any], require_llm: bool = False
+) -> list[str]:
+    """Valida la procedencia de imputaciones; exige método 'llm' si require_llm=True."""
+    counts = extract_imputation_counts(audit_summary)
+    violations: list[str] = []
+    if require_llm and counts["llm"] == 0:
+        violations.append(
+            "Se requiere al menos una imputación con método 'llm' "
+            f"(llm=0, fallback={counts['fallback']}, unresolvable={counts['unresolvable']})"
+        )
+    return violations
+
+
 def check_service_health(host: str = "cleaning-agent", port: int = 8000) -> dict[str, Any] | None:
     """Consulta el endpoint /health de un servicio."""
     url = f"http://{host}:{port}/health"
@@ -124,9 +162,74 @@ def check_service_health(host: str = "cleaning-agent", port: int = 8000) -> dict
         return None
 
 
-def run_pipeline_integration_test() -> int:
+def _fetch_gateway_json(url: str) -> dict[str, Any]:
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _print_llm_evidence(
+    audit_summary: dict[str, Any],
+    details_items: list[dict[str, Any]],
+) -> None:
+    counts = extract_imputation_counts(audit_summary)
+    print("\n### Evidencia de Imputación de Calificaciones (Markdown)")
+    print(f"- **Imputadas por LLM (`llm`):** {counts['llm']}")
+    print(f"- **Imputadas por contingencia (`fallback`):** {counts['fallback']}")
+    print(f"- **No resolubles (`unresolvable_rating`):** {counts['unresolvable']}")
+    if counts["fallback"] > 0 and counts["llm"] > 0:
+        print(
+            "[INFO] Se registraron imputaciones de respaldo junto con las del LLM "
+            "(fallback parcial)."
+        )
+
+    llm_samples = [
+        item
+        for item in details_items
+        if item.get("anomaly_type") == "imputed_rating"
+        and item.get("imputation_method") == "llm"
+    ][:3]
+    if llm_samples:
+        print("\n#### Ejemplos de justificaciones del LLM")
+        for idx, item in enumerate(llm_samples, start=1):
+            after = item.get("after") or {}
+            rating = after.get("rating") if isinstance(after, dict) else None
+            just = item.get("llm_justification") or "(sin justificación)"
+            print(f"{idx}. `review={item.get('entity_id')}` -> rating `{rating}`: {just}")
+
+
+def run_pipeline_integration_test(
+    require_llm: bool = False,
+    gateway_url: str | None = None,
+) -> int:
     cleaning_host = os.getenv("CLEANING_AGENT_HOST", "cleaning-agent")
     reader_host = os.getenv("DATA_READER_HOST", "data-reader")
+
+    try:
+        token = load_secret("cleaning_agent_token")
+    except (FileNotFoundError, OSError):
+        token = ""
+
+    use_gateway = bool(gateway_url or not token)
+    gw = (gateway_url or os.getenv("GATEWAY_URL", "http://localhost:8080/api")).rstrip("/")
+
+    if use_gateway:
+        print(f"[*] Modo host/gateway ({gw})...")
+        audit_summary = _fetch_gateway_json(f"{gw}/audit/summary")
+        details_resp = _fetch_gateway_json(
+            f"{gw}/audit/details?anomaly_type=imputed_rating&limit=20"
+        )
+        details_items = details_resp.get("items", []) if isinstance(details_resp, dict) else []
+        _print_llm_evidence(audit_summary, details_items)
+
+        provenance_errors = validate_llm_provenance(audit_summary, require_llm=require_llm)
+        if provenance_errors:
+            for err in provenance_errors:
+                print(f"[FAIL] {err}")
+            return 1
+
+        print("\n[SUCCESS] Evidencia de auditoría y procedencia LLM verificada.")
+        return 0
 
     print("=================================================================")
     print(" 1. Verificando /health de cleaning-agent")
@@ -139,11 +242,6 @@ def run_pipeline_integration_test() -> int:
     print("\n=================================================================")
     print(" 2. Verificando estado de curación en data-reader")
     print("=================================================================")
-    try:
-        token = load_secret("cleaning_agent_token")
-    except (FileNotFoundError, OSError):
-        token = ""
-
     reader = DataReaderClient(base_url=f"http://{reader_host}:8000", token=token, timeout=10.0)
 
     # Esperar a que el pipeline finalice si aún está corriendo
@@ -178,6 +276,18 @@ def run_pipeline_integration_test() -> int:
     print(f"    - by_entity: {audit_summary.get('by_entity')}")
     print(f"    - unresolvable_reviews_count: {audit_summary.get('unresolvable_reviews_count')}")
 
+    details_resp = reader.get_audit_details(
+        query_params={"anomaly_type": "imputed_rating", "limit": 20}
+    )
+    details_items = details_resp.get("items", []) if isinstance(details_resp, dict) else []
+    _print_llm_evidence(audit_summary, details_items)
+
+    provenance_errors = validate_llm_provenance(audit_summary, require_llm=require_llm)
+    if provenance_errors:
+        for err in provenance_errors:
+            print(f"[FAIL] {err}")
+        return 1
+
     print("\n=================================================================")
     print(" 4. Validación de integridad del catálogo curado y consistencia")
     print("=================================================================")
@@ -207,4 +317,21 @@ def run_pipeline_integration_test() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run_pipeline_integration_test())
+    parser = argparse.ArgumentParser(description="Validación del pipeline de curación y LLM")
+    parser.add_argument(
+        "--require-llm",
+        action="store_true",
+        help="Falla si no hay imputaciones reales con método 'llm'",
+    )
+    parser.add_argument(
+        "--gateway-url",
+        default=None,
+        help="URL base del API Gateway (ej. http://localhost:8080/api)",
+    )
+    args = parser.parse_args()
+    sys.exit(
+        run_pipeline_integration_test(
+            require_llm=args.require_llm,
+            gateway_url=args.gateway_url,
+        )
+    )
