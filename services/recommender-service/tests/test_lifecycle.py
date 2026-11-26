@@ -83,7 +83,7 @@ async def test_consumer_event_dispatch() -> None:
 
 
 @pytest.mark.anyio
-async def test_consumer_cleaning_done_dispatch() -> None:
+async def test_consumer_cleaning_done_ignored() -> None:
     mock_state = MagicMock()
     mock_state.trigger_indexing = MagicMock(return_value=asyncio.sleep(0))
     consumer = RecommenderLifecycleConsumer(state=mock_state, amqp_url="amqp://dummy")
@@ -99,10 +99,7 @@ async def test_consumer_cleaning_done_dispatch() -> None:
 
     await consumer.process_event(RK_CLEANING_DONE, event_data)
     await asyncio.sleep(0.01)
-    mock_state.trigger_indexing.assert_called_once_with(
-        trigger_source=f"event:{RK_CLEANING_DONE}",
-        data_version=None,
-    )
+    mock_state.trigger_indexing.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -215,4 +212,28 @@ async def test_svd_fitted_when_w_svd_is_positive() -> None:
     assert success is True
     mock_fit.assert_called_once()
     assert state.svd_model is not None
+
+
+@pytest.mark.anyio
+async def test_no_double_indexing_on_cleaning_done_and_data_ready() -> None:
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader)
+    consumer = RecommenderLifecycleConsumer(state=state, amqp_url="amqp://dummy")
+
+    await consumer.process_event(
+        RK_CLEANING_DONE,
+        {
+            "event_type": RK_CLEANING_DONE,
+            "payload": {"total_movies_cleaned": 1, "total_reviews_cleaned": 1, "duration_s": 0.1},
+        },
+    )
+    await consumer.process_event(
+        RK_DATA_READY,
+        {
+            "event_type": RK_DATA_READY,
+            "payload": {"total_movies": 1, "total_reviews": 1},
+        },
+    )
+
+    assert dummy_loader.calls == 1
 

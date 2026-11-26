@@ -8,7 +8,6 @@ import aio_pika
 from flix_common.logger import setup_logger
 from flix_common.messaging import (
     QUEUE_LIFECYCLE_RECOMMENDER,
-    RK_CLEANING_DONE,
     RK_DATA_READY,
 )
 from flix_common.secrets import load_secret_optional
@@ -63,7 +62,7 @@ class RecommenderLifecycleConsumer:
         event_type = data.get("event_type") or routing_key
         logger.info(f"Evento recibido en lifecycle.recommender: '{event_type}'")
 
-        if event_type in (RK_DATA_READY, RK_CLEANING_DONE):
+        if event_type == RK_DATA_READY:
             data_version = data.get("payload", {}).get("data_version")
             await self.state.trigger_indexing(
                 trigger_source=f"event:{event_type}",

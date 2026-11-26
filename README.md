@@ -114,10 +114,10 @@ Las corridas completas de arranque en frío (con y sin `LLM_API_KEY`), segundo a
 
 | Corrida | Escenario | Tiempo medido | Resultado |
 | :--- | :--- | :---: | :--- |
-| **A** | Arranque en frío sin `.env` (fallback) | **56.34 s** (`up --build -d` + `--observe`) | Aprobada con hallazgo de sincronización `ready` |
-| **B** | Arranque en frío con `LLM_API_KEY` | **811.53 s** de curación (`2.130` imputaciones LLM) | Aprobada (`chat` 6/6, `translate` OK, sin clave en bundle) |
-| **C** | Segundo arranque (volúmenes preservados) | **29.28 s** totales (`9.69 s` indexación en memoria) | Aprobada (sin re-limpieza, `19.153` películas) |
-| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `108.48 s` / reconciliación `0.00 s` | Aprobada |
+| **A** | Arranque en frío sin `.env` (fallback) | **61.76 s** (`up --build -d` + `--observe`; `ready` en `15.43 s`, indexación única `10.65 s`) | Aprobada (0 violaciones, `HTTP 200` al primer `ready`) |
+| **B** | Arranque en frío con `LLM_API_KEY` | **811.53 s** de curación (`2.130` imputaciones LLM) | Aprobada (`smoke_chat_flow` 6/6, `smoke_translation_flow` OK, sin clave en bundle) |
+| **C** | Segundo arranque (volúmenes preservados) | **29.84 s** totales (`9.69 s` indexación en memoria) | Aprobada (sin re-limpieza, `19.153` películas) |
+| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `108.48 s` / reconciliación `0.53 s` | Aprobada |
 
 ---
 
@@ -341,7 +341,7 @@ Medido mediante `scripts/measure_recommender_latency.py` contra el puerto públi
   1. `cleaning` (`recommender_ready: false`): curación inicial de datos en curso. Se bloquean las recomendaciones y la emisión de valoraciones/reseñas.
   2. `indexing` (`recommender_ready: false`): curación completada (`progress: 100`), esperando que `recommender-service` termine de construir sus índices en memoria. Siguen bloqueadas las recomendaciones y las valoraciones hasta confirmar la operatividad del recomendador.
   3. `ready` (`recommender_ready: true`): índices operativos; el frontend desbloquea automáticamente las recomendaciones y el formulario de valoraciones sin recargar la página.
-- **Consumo de Eventos y Sonda de Reconciliación:** El recomendador escucha `lifecycle.cleaning.done` y `lifecycle.data.ready` en RabbitMQ (`lifecycle.recommender`) y al finalizar el indexado publica `lifecycle.recommender.ready`. Además, `catalog-service` sondea periódicamente `/health` del recomendador mientras permanece en `indexing` para reconciliar `ready` ante reinicios aislados del catálogo.
+- **Consumo de Eventos y Sonda de Reconciliación:** El recomendador escucha `lifecycle.data.ready` en RabbitMQ (`lifecycle.recommender`) y al finalizar el indexado publica `lifecycle.recommender.ready`. Además, `catalog-service` sondea periódicamente `/health` del recomendador mientras permanece en `indexing` para reconciliar `ready` ante reinicios aislados del catálogo.
 - **Estados de Transición:** `waiting` $\rightarrow$ `building` $\rightarrow$ `ready` (o `failed` con reintentos acotados y backoff exponencial).
 - **Warm Start en Memoria (P12):** En un segundo arranque con la base ya curada, el sistema transita brevemente por `indexing` mientras reconstruye los índices activos (contenido, vecinos, popularidad y recomendaciones personalizadas para 2.002 usuarios, omitiendo PureSVD cuando $w_{\text{svd}} = 0$), alcanzando `ready` en **~9.13 segundos** (medido en logs de `recommender-service` tras omitir PureSVD, que antes insumía `0.05–0.06 s` sobre un total de `8.63–8.95 s`, ya que el costo dominante corresponde al índice de contenido y la precomputación por usuario; medido de punta a punta con `scripts/smoke_status_flow.py --observe` en **9.48 s**) con un consumo de memoria inferior a 200 MiB.
 - **Reinicio Aislado del Recomendador:** La máquina de estados del catálogo es estrictamente monótona (`ready` no retrocede). Si `recommender-service` se reinicia de forma aislada con el sistema ya operativo, responderá temporalmente `503 recommender_not_ready` durante ~8–9 s mientras reconstruye los índices en memoria.

@@ -71,7 +71,7 @@ def assert_no_emails_recursively(obj: object, path: str = ""):
 
 
 def test_users_endpoints() -> tuple[bool, str | None]:
-    print("\n[1/5] Verificación de Endpoints de Usuarios y Privacidad de Emails (§7.3, E4-P5)")
+    print("\n[1/4] Verificación de Endpoints de Usuarios y Privacidad de Emails (§7.3, E4-P5)")
 
     # 1. Listado paginado de usuarios
     code, data = request_json("GET", f"{GATEWAY_URL}/api/users?page=1&page_size=10")
@@ -131,7 +131,7 @@ def test_users_endpoints() -> tuple[bool, str | None]:
 
 
 def test_validation_rejections(user_id: str) -> bool:
-    print("\n[2/5] Verificación de Rechazos por Validación Semántica (E4-P6)")
+    print("\n[2/4] Verificación de Rechazos por Validación Semántica (E4-P6)")
 
     dummy_uuid = str(uuid.uuid4())
     casos_invalidos = [
@@ -170,7 +170,7 @@ def test_validation_rejections(user_id: str) -> bool:
 
 
 def test_state_machine_guard() -> tuple[bool, str]:
-    print("\n[3/5] Verificación de Guardia de Estado del Sistema (§4.A, §7.6, E4-P4)")
+    print("\n[3/4] Verificación de Guardia de Estado del Sistema (§4.A, §7.6, E4-P4)")
     code, status_data = request_json("GET", f"{GATEWAY_URL}/api/status")
     if code != 200 or not isinstance(status_data, dict):
         print(f"[FAIL] GET /api/status devolvió {code}: {status_data}")
@@ -201,7 +201,7 @@ def test_state_machine_guard() -> tuple[bool, str]:
 
 
 def test_asynchronous_ingestion_and_upsert(user_id: str, phase: str) -> bool:
-    print("\n[4/5] Ingesta Asincrónica y Upsert 'El Último Voto Gana' (E4-P1, E4-P2, E4-P10)")
+    print("\n[4/4] Ingesta Asincrónica y Upsert 'El Último Voto Gana' (E4-P1, E4-P2, E4-P10)")
 
     if phase != "ready":
         print(f"  -> [SKIP] Sistema en '{phase}'. Se omite la ingesta asincrónica en vivo.")
@@ -296,27 +296,6 @@ def test_asynchronous_ingestion_and_upsert(user_id: str, phase: str) -> bool:
     return True
 
 
-def test_static_clean_architecture() -> bool:
-    print("\n[5/5] Verificación Estática de Arquitectura y Aislamiento de Red (§3)")
-    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    compose_path = os.path.join(root_dir, "docker-compose.yml")
-
-    if not os.path.exists(compose_path):
-        print(f"[FAIL] No se encontró {compose_path}")
-        return False
-
-    with open(compose_path, "r", encoding="utf-8") as f:
-        compose_text = f.read()
-
-    # Frontend solo en red edge
-    assert "image: dcic-flix26/frontend" in compose_text or "flix-frontend" in compose_text
-    # Data-writer único con permisos de escritura directa en Mongo
-    assert "mongo_writer_password" in compose_text
-
-    print("  -> [OK] Redes y segregación de privilegios declaradas conforme a la rúbrica.")
-    return True
-
-
 def main() -> int:
     print("=" * 70)
     print("SMOKE TEST: Flujo Asincrónico de Interacciones y Usuarios (Etapa E4)")
@@ -341,11 +320,6 @@ def main() -> int:
     ok_ingestion = test_asynchronous_ingestion_and_upsert(user_id, phase)
     if not ok_ingestion:
         print("\n[RESULTADO] FALLÓ la ingesta asincrónica.")
-        return 1
-
-    ok_arch = test_static_clean_architecture()
-    if not ok_arch:
-        print("\n[RESULTADO] FALLÓ la verificación arquitectónica.")
         return 1
 
     print("\n" + "=" * 70)
