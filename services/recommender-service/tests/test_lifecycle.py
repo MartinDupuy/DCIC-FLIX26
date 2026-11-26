@@ -216,3 +216,31 @@ async def test_svd_fitted_when_w_svd_is_positive() -> None:
     mock_fit.assert_called_once()
     assert state.svd_model is not None
 
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="consumer dispara doble indexación ante cleaning.done y data.ready",
+)
+@pytest.mark.anyio
+async def test_no_double_indexing_on_cleaning_done_and_data_ready() -> None:
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader)
+    consumer = RecommenderLifecycleConsumer(state=state, amqp_url="amqp://dummy")
+
+    await consumer.process_event(
+        RK_CLEANING_DONE,
+        {
+            "event_type": RK_CLEANING_DONE,
+            "payload": {"total_movies_cleaned": 1, "total_reviews_cleaned": 1, "duration_s": 0.1},
+        },
+    )
+    await consumer.process_event(
+        RK_DATA_READY,
+        {
+            "event_type": RK_DATA_READY,
+            "payload": {"total_movies": 1, "total_reviews": 1},
+        },
+    )
+
+    assert dummy_loader.calls == 1
+
