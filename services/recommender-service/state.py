@@ -132,15 +132,21 @@ class RecommenderState:
                     popularity_index = await asyncio.to_thread(PopularityIndex, movies)
                     self.popularity_index = popularity_index
 
-                    # Precálculo del modelo colaborativo PureSVD (Commit 6 / Commit 7)
-                    def _fit_svd() -> SVDCollaborativeModel:
-                        m = SVDCollaborativeModel(
-                            variant="binarized", n_factors=10, random_state=42
-                        )
-                        m.fit(movies, reviews)
-                        return m
+                    # Precálculo condicional del modelo colaborativo PureSVD (Commit 6 / Commit 7)
+                    svd_model: SVDCollaborativeModel | None = None
+                    if self.w_svd > 0.0:
+                        def _fit_svd() -> SVDCollaborativeModel:
+                            m = SVDCollaborativeModel(
+                                variant="binarized", n_factors=10, random_state=42
+                            )
+                            m.fit(movies, reviews)
+                            return m
 
-                    svd_model = await asyncio.to_thread(_fit_svd)
+                        svd_model = await asyncio.to_thread(_fit_svd)
+                    else:
+                        logger.info(
+                            "Omitiendo entrenamiento de PureSVD en arranque (w_svd=0.0)."
+                        )
                     self.svd_model = svd_model
 
                     # Precálculo de recomendaciones personalizadas por usuario con explicaciones

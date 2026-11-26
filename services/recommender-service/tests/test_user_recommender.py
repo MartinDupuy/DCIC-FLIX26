@@ -363,4 +363,29 @@ def test_sanity_user_without_history_gets_popularity_fallback() -> None:
     assert all(r.strategy == "popular" for r in recs)
 
 
+def test_equivalence_without_svd_when_weight_is_zero() -> None:
+    movies = _build_separated_genre_catalog()
+    reviews = [
+        Review(id="r1", user_id="u_eq", movie_id="action_0", rating=5.0),
+        Review(id="r2", user_id="u_eq", movie_id="action_1", rating=4.5),
+        Review(id="r3", user_id="u_other", movie_id="action_0", rating=5.0),
+        Review(id="r4", user_id="u_other", movie_id="comedy_0", rating=5.0),
+    ]
+    content_idx = ContentIndex(movies)
+    pop_idx = PopularityIndex(movies, min_votes=50.0)
+    svd = SVDCollaborativeModel(variant="binarized", n_factors=1, random_state=42)
+    svd.fit(movies, reviews)
+
+    idx_with_svd_zero = UserRecommenderIndex(
+        content_idx, pop_idx, reviews, svd_model=svd, w_svd=0.0, top_n=10
+    )
+    idx_without_svd = UserRecommenderIndex(
+        content_idx, pop_idx, reviews, svd_model=None, w_svd=0.0, top_n=10
+    )
+
+    recs_with_svd = idx_with_svd_zero.get_recommendations_enriched("u_eq", limit=10)
+    recs_without_svd = idx_without_svd.get_recommendations_enriched("u_eq", limit=10)
+    assert recs_without_svd == recs_with_svd
+
+
 
