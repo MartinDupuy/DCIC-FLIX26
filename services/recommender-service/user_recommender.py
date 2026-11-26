@@ -1,5 +1,6 @@
 import time
 from dataclasses import dataclass, field
+from profile import build_user_profile_from_reviews
 from typing import Any
 
 import numpy as np
@@ -15,7 +16,6 @@ from fusion import (
 )
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
-from sklearn.preprocessing import normalize
 from svd_model import SVDCollaborativeModel
 
 logger = setup_logger("recommender-service.user_recommender")
@@ -113,16 +113,16 @@ class UserRecommenderIndex:
         n_movies = matrix.shape[0]
 
         # 1. Agrupar reseñas por usuario (separando matriz de vistas totales)
-        user_history: dict[str, list[tuple[str, float]]] = {}
+        user_review_history: dict[str, list[Review]] = {}
         all_user_seen: dict[str, set[str]] = {}
         user_full_reviews: dict[str, list[Review]] = {}
         for r in self.reviews:
             all_user_seen.setdefault(r.user_id, set()).add(r.movie_id)
             user_full_reviews.setdefault(r.user_id, []).append(r)
             if r.rating is not None and r.movie_id in movie_id_to_idx:
-                user_history.setdefault(r.user_id, []).append((r.movie_id, float(r.rating)))
+                user_review_history.setdefault(r.user_id, []).append(r)
 
-        unique_users = sorted(user_history.keys())
+        unique_users = sorted(user_review_history.keys())
         self.user_count = len(unique_users)
 
         # 2. Procesar perfiles por lotes de usuarios
@@ -135,34 +135,16 @@ class UserRecommenderIndex:
             user_weighted_movies: dict[str, list[tuple[str, float]]] = {}
 
             for uid in batch_uids:
-                history = user_history[uid]
-                ratings = [item[1] for item in history]
-                mean_rating = sum(ratings) / len(ratings)
-
-                # Rating centrado en la media personal, descartando <= 0
-                weighted = [
-                    (mid, r - mean_rating)
-                    for mid, r in history
-                    if (r - mean_rating) > 0.0
-                ]
-
-                # Fallback para usuario con 1 reseña o calificaciones idénticas
-                if not weighted:
-                    weighted = [(mid, 1.0) for mid, r in history if r >= 3.0]
-
+                weighted, profile_vec = build_user_profile_from_reviews(
+                    user_review_history[uid],
+                    matrix,
+                    movie_id_to_idx,
+                )
                 if not weighted:
                     continue
 
                 user_weighted_movies[uid] = weighted
-
-                # Construir vector del perfil sumando vectores de contenido ponderados
-                profile_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-                for mid, w in weighted:
-                    m_idx = movie_id_to_idx[mid]
-                    profile_vec = profile_vec + (matrix[m_idx] * w)
-
-                if profile_vec.nnz > 0:
-                    profile_vec = normalize(profile_vec, norm="l2", copy=False)
+                if profile_vec is not None:
                     profile_rows.append(profile_vec)
                     active_uids.append(uid)
 

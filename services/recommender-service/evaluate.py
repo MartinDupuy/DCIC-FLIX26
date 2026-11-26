@@ -16,6 +16,7 @@ import sys
 import time
 import zlib
 from dataclasses import dataclass
+from profile import build_user_profile_from_reviews
 from typing import Any, Literal
 
 import numpy as np
@@ -24,7 +25,6 @@ from domain import Movie, Review
 from fusion import compute_rrf_single_user
 from popularity import PopularityIndex
 from scipy.sparse import csr_matrix, vstack
-from sklearn.preprocessing import normalize
 from svd_model import SVDCollaborativeModel
 
 DEFAULT_K = 10
@@ -228,32 +228,12 @@ def evaluate_content_model(
         active_indices: list[int] = []
 
         for rel_idx, rec in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
-            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
-
-            # Calificaciones centradas ponderadas por confianza (N2: w_i = 0.5 si imputada)
-            weighted: list[tuple[str, float]] = []
-            for r in rec.train_reviews:
-                diff = float(r.rating or 0.0) - mean_r
-                if diff > 0.0:
-                    conf = 0.5 if r.is_imputed else 1.0
-                    weighted.append((r.movie_id, diff * conf))
-
-            if not weighted:
-                # Fallback para notas uniformes o bajas
-                for r in rec.train_reviews:
-                    if float(r.rating or 0.0) >= 3.0:
-                        conf = 0.5 if r.is_imputed else 1.0
-                        weighted.append((r.movie_id, 1.0 * conf))
-
-            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-            for mid, w in weighted:
-                m_idx = movie_id_to_idx.get(mid)
-                if m_idx is not None:
-                    p_vec = p_vec + (matrix[m_idx] * w)
-
-            if p_vec.nnz > 0:
-                p_vec = normalize(p_vec, norm="l2", copy=False)
+            _, p_vec = build_user_profile_from_reviews(
+                rec.train_reviews,
+                matrix,
+                movie_id_to_idx,
+            )
+            if p_vec is not None:
                 profile_rows.append(p_vec)
                 active_indices.append(rel_idx)
 
@@ -489,30 +469,12 @@ def evaluate_rrf_model(
         active_indices: list[int] = []
 
         for rel_idx, rec in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
-            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
-
-            weighted: list[tuple[str, float]] = []
-            for r in rec.train_reviews:
-                diff = float(r.rating or 0.0) - mean_r
-                if diff > 0.0:
-                    conf = 0.5 if r.is_imputed else 1.0
-                    weighted.append((r.movie_id, diff * conf))
-
-            if not weighted:
-                for r in rec.train_reviews:
-                    if float(r.rating or 0.0) >= 3.0:
-                        conf = 0.5 if r.is_imputed else 1.0
-                        weighted.append((r.movie_id, 1.0 * conf))
-
-            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-            for mid, w in weighted:
-                m_idx = movie_id_to_idx.get(mid)
-                if m_idx is not None:
-                    p_vec = p_vec + (matrix[m_idx] * w)
-
-            if p_vec.nnz > 0:
-                p_vec = normalize(p_vec, norm="l2", copy=False)
+            _, p_vec = build_user_profile_from_reviews(
+                rec.train_reviews,
+                matrix,
+                movie_id_to_idx,
+            )
+            if p_vec is not None:
                 profile_rows.append(p_vec)
                 active_indices.append(rel_idx)
 
@@ -962,30 +924,12 @@ def evaluate_content_svd_fusion(
         active_indices: list[int] = []
 
         for rel_idx, rec in enumerate(batch_slice):
-            ratings = [float(r.rating or 0.0) for r in rec.train_reviews]
-            mean_r = sum(ratings) / len(ratings) if ratings else 0.0
-
-            weighted: list[tuple[str, float]] = []
-            for r in rec.train_reviews:
-                diff = float(r.rating or 0.0) - mean_r
-                if diff > 0.0:
-                    conf = 0.5 if r.is_imputed else 1.0
-                    weighted.append((r.movie_id, diff * conf))
-
-            if not weighted:
-                for r in rec.train_reviews:
-                    if float(r.rating or 0.0) >= 3.0:
-                        conf = 0.5 if r.is_imputed else 1.0
-                        weighted.append((r.movie_id, 1.0 * conf))
-
-            p_vec = csr_matrix((1, matrix.shape[1]), dtype=np.float32)
-            for mid, w in weighted:
-                m_idx = movie_id_to_idx.get(mid)
-                if m_idx is not None:
-                    p_vec = p_vec + (matrix[m_idx] * w)
-
-            if p_vec.nnz > 0:
-                p_vec = normalize(p_vec, norm="l2", copy=False)
+            _, p_vec = build_user_profile_from_reviews(
+                rec.train_reviews,
+                matrix,
+                movie_id_to_idx,
+            )
+            if p_vec is not None:
                 profile_rows.append(p_vec)
                 active_indices.append(rel_idx)
 
