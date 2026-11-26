@@ -104,6 +104,7 @@ class UserReviewPublic(BaseModel):
     comment: str | None = None
     date: Any = None
     movie_title: str | None = None
+    interaction_id: str | None = None
 
 
 class InteractionAcceptedResponse(BaseModel):
@@ -575,6 +576,7 @@ def get_user_reviews(
             rating=r.get("rating"),
             comment=r.get("comment"),
             date=r.get("date"),
+            interaction_id=r.get("interaction_id"),
         )
         for r in raw_items
     ]
