@@ -73,11 +73,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
 
     asyncio.create_task(check_curation_on_startup())
+    recovery_task = asyncio.create_task(recommender_state.supervise_recovery())
 
     try:
         yield
     finally:
         logger.info(f"Apagando {SERVICE_NAME}...")
+        recommender_state.stop_recovery()
+        if not recovery_task.done():
+            recovery_task.cancel()
+            await asyncio.gather(recovery_task, return_exceptions=True)
         consumer.stop()
         if not consumer_task.done():
             consumer_task.cancel()
@@ -124,6 +129,8 @@ def health(response: Response) -> HealthCheckResponse:
             "movies_count": state.movies_count,
             "reviews_count": state.reviews_count,
             "vocab_size": state.content_index.vocab_size if state.content_index else 0,
+            "recovery_attempts": state.recovery_attempts,
+            "last_error": state.last_error,
             "rabbitmq": rabbit_status,
         },
     )

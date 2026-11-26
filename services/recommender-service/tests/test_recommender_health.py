@@ -54,3 +54,21 @@ def test_health_rabbitmq_disconnected() -> None:
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         data = response.json()
         assert data["status"] == "unhealthy"
+
+
+def test_health_failed_state_exposes_recovery_details() -> None:
+    state = RecommenderState()
+    state.status = RecommenderStatus.FAILED
+    state.recovery_attempts = 2
+    state.last_error = "data-reader unreachable"
+
+    rabbit_res = {"status": "connected", "user": "recommender_service"}
+    with patch("main.check_rabbitmq", return_value=rabbit_res), \
+         patch.object(app.state, "recommender_state", state):
+        client = TestClient(app)
+        response = client.get("/health")
+        assert response.status_code == status.HTTP_200_OK
+        details = response.json()["details"]
+        assert details["status"] == "failed"
+        assert details["recovery_attempts"] == 2
+        assert details["last_error"] == "data-reader unreachable"
