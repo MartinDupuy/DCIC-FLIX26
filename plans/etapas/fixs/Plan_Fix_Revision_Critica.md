@@ -141,7 +141,7 @@ Calendario tentativo:
 | FIX-R3 | Corte del LLM (circuit breaker) | Tras 2 lotes consecutivos con timeout, o ante un error no reintentable (`MISSING_API_KEY`, `CLIENT_ERROR`), el resto de la corrida usa el fallback léxico, auditado como `fallback`. Se agrega un presupuesto total de la fase (`LLM_PHASE_BUDGET`) | Un fallback por lote sin corte (47 lotes por el plazo completo cada uno) |
 | FIX-R4 | Reseñas sin señal léxica | `classify_sentiment_lexical` devuelve `None` cuando no hay palabras reconocibles (hoy devuelve 3) y se audita `UNRESOLVABLE_RATING`; esas reseñas quedan sin rating y el recomendador las ignora | Seguir imputando 3 neutral |
 | FIX-R5 | Reanudación y reintento | Checkpoint por fase en `curation_state.phase`; al reiniciar se retoma desde la última fase completa (las fases son idempotentes por el `$setOnInsert` de la auditoría). Reintento con backoff ante errores del reader o writer y, agotados, terminar el proceso para que `restart: unless-stopped` lo reinicie | Reiniciar siempre desde la fase 1 |
-| FIX-R6 | Orden de auditoría y escritura | Primero la escritura, después la auditoría, en todas las fases y sin condicionarla a que haya ítems | Mantener el orden actual |
+| FIX-R6 | Orden de auditoría y escritura | *(Reabierta y reemplazada por `Plan_Fix_Auditoria.md`: primero auditoría, después escritura, con reanudación idempotente en fase 6)* | Mantener el orden actual |
 | FIX-R7 | Total de anomalías | Calcularlo al cerrar desde `audit_log` y no desde un contador en memoria | Persistir el contador en cada fase |
  
 **Commits**
@@ -152,7 +152,7 @@ Calendario tentativo:
 - **R2. `fix(cleaning): reseñas sin señal léxica quedan sin resolver y auditadas`** [x]
   - Archivos: `rules/lexical_fallback.py`, `llm_orchestrator.py`, `pipeline.py` (fase 6), tests en `cleaning-agent`.
   - Comprobación: `classify_sentiment_lexical` devuelve `None` ante textos sin señal afectiva; `unresolvable_rating` deja de ser inalcanzable, se audita en `audit_log` y esas reseñas quedan sin rating para que el recomendador las ignore. 251 tests en verde.
-- **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`** [x]
+- **R3. `fix(cleaning): auditoría posterior a la escritura y total desde audit_log`** [x] *(Nota: el orden escritura/auditoría fue revertido y reemplazado en `fix/auditoria-previa` según `Plan_Fix_Auditoria.md`; se conserva `total_anomalies_audited` desde `audit_log`)*
   - Archivos: `pipeline.py`, tests de pipeline en `cleaning-agent`.
   - Comprobación: si el writer falla a mitad de una fase no queda auditoría de correcciones no aplicadas; `total_anomalies_audited` se consulta directamente desde `audit_log` vía `reader.get_audit_summary()`.
 - **R4. `feat(cleaning): checkpoints por fase y reintento del pipeline`** [x]
