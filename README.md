@@ -192,7 +192,7 @@ flowchart TD
 
 ## 🧠 Motor de Recomendaciones (Etapa 5 y 5b)
 
-El sistema incorpora un motor de recomendación híbrido de alto rendimiento (`recommender-service`) basado en **estrategia A+**, desacoplado mediante eventos y optimizado para latencias sub-10 ms en producción.
+El sistema incorpora un motor de recomendación basado en contenido (`recommender-service`) según la **estrategia A+**, desacoplado mediante eventos y con latencias de inferencia inferiores a 10 ms en el benchmark local.
 
 ### 1. Diagnóstico de Datos y Densidad Matricial (Commit 2)
 
@@ -205,6 +205,13 @@ A partir del dataset curado (19.842 películas y 2.002 usuarios con 61.168 rese�
 | **Reseñas Imputadas (LLM)** | 10.593 (17.32% de los ratings) | Requieren aislamiento estricto para no propagar sesgos o alucinaciones del modelo de lenguaje al filtrado colaborativo. |
 | **Reseñas por Usuario** | Min: 5, p50: 30, Max: 88 | Todos los usuarios superan el umbral de elegibilidad (≥5 reseñas de entrenamiento). |
 | **Reseñas por Película (con reseñas)** | Min: 1, p50: 2, p95: 19, Max: 227 | Distribución fuertemente de cola larga (*long-tail*). |
+
+**Diagnóstico de Señal de Preferencias (`diagnostics.py --offline --signal`):**
+- **Usuarios evaluados ($\ge 2$ reseñas con género):** 2.002
+- **Concentración real de géneros:** `0.1072` vs. **permutada** (200 permutaciones, `seed=42`): `0.1073` (**p-valor empírico:** `0.7612`)
+- **Correlación rating usuario vs. IMDb (61.127 pares):** `0.0034`
+
+La ausencia de concentración por género por encima del azar ($p = 0.7612$) y la correlación prácticamente nula con la calidad IMDb ($r = 0.0034$) indican que las reseñas del dataset provisto no exhiben una señal de preferencia de usuario detectable por contenido ni por filtrado colaborativo; por ello, el comportamiento del motor se valida además mediante pruebas de cordura con historiales sintéticos en `tests/test_user_recommender.py`.
 
 ### 2. Procedencia y Tratamiento de Calificaciones (Decisiones N1 y N2)
 
@@ -223,6 +230,7 @@ Se diseñó un protocolo de evaluación offline temporal y reproducible (`evalua
    - **Mitad de Ajuste / Tune (IDs pares):** 1.002 usuarios, utilizada para sintonizar hiperparámetros, pesos y decidir la adopción.
    - **Mitad de Informe / Test (IDs impares):** 1.000 usuarios, mantenida ciega e intocada hasta la validación final del sistema.
 4. **Criterio Formal de Adopción (N5):** Una mejora solo se adopta si supera a la línea base en $\bar{\Delta}\text{ NDCG@10} \ge 2 \cdot SE$ ($t \ge 2.0$) en la mitad de ajuste **sin degradar la cobertura relativa en más de un 20%** ($\Delta\text{ Coverage@10} \ge -20\%$). Resultados con $1 \cdot SE \le \bar{\Delta} < 2 \cdot SE$ se clasifican como inconclusos.
+5. **Fuente de Datos en Modo Offline:** El parámetro `--offline` de `diagnostics.py` y `evaluate.py` lee directamente los archivos crudos `dataset/movies.json.gz` y `dataset/reviews.json.gz` (sin pasar por `data-reader` ni la curación en MongoDB); en ejecución en línea contra el stack, el servicio consume los datos curados desde `data-reader`.
 
 ### 4. Búsqueda en Grilla, Evidencia Experimental y Decisiones de Adopción
 
@@ -253,18 +261,18 @@ Implementación propia con `scipy.sparse.linalg.svds` (`random_state=42`) y punt
 
 La configuración final adoptada preserva la estrategia **A+ Contenido Puro ($w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$)**, asegurando la máxima cobertura y diversidad del catálogo.
 
-| Partición | Modelo / Estrategia | HitRate@10 | NDCG@10 | Coverage@10 | Películas Únicas |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **Ajuste (Pares)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1729** | **3.430** |
-| Ajuste (Pares) | Popularidad Bayesiana | 0.0040 | 0.0015 | 0.0006 | 12 |
-| Ajuste (Pares) | PureSVD Aislado ($k=10$) | 0.0050 | 0.0033 | 0.0134 | 265 |
-| Ajuste (Pares) | Azar Uniforme (Random) | 0.0010 | 0.0004 | 0.3937 | 7.812 |
-| **Informe (Impares / Ciega)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1659** | **3.292** |
-| Informe (Impares / Ciega) | Popularidad Bayesiana | 0.0030 | 0.0012 | 0.0007 | 13 |
-| Informe (Impares / Ciega) | PureSVD Aislado ($k=10$) | 0.0060 | 0.0020 | 0.0134 | 266 |
-| Informe (Impares / Ciega) | Azar Uniforme (Random) | 0.0000 | 0.0000 | 0.3974 | 7.885 |
+| Partición | Modelo / Estrategia | HitRate@10 | NDCG@10 | Coverage@10 | Películas Únicas | Percentil medio (IC 95%) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Ajuste (Pares)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1729** | **3.430** | **0.5140 [0.4976, 0.5313]** |
+| Ajuste (Pares) | Popularidad Bayesiana | 0.0040 | 0.0015 | 0.0006 | 12 | 0.7515 [0.7330, 0.7704] |
+| Ajuste (Pares) | PureSVD Aislado ($k=10$) | 0.0050 | 0.0033 | 0.0134 | 265 | — |
+| Ajuste (Pares) | Azar Uniforme (Random) | 0.0010 | 0.0004 | 0.3937 | 7.812 | 0.5016 [0.4844, 0.5193] |
+| **Informe (Impares / Ciega)** | **A+ Contenido Puro (Adoptada)** | **0.0000** | **0.0000** | **0.1659** | **3.292** | **0.4897 [0.4716, 0.5042]** |
+| Informe (Impares / Ciega) | Popularidad Bayesiana | 0.0030 | 0.0012 | 0.0007 | 13 | 0.7615 [0.7414, 0.7803] |
+| Informe (Impares / Ciega) | PureSVD Aislado ($k=10$) | 0.0060 | 0.0020 | 0.0134 | 266 | — |
+| Informe (Impares / Ciega) | Azar Uniforme (Random) | 0.0000 | 0.0000 | 0.3974 | 7.885 | 0.4886 [0.4704, 0.5068] |
 
-*Confirmación de Test:* En la mitad de reporte no vista, la configuración A+ reproduce de forma idéntica su comportamiento de personalización, cubriendo más de 3.290 películas diferentes y sin colapsar el catálogo a los 12 títulos repetidos de la popularidad.
+*Confirmación de Test:* En la mitad de reporte no vista, la configuración A+ preserva la diversidad del catálogo (3.292 películas únicas frente a 13 títulos repetidos de popularidad). No obstante, su percentil medio del positivo retenido (`0.4897`, IC 95% `[0.4716, 0.5042]`) es estadísticamente indistinguible del azar (`0.4886`, IC 95% `[0.4704, 0.5068]`), lo que es consistente con la ausencia de señal de preferencias en el dataset provisto.
 
 ### 6. Explicabilidad Multi-Fuente y Contratos Frontend (Commits 8 y 9 - Decisión N10)
 
@@ -293,7 +301,7 @@ Medido mediante `scripts/measure_recommender_latency.py` contra el puerto públi
   1. `cleaning` (`recommender_ready: false`): curación inicial de datos en curso. Se bloquean las recomendaciones y la emisión de valoraciones/reseñas.
   2. `indexing` (`recommender_ready: false`): curación completada (`progress: 100`), esperando que `recommender-service` termine de construir sus índices en memoria. Siguen bloqueadas las recomendaciones y las valoraciones hasta confirmar la operatividad del recomendador.
   3. `ready` (`recommender_ready: true`): índices operativos; el frontend desbloquea automáticamente las recomendaciones y el formulario de valoraciones sin recargar la página.
-- **Consumo de Eventos y Sonda de Reconciliación:** El recomendador escucha `data.clean` en RabbitMQ (`lifecycle.recommender`) y al finalizar el indexado publica `lifecycle.recommender.ready`. Además, `catalog-service` sondea periódicamente `/health` del recomendador mientras permanece en `indexing` para reconciliar `ready` ante reinicios aislados del catálogo.
+- **Consumo de Eventos y Sonda de Reconciliación:** El recomendador escucha `lifecycle.cleaning.done` y `lifecycle.data.ready` en RabbitMQ (`lifecycle.recommender`) y al finalizar el indexado publica `lifecycle.recommender.ready`. Además, `catalog-service` sondea periódicamente `/health` del recomendador mientras permanece en `indexing` para reconciliar `ready` ante reinicios aislados del catálogo.
 - **Estados de Transición:** `waiting` $\rightarrow$ `building` $\rightarrow$ `ready` (o `failed` con reintentos acotados y backoff exponencial).
 - **Warm Start en Memoria (P12):** En un segundo arranque con la base ya curada, el sistema transita brevemente por `indexing` mientras reconstruye todos los índices (contenido, vecinos, popularidad, SVD y recomendaciones personalizadas para 2.002 usuarios), alcanzando `ready` en **~8.4–9.5 segundos** (medido de punta a punta con `scripts/smoke_status_flow.py --observe` en **9.48 s**) con un consumo de memoria inferior a 200 MiB.
 - **Reinicio Aislado del Recomendador:** La máquina de estados del catálogo es estrictamente monótona (`ready` no retrocede). Si `recommender-service` se reinicia de forma aislada con el sistema ya operativo, responderá temporalmente `503 recommender_not_ready` durante ~8–9 s mientras reconstruye los índices en memoria.
@@ -306,6 +314,7 @@ Medido mediante `scripts/measure_recommender_latency.py` contra el puerto públi
 
 ### 9. Límites Conocidos y Posibles Mejoras
 
+- **Ausencia de Señal de Preferencias en el Dataset Provisto:** El análisis de permutación (`diagnostics.py --offline --signal`) muestra que las reseñas del dataset no presentan concentración de géneros por usuario por encima del azar ($p = 0.7612$) ni correlación con el puntaje IMDb ($r = 0.0034$). Esto limita la capacidad predictiva offline sobre este dataset; la correcta diferenciación por contenido ante historiales consistentes se verifica mediante pruebas de cordura sintéticas.
 - **Límite de Actualización en Línea (P13):** Las nuevas calificaciones enviadas por los usuarios durante una sesión se integran al perfil en el siguiente ciclo de curación / reindexado.
 - **Posibles Extensiones:**
   - Refresco reactivo en segundo plano de un único usuario ante interacción (`user.interaction.created`).
