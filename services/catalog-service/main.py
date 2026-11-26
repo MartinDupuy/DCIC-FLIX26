@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
 from lifecycle_consumer import LifecycleConsumer
 from pydantic import BaseModel, ConfigDict, Field
+from recommender_probe import watch_recommender
 from state_machine import CatalogStateMachine
 
 SERVICE_NAME = "catalog-service"
@@ -74,9 +76,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except (OSError, RuntimeError) as e:
         logger.warning(f"No se pudo conectar inmediatamente a RabbitMQ: {e}")
 
+    probe_task = asyncio.create_task(watch_recommender(state_machine))
+
     yield
 
     # 3. Shutdown ordenado
+    probe_task.cancel()
+    try:
+        await probe_task
+    except asyncio.CancelledError:
+        pass
     await lifecycle_consumer.stop()
 
 
