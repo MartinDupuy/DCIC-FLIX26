@@ -279,3 +279,28 @@ def test_evaluate_content_matches_production_ranking_and_pop_fill() -> None:
     res = evaluate_content_model(movies, [rec], c_idx, k=3, popularity_index=p_idx)
     assert res.hit_rate == pytest.approx(1.0)
     assert res.pop_fill_ratio > 0.0
+
+
+def test_percentile_rank_midpoint_with_exact_ties() -> None:
+    from content_index import ContentIndex
+    from evaluate import EvalUserRecord, evaluate_content_model
+
+    # Todas las películas con texto distinto al visto tendrán sim=0.0 (empate exacto)
+    movies = [
+        Movie(id="m_seen", title="Space Rocket", genres=["Sci-Fi"], plot="rocket orbit"),
+        Movie(id="m_tie1", title="Drama One", genres=["Drama"], plot="winter village"),
+        Movie(id="m_tie2", title="Comedy Two", genres=["Comedy"], plot="wedding party"),
+        Movie(id="m_tie3", title="Horror Three", genres=["Horror"], plot="haunted ghost"),
+    ]
+    c_idx = ContentIndex(movies)
+    rec = EvalUserRecord(
+        user_id="u1",
+        target_movie_id="m_tie2",
+        test_review=Review(id="r_test", user_id="u1", movie_id="m_tie2", rating=5.0),
+        train_reviews=[Review(id="r1", user_id="u1", movie_id="m_seen", rating=5.0)],
+        split="tune",
+    )
+    res = evaluate_content_model(movies, [rec], c_idx, k=2)
+    # 3 candidatas empatadas en 0.0 -> punto medio = 1 + 0 + 2/2 = 2.0 -> percentil = 0.5
+    assert res.mean_percentile == pytest.approx(0.5)
+    assert res.hit_rate == pytest.approx(0.0)

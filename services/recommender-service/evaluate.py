@@ -200,12 +200,12 @@ def compute_ndcg(rank: int | None, k: int = DEFAULT_K) -> float:
     return float(1.0 / np.log2(rank + 1)) if (rank is not None and 1 <= rank <= k) else 0.0
 
 
-def compute_percentile_rank(rank: int | None, n_candidates: int) -> float:
+def compute_percentile_rank(rank: float | None, n_candidates: int) -> float:
     """Calcula el percentil del positivo retenido: 1 - (rank - 1) / (n_candidates - 1)."""
     if rank is None or n_candidates <= 1 or rank < 1:
         return 0.0
-    clamped_rank = min(rank, n_candidates)
-    return float(1.0 - (clamped_rank - 1) / (n_candidates - 1))
+    clamped_rank = min(float(rank), float(n_candidates))
+    return float(1.0 - (clamped_rank - 1.0) / (n_candidates - 1))
 
 
 def compute_bootstrap_ci(
@@ -302,7 +302,7 @@ def evaluate_content_model(
             train_seen_ids = set(r.movie_id for r in rec.train_reviews)
             target_id = rec.target_movie_id
             rank: int | None = None
-            full_rank: int | None = None
+            full_rank: float | None = None
             n_candidates = max(0, n_movies - len(train_seen_ids))
 
             if rel_idx in active_indices and batch_sim is not None:
@@ -317,7 +317,9 @@ def evaluate_content_model(
                 t_idx = movie_id_to_idx.get(target_id)
                 if t_idx is not None and target_id not in train_seen_ids:
                     t_score = sim_row[t_idx]
-                    full_rank = 1 + int(np.sum(sim_row > t_score))
+                    strictly_better = int(np.sum(sim_row > t_score))
+                    n_ties = max(0, int(np.sum(sim_row == t_score)) - 1)
+                    full_rank = 1.0 + strictly_better + (n_ties / 2.0)
             else:
                 sim_row = np.zeros(n_movies, dtype=np.float32)
 
