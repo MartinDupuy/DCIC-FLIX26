@@ -1,5 +1,7 @@
 import asyncio
+import os
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
@@ -15,6 +17,10 @@ from svd_model import SVDCollaborativeModel
 from user_recommender import UserRecommenderIndex
 
 logger = setup_logger("recommender-service.state")
+
+DEFAULT_RECOVERY_MAX_CYCLES = int(os.getenv("RECOMMENDER_RECOVERY_MAX_CYCLES", "5"))
+DEFAULT_RECOVERY_BASE_DELAY_S = float(os.getenv("RECOMMENDER_RECOVERY_BASE_DELAY_S", "5.0"))
+DEFAULT_RECOVERY_MAX_DELAY_S = float(os.getenv("RECOMMENDER_RECOVERY_MAX_DELAY_S", "60.0"))
 
 
 class RecommenderStatus(StrEnum):
@@ -33,11 +39,17 @@ class RecommenderState:
         publisher: Any = None,
         max_retries: int = 3,
         w_svd: float = DEFAULT_W_SVD,
+        recovery_max_cycles: int = DEFAULT_RECOVERY_MAX_CYCLES,
+        recovery_base_delay_s: float = DEFAULT_RECOVERY_BASE_DELAY_S,
+        recovery_max_delay_s: float = DEFAULT_RECOVERY_MAX_DELAY_S,
     ) -> None:
         self.loader = loader or DataLoader()
         self.publisher = publisher
         self.max_retries = max_retries
         self.w_svd = w_svd
+        self.recovery_max_cycles = recovery_max_cycles
+        self.recovery_base_delay_s = recovery_base_delay_s
+        self.recovery_max_delay_s = recovery_max_delay_s
         self.status = RecommenderStatus.WAITING
         self.movies: list[Movie] = []
         self.reviews: list[Review] = []
@@ -52,6 +64,11 @@ class RecommenderState:
         self.user_recommender_index: UserRecommenderIndex | None = None
         self.data_version: str | None = None
         self.last_loaded_at: datetime | None = None
+        self.recovery_attempts: int = 0
+        self.last_error: str | None = None
+        self.last_trigger_source: str = "startup"
+        self.last_requested_data_version: str | None = None
+        self._stop_recovery: bool = False
         self._lock = asyncio.Lock()
 
     @property
@@ -98,6 +115,8 @@ class RecommenderState:
                 return False
 
             self.status = RecommenderStatus.BUILDING
+            self.last_trigger_source = trigger_source
+            self.last_requested_data_version = data_version
             logger.info(
                 f"Transición a estado 'building'. Disparado por: '{trigger_source}'."
             )
@@ -162,6 +181,8 @@ class RecommenderState:
                     self.user_recommender_index = user_recommender_index
                     self.users_count = user_recommender_index.user_count
                     self.indexing_duration_s = time.perf_counter() - start_t
+                    self.recovery_attempts = 0
+                    self.last_error = None
                     self.status = RecommenderStatus.READY
                     logger.info(
                         f"Índices de recomendación construidos exitosamente en "
@@ -192,8 +213,49 @@ class RecommenderState:
 
             # Reintentos agotados: transición a FAILED
             self.status = RecommenderStatus.FAILED
+            self.last_error = str(last_error)[:200] if last_error is not None else None
             logger.error(
                 f"Fallo crítico definitivo en construcción de recomendador tras "
                 f"{self.max_retries} intentos: {last_error}. Transición a estado 'failed'."
             )
             return False
+
+    def stop_recovery(self) -> None:
+        """Detiene el supervisor de recuperación en segundo plano."""
+        self._stop_recovery = True
+
+    async def supervise_recovery(
+        self,
+        poll_interval_s: float = 1.0,
+        on_exhausted: Callable[[], None] | None = None,
+    ) -> None:
+        """Supervisa el estado FAILED y reintenta la indexación con backoff exponencial."""
+        exit_fn = on_exhausted or (lambda: os._exit(1))
+        while not self._stop_recovery:
+            if self.status == RecommenderStatus.FAILED:
+                if self.recovery_attempts >= self.recovery_max_cycles:
+                    logger.critical(
+                        f"Recuperación agotada tras {self.recovery_attempts} ciclos en estado "
+                        "'failed'. Saliendo del proceso para reinicio controlado."
+                    )
+                    exit_fn()
+                    return
+
+                delay = min(
+                    self.recovery_base_delay_s * (2**self.recovery_attempts),
+                    self.recovery_max_delay_s,
+                )
+                self.recovery_attempts += 1
+                logger.warning(
+                    f"Estado 'failed' detectado; reintento de recuperación "
+                    f"{self.recovery_attempts}/{self.recovery_max_cycles} en {delay:.1f}s..."
+                )
+                await asyncio.sleep(delay)
+                if self._stop_recovery or self.status != RecommenderStatus.FAILED:
+                    continue
+                await self.trigger_indexing(
+                    trigger_source=f"recovery:{self.last_trigger_source}",
+                    data_version=self.last_requested_data_version,
+                )
+            else:
+                await asyncio.sleep(poll_interval_s)

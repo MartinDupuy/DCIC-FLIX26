@@ -65,6 +65,7 @@
 | **D2. Caída de `cleaning-agent` por fase** | Validado en la suite automatizada de Plan 2 (`fix/auditoria-previa`) | **PASS:** reanudación por checkpoint sin duplicar auditoría. |
 | **D3. Reinicio de `catalog-service` en `ready`** | `docker compose restart catalog-service` | **PASS:** reconcilió `phase='ready'` y `GET /api/users/usr_0001/recommendations` devolvió `HTTP 200` sin intervención. |
 | **D4. Caída de `data-writer` durante votación** | `docker compose stop data-writer`, `POST /api/interactions`, `start data-writer` | **PASS:** `POST` aceptado con `HTTP 202`; tras reiniciar `data-writer`, la reseña se persistió en MongoDB sin pérdida. |
+| **D5. Caída de `data-reader` durante reinicio de `recommender-service`** | `docker compose stop data-reader`, `docker compose restart recommender-service`, luego `docker compose start data-reader` | **PASS:** durante la caída el chequeo inicial reintentó con backoff; al volver `data-reader`, `recommender-service` indexó en **9.200 s** y recuperó `HTTP 200` (`10` ítems) en **17.58 s** sin intervención manual. |
 
 ---
 

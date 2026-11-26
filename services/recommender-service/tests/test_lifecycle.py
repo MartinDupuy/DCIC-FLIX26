@@ -237,3 +237,109 @@ async def test_no_double_indexing_on_cleaning_done_and_data_ready() -> None:
 
     assert dummy_loader.calls == 1
 
+
+@pytest.mark.anyio
+async def test_recovery_recovers_from_failed_and_publishes_once() -> None:
+    class FlakyLoader:
+        def __init__(self, fail_calls: int) -> None:
+            self.fail_calls = fail_calls
+            self.calls = 0
+
+        def load_all(self) -> tuple[list[Movie], list[Review]]:
+            self.calls += 1
+            if self.calls <= self.fail_calls:
+                raise RuntimeError("data-reader temporalmente caído")
+            return (
+                [Movie(id="m1", title="Test Movie")],
+                [Review(id="r1", movie_id="m1", user_id="u1", rating=5.0)],
+            )
+
+    loader = FlakyLoader(fail_calls=3)
+    mock_publisher = AsyncMock()
+    state = RecommenderState(
+        loader=loader,
+        publisher=mock_publisher,
+        max_retries=2,
+        recovery_max_cycles=3,
+        recovery_base_delay_s=0.01,
+        recovery_max_delay_s=0.02,
+    )
+
+    ok = await state.trigger_indexing(trigger_source="event:lifecycle.data.ready")
+    assert ok is False
+    assert state.status == RecommenderStatus.FAILED
+    assert state.last_error is not None
+
+    task = asyncio.create_task(
+        state.supervise_recovery(poll_interval_s=0.01, on_exhausted=lambda: None)
+    )
+    for _ in range(50):
+        if state.status == RecommenderStatus.READY:
+            break
+        await asyncio.sleep(0.01)
+    state.stop_recovery()
+    await task
+
+    assert state.status == RecommenderStatus.READY
+    assert state.recovery_attempts == 0
+    assert state.last_error is None
+    mock_publisher.publish_ready.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_recovery_calls_on_exhausted_after_max_cycles() -> None:
+    class AlwaysFailLoader:
+        def load_all(self) -> tuple[list[Movie], list[Review]]:
+            raise RuntimeError("fallo permanente")
+
+    state = RecommenderState(
+        loader=AlwaysFailLoader(),
+        max_retries=1,
+        recovery_max_cycles=2,
+        recovery_base_delay_s=0.01,
+        recovery_max_delay_s=0.01,
+    )
+    await state.trigger_indexing(trigger_source="unit_test")
+    assert state.status == RecommenderStatus.FAILED
+
+    exhausted_calls = 0
+
+    def _on_exhausted() -> None:
+        nonlocal exhausted_calls
+        exhausted_calls += 1
+
+    await state.supervise_recovery(poll_interval_s=0.01, on_exhausted=_on_exhausted)
+    assert exhausted_calls == 1
+    assert state.recovery_attempts == 2
+
+
+@pytest.mark.anyio
+async def test_startup_curation_check_retries_and_triggers_warm_start() -> None:
+    from main import check_curation_on_startup
+
+    class FlakyDataReader:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_curation_state(self) -> dict[str, object]:
+            self.calls += 1
+            if self.calls <= 2:
+                raise ConnectionError("data-reader aún iniciando")
+            return {"completed": True, "data_version": "v_warm"}
+
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader)
+    reader = FlakyDataReader()
+
+    await check_curation_on_startup(
+        state=state,
+        client_factory=lambda: reader,  # type: ignore[arg-type,return-value]
+        max_attempts=4,
+        base_delay_s=0.01,
+        max_delay_s=0.02,
+    )
+
+    assert reader.calls == 3
+    assert state.status == RecommenderStatus.READY
+    assert state.data_version == "v_warm"
+
