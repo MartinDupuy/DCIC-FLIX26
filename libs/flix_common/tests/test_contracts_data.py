@@ -317,3 +317,19 @@ def test_movie_filter_media_type():
     with pytest.raises(ValidationError):
         MovieFilter(media_type="documentary")
 
+
+def test_review_item_interaction_id_optional():
+    from flix_common.contracts.data_reader import ReviewItem
+
+    without_id = ReviewItem(id="r1", movie_id="m1", user_id="u1", rating=4)
+    assert without_id.interaction_id is None
+
+    with_id = ReviewItem(
+        id="r2",
+        movie_id="m1",
+        user_id="u1",
+        rating=5,
+        interaction_id="00000000-0000-4000-8000-000000000001",
+    )
+    assert with_id.interaction_id == "00000000-0000-4000-8000-000000000001"
+

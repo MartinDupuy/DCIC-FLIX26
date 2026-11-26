@@ -28,6 +28,7 @@ export interface Resena {
   comment: string | null;
   date: string | null;
   movie_title?: string | null;
+  interaction_id?: string | null;
 }
 
 export interface PaginaOffset<T> {

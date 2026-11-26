@@ -98,7 +98,7 @@ export function FormularioValoracion({
     const idempotencyKey = generarUUID();
 
     try {
-      await enviarInteraccion({
+      const resp = await enviarInteraccion({
         user_id: usuarioActivo.user_id,
         movie_id: movieId,
         rating: calificacion,
@@ -106,9 +106,12 @@ export function FormularioValoracion({
         idempotency_key: idempotencyKey,
       });
 
-      // Crear reseña optimista procesando (E4-P7)
+      const interactionId = resp.interaction_id || idempotencyKey;
+
+      // Crear reseña optimista en cola para reconciliar por interaction_id (RO-1)
       const reviewOptimista: Resena = {
-        id: idempotencyKey,
+        id: interactionId,
+        interaction_id: interactionId,
         movie_id: movieId,
         user_id: usuarioActivo.user_id,
         user_name: usuarioActivo.user_name || usuarioActivo.user_id,

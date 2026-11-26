@@ -216,6 +216,7 @@ class ReviewItem(BaseModel):
     rating: RawRating = None
     comment: str | None = None
     date: RawDate = None
+    interaction_id: str | None = None
 
 
 class UserSummary(BaseModel):

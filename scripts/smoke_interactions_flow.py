@@ -245,7 +245,11 @@ def test_asynchronous_ingestion_and_upsert(user_id: str, phase: str) -> bool:
         )
         if code_check == 200 and isinstance(data_check, dict):
             for rev in data_check.get("items", []):
-                if rev.get("movie_id") == movie_id and rev.get("rating") == 5:
+                if (
+                    rev.get("movie_id") == movie_id
+                    and rev.get("rating") == 5
+                    and rev.get("interaction_id") == idempotency_1
+                ):
                     persisted = True
                     break
         if persisted:
@@ -282,7 +286,11 @@ def test_asynchronous_ingestion_and_upsert(user_id: str, phase: str) -> bool:
             matching = [
                 r for r in data_check2.get("items", []) if r.get("movie_id") == movie_id
             ]
-            if len(matching) == 1 and matching[0].get("rating") == 4:
+            if (
+                len(matching) == 1
+                and matching[0].get("rating") == 4
+                and matching[0].get("interaction_id") == idempotency_2
+            ):
                 updated = True
                 break
         if updated:
