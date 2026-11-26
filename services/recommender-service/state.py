@@ -7,6 +7,7 @@ from typing import Any
 from content_index import ContentIndex
 from domain import Movie, Review
 from flix_common.logger import setup_logger
+from fusion import DEFAULT_W_SVD
 from loader import DataLoader
 from neighbors import NeighborsIndex
 from popularity import PopularityIndex
@@ -31,10 +32,12 @@ class RecommenderState:
         loader: DataLoader | None = None,
         publisher: Any = None,
         max_retries: int = 3,
+        w_svd: float = DEFAULT_W_SVD,
     ) -> None:
         self.loader = loader or DataLoader()
         self.publisher = publisher
         self.max_retries = max_retries
+        self.w_svd = w_svd
         self.status = RecommenderStatus.WAITING
         self.movies: list[Movie] = []
         self.reviews: list[Review] = []
@@ -147,6 +150,7 @@ class RecommenderState:
                             popularity_index,
                             reviews,
                             svd_model=svd_model,
+                            w_svd=self.w_svd,
                         )
                     )
                     self.user_recommender_index = user_recommender_index

@@ -178,3 +178,14 @@ async def test_state_failed_after_exhausting_retries() -> None:
     assert state.status == RecommenderStatus.FAILED
     assert failing_loader.calls == 2
 
+
+@pytest.mark.anyio
+async def test_injected_w_svd_reaches_user_recommender_index() -> None:
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader, w_svd=0.35)
+
+    success = await state.trigger_indexing(trigger_source="unit_test")
+    assert success is True
+    assert state.user_recommender_index is not None
+    assert state.user_recommender_index.w_svd == pytest.approx(0.35)
+
