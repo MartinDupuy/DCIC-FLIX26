@@ -41,10 +41,10 @@ El arranque inicial es 100% desatendido:
 
 La plataforma integra **Google Gemini** para la imputación semántica de calificaciones faltantes en reseñas (§5.2):
 
-1. **Configuración opcional:** Para habilitar la inferencia semántica real con Gemini, copie `.env.example` a `.env` y defina su clave de API:
+1. **Configuración de la clave para inferencia semántica (§5.2):** Para habilitar la inferencia semántica real con Gemini, copie `.env.example` a `.env` y complete su clave de API (dejándola vacía si solo desea probar la degradación):
    ```bash
    cp .env.example .env
-   # Editar .env y definir LLM_API_KEY=su_clave_aqui
+   # Editar .env y completar LLM_API_KEY=
    ```
 2. **Degradación elegante ante ausencia de clave o fallas:** Si no se suministra un archivo `.env` o si `LLM_API_KEY` se deja vacía:
    - El sistema arranca de forma **100% desatendida y saludable** (`docker compose up --build`).
