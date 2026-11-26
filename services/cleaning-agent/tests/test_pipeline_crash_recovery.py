@@ -200,32 +200,36 @@ def test_phase1_saves_audits_without_write_items(monkeypatch) -> None:
     assert any(a["entity_id"] == "m_only_audit" for a in writer.saved_audits)
 
 
-@pytest.mark.xfail(strict=True, reason="FIX-A1: fase 2 elimina antes de auditar y pierde auditoria")
 def test_crash_recovery_phase2_deduplication() -> None:
     expected = _audit_keys(_run_reference_pipeline())
-    _, writer = _run_crash_then_recover(("save_audit_batch", 3))
+    reader, writer = _run_crash_then_recover(("delete_movie", 1))
     assert _audit_keys(writer.saved_audits) == expected
+    assert len(reader.movies) == 2
+    assert len(reader.reviews) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="FIX-A1: fase 3 elimina antes de auditar y pierde auditoria")
 def test_crash_recovery_phase3_orphan_reviews() -> None:
     expected = _audit_keys(_run_reference_pipeline())
-    _, writer = _run_crash_then_recover(("save_audit_batch", 4))
+    reader, writer = _run_crash_then_recover(("delete_review", 1))
     assert _audit_keys(writer.saved_audits) == expected
+    assert len(reader.movies) == 2
+    assert len(reader.reviews) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="FIX-A1: fase 4 elimina antes de auditar y pierde auditoria")
 def test_crash_recovery_phase4_trash_reviews() -> None:
     expected = _audit_keys(_run_reference_pipeline())
-    _, writer = _run_crash_then_recover(("save_audit_batch", 5))
+    reader, writer = _run_crash_then_recover(("delete_review", 2))
     assert _audit_keys(writer.saved_audits) == expected
+    assert len(reader.movies) == 2
+    assert len(reader.reviews) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="FIX-A1: fase 5 elimina antes de auditar y pierde auditoria")
 def test_crash_recovery_phase5_vote_collisions() -> None:
     expected = _audit_keys(_run_reference_pipeline())
-    _, writer = _run_crash_then_recover(("save_audit_batch", 6))
+    reader, writer = _run_crash_then_recover(("delete_review", 3))
     assert _audit_keys(writer.saved_audits) == expected
+    assert len(reader.movies) == 2
+    assert len(reader.reviews) == 3
 
 
 @pytest.mark.xfail(

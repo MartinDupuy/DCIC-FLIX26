@@ -257,6 +257,9 @@ class CleaningPipeline:
             current_movies = await self._fetch_all_movies()
             canonical_map, dup_ids, dup_audits = deduplicate_movies(current_movies)
 
+            if dup_audits:
+                await self._save_audits_in_batches(dup_audits)
+
             if canonical_map:
                 mappings = [
                     MovieRepointMapping(old_movie_id=old_id, canonical_movie_id=canon_id)
@@ -275,7 +278,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="movie", ids=chunk_ids),
                     )
-                await self._save_audits_in_batches(dup_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -301,6 +303,9 @@ class CleaningPipeline:
             current_reviews = await self._fetch_all_reviews()
             _, orphan_ids, orphan_audits = find_orphan_reviews(current_reviews, valid_movie_ids)
 
+            if orphan_audits:
+                await self._save_audits_in_batches(orphan_audits)
+
             if orphan_ids:
                 for i in range(0, len(orphan_ids), MAX_BATCH_SIZE):
                     chunk_orphans = orphan_ids[i : i + MAX_BATCH_SIZE]
@@ -308,7 +313,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="review", ids=chunk_orphans),
                     )
-                await self._save_audits_in_batches(orphan_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -351,6 +355,9 @@ class CleaningPipeline:
                         )
                     )
 
+            if trash_audits:
+                await self._save_audits_in_batches(trash_audits)
+
             if trash_ids:
                 for i in range(0, len(trash_ids), MAX_BATCH_SIZE):
                     chunk_trash = trash_ids[i : i + MAX_BATCH_SIZE]
@@ -358,7 +365,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="review", ids=chunk_trash),
                     )
-                await self._save_audits_in_batches(trash_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
@@ -384,6 +390,9 @@ class CleaningPipeline:
             valid_reviews = await self._fetch_all_reviews()
             _, collision_ids, collision_audits = resolve_vote_collisions(valid_reviews)
 
+            if collision_audits:
+                await self._save_audits_in_batches(collision_audits)
+
             if collision_ids:
                 for i in range(0, len(collision_ids), MAX_BATCH_SIZE):
                     chunk_cols = collision_ids[i : i + MAX_BATCH_SIZE]
@@ -391,7 +400,6 @@ class CleaningPipeline:
                         self.writer.delete_entities,
                         DeleteEntitiesParams(entity_type="review", ids=chunk_cols),
                     )
-                await self._save_audits_in_batches(collision_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
