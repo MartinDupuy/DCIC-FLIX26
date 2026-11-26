@@ -81,6 +81,35 @@ docker compose up --build -d
 
 ---
 
+## 🛠️ Diagnóstico de Arranque
+
+Comandos básicos para inspeccionar el estado del stack:
+
+```bash
+# Verificar estado de contenedores (todos deben estar healthy o exited 0 en init)
+docker compose ps
+
+# Consultar logs por servicio
+docker compose logs -f cleaning-agent
+docker compose logs -f recommender-service
+docker compose logs -f catalog-service
+docker compose logs -f llm-service
+```
+
+Fallos típicos y cómo resolverlos:
+- **Puerto `8080` ocupado:** Si `frontend` falla al enlazar `0.0.0.0:8080`, liberar el proceso local que usa ese puerto o ajustar el mapeo en `docker-compose.yml`.
+- **Importación de MongoDB o curación en curso:** En el primer arranque (`down -v`), `mongo` importa los archivos `.json.gz` y `cleaning-agent` ejecuta las 6 fases de curación antes de que `recommender-service` pase a `ready`. Durante esa ventana (`cleaning` $\rightarrow$ `indexing`), `/api/status` muestra el progreso y el frontend bloquea recomendaciones y valoraciones hasta `ready`.
+- **Curación sin `LLM_API_KEY` (modo fallback):** Si no existe `.env` o no se definió `LLM_API_KEY`, `llm-service` informa `api_key_configured: false` y `cleaning-agent` activa su *circuit breaker* delegando al clasificador léxico local (`imputation_method: "fallback"`), lo cual queda auditado en `/audit`.
+
+---
+
+## 📌 Alcance Real del Sistema
+
+- **Cubierto en esta entrega:** Orquestación completa en un único comando (`docker compose up --build`), aislamiento de redes (`edge`, `backend`, `messaging`, `data`, `egress`) y secretos por servicio, pipeline de curación idempotente de 6 fases con auditoría antes/después en `/audit`, catálogo con búsqueda y filtros, recomendaciones basadas en contenido (estrategia A+) y películas similares con latencia `p99 < 10 ms`, valoraciones asíncronas vía RabbitMQ e integración opcional con Google Gemini (imputación semántica, traducción y chat) con degradación elegante sin clave.
+- **Límites conocidos:** Las nuevas reseñas enviadas en sesión se reflejan en recomendaciones tras un nuevo ciclo de curación/reindexado; PureSVD se mantiene como experimento offline (`--svd-grid`) con peso `0.0` en producción dada la ausencia de señal de preferencias en el dataset provisto.
+
+---
+
 ## 🔍 Verificación automatizada de redes y aislamiento
 
 El proyecto incluye una suite automatizada multiplataforma de verificación de aislamiento de redes y segregación de secretos:
