@@ -10,7 +10,7 @@ from state_machine import CatalogStateMachine
 
 
 def test_consumer_process_progress_event() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
     consumer = LifecycleConsumer(state_machine=sm, amqp_url="amqp://fake")
 
     event_data = {
@@ -27,7 +27,7 @@ def test_consumer_process_progress_event() -> None:
 
 
 def test_consumer_process_cleaning_done_event() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
     consumer = LifecycleConsumer(state_machine=sm, amqp_url="amqp://fake")
 
     event_data = {
@@ -44,7 +44,7 @@ def test_consumer_process_cleaning_done_event() -> None:
 
 
 def test_consumer_process_data_ready_event() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
     consumer = LifecycleConsumer(state_machine=sm, amqp_url="amqp://fake")
 
     event_data = {
@@ -57,19 +57,18 @@ def test_consumer_process_data_ready_event() -> None:
     }
     consumer.process_event(RK_DATA_READY, event_data)
     state = sm.get_state()
-    assert state.phase == SystemPhase.READY
+    assert state.phase == SystemPhase.INDEXING
     assert state.curation_completed is True
+    assert state.recommender_ready is False
 
 
 def test_consumer_process_recommender_ready_event() -> None:
-    sm = CatalogStateMachine(recommender_required=True)
+    sm = CatalogStateMachine()
     consumer = LifecycleConsumer(state_machine=sm, amqp_url="amqp://fake")
 
-    # Pasar primero a indexing
     consumer.process_event(RK_DATA_READY, {"event_type": RK_DATA_READY, "payload": {}})
     assert sm.get_state().phase == SystemPhase.INDEXING
 
-    # recommender.ready completa la transición
     event_data = {
         "event_type": RK_RECOMMENDER_READY,
         "payload": {
@@ -83,10 +82,9 @@ def test_consumer_process_recommender_ready_event() -> None:
 
 
 def test_consumer_unknown_or_malformed_event_ignored() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
     consumer = LifecycleConsumer(state_machine=sm, amqp_url="amqp://fake")
 
-    # Evento irrelevante o desconocido
     consumer.process_event("lifecycle.unknown.event", {"event_type": "unknown"})
     assert sm.get_state().phase == SystemPhase.CLEANING
     assert sm.get_state().progress == 0

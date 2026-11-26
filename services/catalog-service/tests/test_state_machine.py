@@ -5,7 +5,7 @@ from state_machine import CatalogStateMachine
 
 
 def test_state_machine_initial_state() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
     state = sm.get_state()
     assert state.phase == SystemPhase.CLEANING
     assert state.progress == 0
@@ -14,7 +14,7 @@ def test_state_machine_initial_state() -> None:
 
 
 def test_state_machine_progress_monotonicity() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
 
     sm.on_cleaning_progress("1_normalization", 10.0, "Paso 1")
     assert sm.get_state().progress == 10
@@ -22,56 +22,65 @@ def test_state_machine_progress_monotonicity() -> None:
     sm.on_cleaning_progress("4_trash_reviews", 55.0, "Paso 4")
     assert sm.get_state().progress == 55
 
-    # Evento fuera de orden o tardío: el progreso no debe retroceder
     sm.on_cleaning_progress("2_deduplication", 25.0, "Paso 2 tardío")
     assert sm.get_state().progress == 55
 
 
-def test_state_machine_phase_transitions_recommender_false() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
-
-    sm.on_cleaning_progress("3_orphan_reviews", 40.0)
+def test_data_ready_leaves_indexing_until_recommender_ready() -> None:
+    sm = CatalogStateMachine()
+    sm.on_cleaning_progress("1_normalization", 10.0)
     assert sm.get_state().phase == SystemPhase.CLEANING
 
-    # data.ready pasa directo a READY si recommender_required es False
     sm.on_data_ready()
     state = sm.get_state()
-    assert state.phase == SystemPhase.READY
+    assert state.phase == SystemPhase.INDEXING
     assert state.progress == 100
     assert state.curation_completed is True
+    assert state.recommender_ready is False
+
+
+def test_recommender_ready_after_data_ready_reaches_ready() -> None:
+    sm = CatalogStateMachine()
+    sm.on_data_ready()
+    assert sm.get_state().phase == SystemPhase.INDEXING
+
+    sm.on_recommender_ready()
+    state = sm.get_state()
+    assert state.phase == SystemPhase.READY
     assert state.recommender_ready is True
 
-    # Evento de progreso tardío no hace retroceder la fase
     sm.on_cleaning_progress("1_normalization", 10.0)
     assert sm.get_state().phase == SystemPhase.READY
     assert sm.get_state().progress == 100
 
 
-def test_state_machine_phase_transitions_recommender_true() -> None:
-    sm = CatalogStateMachine(recommender_required=True)
-
-    sm.on_cleaning_progress("1_normalization", 10.0)
-    assert sm.get_state().phase == SystemPhase.CLEANING
-
-    # Con recomendador requerido, data.ready pasa a INDEXING
-    sm.on_data_ready()
-    state_idx = sm.get_state()
-    assert state_idx.phase == SystemPhase.INDEXING
-    assert state_idx.curation_completed is True
-    assert state_idx.recommender_ready is False
-
-    # recommender.ready completa la transición a READY
-    sm.on_recommender_ready()
-    state_ready = sm.get_state()
-    assert state_ready.phase == SystemPhase.READY
-    assert state_ready.recommender_ready is True
-
-
-def test_state_machine_reconcile_warm_start() -> None:
-    # Simula segundo arranque (§4.B) con curación ya realizada
-    sm = CatalogStateMachine(recommender_required=False)
+def test_reconcile_completed_curation_stays_indexing() -> None:
+    sm = CatalogStateMachine()
     sm.reconcile_from_curation(curation_completed=True)
 
+    state = sm.get_state()
+    assert state.phase == SystemPhase.INDEXING
+    assert state.progress == 100
+    assert state.curation_completed is True
+    assert state.recommender_ready is False
+
+
+def test_recommender_ready_before_curation_does_not_skip_to_ready() -> None:
+    sm = CatalogStateMachine()
+    sm.on_recommender_ready()
+
+    state = sm.get_state()
+    assert state.phase == SystemPhase.CLEANING
+    assert state.recommender_ready is True
+    assert state.curation_completed is False
+
+
+def test_data_ready_after_early_recommender_ready_reaches_ready() -> None:
+    sm = CatalogStateMachine()
+    sm.on_recommender_ready()
+    assert sm.get_state().phase == SystemPhase.CLEANING
+
+    sm.on_data_ready()
     state = sm.get_state()
     assert state.phase == SystemPhase.READY
     assert state.progress == 100
@@ -80,7 +89,7 @@ def test_state_machine_reconcile_warm_start() -> None:
 
 
 def test_state_machine_thread_safety() -> None:
-    sm = CatalogStateMachine(recommender_required=False)
+    sm = CatalogStateMachine()
 
     def worker_progress(step: str, pct: float) -> None:
         for _ in range(50):

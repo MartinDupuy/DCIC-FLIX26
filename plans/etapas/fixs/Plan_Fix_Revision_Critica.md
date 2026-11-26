@@ -294,6 +294,6 @@ Con todas las ramas integradas en `main`:
 ## Cambios necesarios en otros servicios (anotados, no implementados acá)
  
 - `frontend`: `/audit` ya separa `llm` y `fallback`; verificar que muestra también `unresolvable_rating` y las auditorías de fecha con `after: null`.
-- E5 (`recommender-service`): ignorar reseñas con `rating` nulo y poner `RECOMMENDER_REQUIRED` en `true` al integrarse.
+- E5 (`recommender-service`): ignorar reseñas con `rating` nulo y poner `RECOMMENDER_REQUIRED` en `true` al integrarse *(cerrado en `fix/estado-recomendador`: el recomendador es requisito permanente de `ready` y el flag fue eliminado)*.
 - E4: la política ante voto repetido debe ser consistente con la regla de `resolve_vote_collisions` (la más reciente prevalece).
  
