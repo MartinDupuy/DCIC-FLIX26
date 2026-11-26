@@ -148,12 +148,33 @@ def _run_reference_pipeline() -> list[dict[str, Any]]:
     return writer.saved_audits
 
 
+class AuditAwareReader(FakeDataReader):
+    def __init__(self, movies: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> None:
+        super().__init__(movies=movies, reviews=reviews)
+        self.writer_ref: IdempotentFaultyWriter | None = None
+
+    def get_audit_details(self, query_params: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not self.writer_ref:
+            return {"items": [], "next_cursor": None}
+        q = query_params or {}
+        anom = q.get("anomaly_type")
+        etype = q.get("entity_type")
+        items = []
+        for a in self.writer_ref.saved_audits:
+            raw_anom = a.get("anomaly_type")
+            val_anom = raw_anom.value if hasattr(raw_anom, "value") else raw_anom
+            if (not anom or str(val_anom) == anom) and (not etype or a.get("entity_type") == etype):
+                items.append(a)
+        return {"items": items, "next_cursor": None}
+
+
 def _run_crash_then_recover(
     fail_on: tuple[str, int],
-) -> tuple[FakeDataReader, IdempotentFaultyWriter]:
+) -> tuple[AuditAwareReader, IdempotentFaultyWriter]:
     movies, reviews = _build_full_dataset()
-    reader = FakeDataReader(movies=copy.deepcopy(movies), reviews=copy.deepcopy(reviews))
+    reader = AuditAwareReader(movies=copy.deepcopy(movies), reviews=copy.deepcopy(reviews))
     writer = IdempotentFaultyWriter(reader, fail_on=fail_on)
+    reader.writer_ref = writer
     orch = DeterministicFakeLlm()
     pub = FakeEventPublisher()
 
@@ -232,10 +253,71 @@ def test_crash_recovery_phase5_vote_collisions() -> None:
     assert len(reader.reviews) == 3
 
 
-@pytest.mark.xfail(
-    strict=True, reason="FIX-A1/A5: fase 6 escribe antes de auditar y pierde auditoria"
-)
 def test_crash_recovery_phase6_semantic_imputation() -> None:
     expected = _audit_keys(_run_reference_pipeline())
-    _, writer = _run_crash_then_recover(("save_audit_batch", 7))
+    reader, writer = _run_crash_then_recover(("bulk_update_reviews", 2))
     assert _audit_keys(writer.saved_audits) == expected
+    rev = next(r for r in reader.reviews if r["_id"] == "r_impute")
+    assert rev["rating"] == 4
+
+
+def test_phase6_resumes_without_calling_llm_again_and_keeps_rating() -> None:
+    movies, reviews = _build_full_dataset()
+    reader = AuditAwareReader(movies=copy.deepcopy(movies), reviews=copy.deepcopy(reviews))
+    writer = IdempotentFaultyWriter(reader, fail_on=("bulk_update_reviews", 2))
+    reader.writer_ref = writer
+    orch = DeterministicFakeLlm(ratings=[5, 1])
+    pub = FakeEventPublisher()
+
+    p1 = CleaningPipeline(reader, writer, orch, pub)  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="Simulated crash"):
+        asyncio.run(p1.run())
+    assert len(orch.calls) == 1
+
+    writer.fail_on = None
+    p2 = CleaningPipeline(reader, writer, orch, pub)  # type: ignore[arg-type]
+    asyncio.run(p2.run())
+
+    assert len(orch.calls) == 1
+    rev = next(r for r in reader.reviews if r["_id"] == "r_impute")
+    assert rev["rating"] == 5
+
+
+def test_phase6_unresolvable_not_resent_to_llm_on_resume() -> None:
+    movies = [{"_id": "m1", "title": "Film", "year": 2020}]
+    reviews = [
+        {
+            "_id": "r_unres",
+            "movie_id": "m1",
+            "user_id": "u1",
+            "rating": None,
+            "text": "Texto descriptivo sin señal",
+            "date": "2020-01-01T00:00:00Z",
+        }
+    ]
+
+    class UnresolvableLlm:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def impute_batch(
+            self, chunk: list[dict[str, Any]]
+        ) -> list[tuple[str, None, str, str]]:
+            self.calls += 1
+            return [(str(chunk[0]["_id"]), None, "No resoluble", "fallback")]
+
+    reader = AuditAwareReader(movies=movies, reviews=reviews)
+    writer = IdempotentFaultyWriter(reader)
+    reader.writer_ref = writer
+    orch = UnresolvableLlm()
+    pub = FakeEventPublisher()
+
+    p1 = CleaningPipeline(reader, writer, orch, pub)  # type: ignore[arg-type]
+    asyncio.run(p1.run())
+    assert orch.calls == 1
+
+    reader.curation_state = {"completed": False, "phase": "5_vote_collisions"}
+    p2 = CleaningPipeline(reader, writer, orch, pub)  # type: ignore[arg-type]
+    asyncio.run(p2.run())
+    assert orch.calls == 1
+    assert reader.reviews[0]["rating"] is None
