@@ -7,6 +7,7 @@ from typing import Any
 from content_index import ContentIndex
 from domain import Movie, Review
 from flix_common.logger import setup_logger
+from fusion import DEFAULT_W_SVD
 from loader import DataLoader
 from neighbors import NeighborsIndex
 from popularity import PopularityIndex
@@ -31,10 +32,12 @@ class RecommenderState:
         loader: DataLoader | None = None,
         publisher: Any = None,
         max_retries: int = 3,
+        w_svd: float = DEFAULT_W_SVD,
     ) -> None:
         self.loader = loader or DataLoader()
         self.publisher = publisher
         self.max_retries = max_retries
+        self.w_svd = w_svd
         self.status = RecommenderStatus.WAITING
         self.movies: list[Movie] = []
         self.reviews: list[Review] = []
@@ -129,15 +132,21 @@ class RecommenderState:
                     popularity_index = await asyncio.to_thread(PopularityIndex, movies)
                     self.popularity_index = popularity_index
 
-                    # Precálculo del modelo colaborativo PureSVD (Commit 6 / Commit 7)
-                    def _fit_svd() -> SVDCollaborativeModel:
-                        m = SVDCollaborativeModel(
-                            variant="binarized", n_factors=10, random_state=42
-                        )
-                        m.fit(movies, reviews)
-                        return m
+                    # Precálculo condicional del modelo colaborativo PureSVD (Commit 6 / Commit 7)
+                    svd_model: SVDCollaborativeModel | None = None
+                    if self.w_svd > 0.0:
+                        def _fit_svd() -> SVDCollaborativeModel:
+                            m = SVDCollaborativeModel(
+                                variant="binarized", n_factors=10, random_state=42
+                            )
+                            m.fit(movies, reviews)
+                            return m
 
-                    svd_model = await asyncio.to_thread(_fit_svd)
+                        svd_model = await asyncio.to_thread(_fit_svd)
+                    else:
+                        logger.info(
+                            "Omitiendo entrenamiento de PureSVD en arranque (w_svd=0.0)."
+                        )
                     self.svd_model = svd_model
 
                     # Precálculo de recomendaciones personalizadas por usuario con explicaciones
@@ -147,6 +156,7 @@ class RecommenderState:
                             popularity_index,
                             reviews,
                             svd_model=svd_model,
+                            w_svd=self.w_svd,
                         )
                     )
                     self.user_recommender_index = user_recommender_index

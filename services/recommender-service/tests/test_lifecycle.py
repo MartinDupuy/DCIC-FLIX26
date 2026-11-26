@@ -1,11 +1,12 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from consumer import RecommenderLifecycleConsumer
 from domain import Movie, Review
 from flix_common.messaging import RK_CLEANING_DONE, RK_DATA_READY
 from state import RecommenderState, RecommenderStatus
+from svd_model import SVDCollaborativeModel
 
 
 class DummyLoader:
@@ -177,4 +178,41 @@ async def test_state_failed_after_exhausting_retries() -> None:
     assert success is False
     assert state.status == RecommenderStatus.FAILED
     assert failing_loader.calls == 2
+
+
+@pytest.mark.anyio
+async def test_injected_w_svd_reaches_user_recommender_index() -> None:
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader, w_svd=0.35)
+
+    success = await state.trigger_indexing(trigger_source="unit_test")
+    assert success is True
+    assert state.user_recommender_index is not None
+    assert state.user_recommender_index.w_svd == pytest.approx(0.35)
+
+
+@pytest.mark.anyio
+async def test_svd_skipped_when_w_svd_is_zero() -> None:
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader, w_svd=0.0)
+
+    with patch.object(SVDCollaborativeModel, "fit") as mock_fit:
+        success = await state.trigger_indexing(trigger_source="unit_test")
+
+    assert success is True
+    mock_fit.assert_not_called()
+    assert state.svd_model is None
+
+
+@pytest.mark.anyio
+async def test_svd_fitted_when_w_svd_is_positive() -> None:
+    dummy_loader = DummyLoader()
+    state = RecommenderState(loader=dummy_loader, w_svd=0.5)
+
+    with patch.object(SVDCollaborativeModel, "fit") as mock_fit:
+        success = await state.trigger_indexing(trigger_source="unit_test")
+
+    assert success is True
+    mock_fit.assert_called_once()
+    assert state.svd_model is not None
 
