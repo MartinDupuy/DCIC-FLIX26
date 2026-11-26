@@ -1,8 +1,8 @@
 # Evidencia de Validación de Arranque y Tolerancia a Fallos
 
 > **Fecha de ejecución:** `2026-11-26`  
-> **Rama / Commit base:** `docs/evidencia-arranque` (sobre `main` `92c0d2f`)  
-> **Estado:** Primera pasada completa (pre-congelamiento).
+> **Rama / Commit base:** `fix/indexacion-unica` (tras corregir doble indexación, `smoke_interactions_flow.py` y `ruff`)  
+> **Estado:** Corridas A–E en verde.
 
 ---
 
@@ -22,9 +22,9 @@
 
 | Corrida | Escenario | Tiempo total hasta `ready` | Estado de servicios | Resultado |
 | :--- | :--- | :---: | :--- | :--- |
-| **A** | Arranque en frío sin `.env` (fallback) | **56.34 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `3.27 s`, `indexing` -> `ready`: `12.64 s` en `/api/status`) | 11/11 `healthy` / `exited (0)` | **Aprobada con hallazgo** (ver §6) |
+| **A** | Arranque en frío sin `.env` (fallback) | **61.76 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `4.57 s`, `indexing` -> `ready`: `15.43 s`, indexación única `10.653 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
 | **B** | Arranque en frío con `.env` (`LLM_API_KEY` activa) | **811.53 s** de curación en `cleaning-agent` (`~13.5 min`, supera timeout de 120 s de `--observe`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
-| **C** | Segundo arranque (`down` + `up -d` sin `-v`) | **29.28 s** (`up -d` + `--observe`; `recommender-service` indexó en **9.69 s**) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
+| **C** | Segundo arranque (`down` + `up -d` sin `-v`) | **29.84 s** (`up -d` + `--observe`; `recommender-service` indexó en **9.69 s**) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
 
 ---
 
@@ -34,7 +34,7 @@
 - **`verify_network.py`:** **76 pruebas exitosas, 0 fallidas** (aislamiento de redes `edge`, `backend`, `messaging`, `data`, `egress`, puertos y secretos por servicio).
 - **`smoke_catalog_flow.py`:** **PASS** (19.153 películas, 25 géneros, paginación, filtros, búsqueda, detalle, 404 y `/api/audit` no expuesta en gateway).
 - **`smoke_cleaning_pipeline.py`:** **PASS** (`llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`).
-- **`smoke_interactions_flow.py`:** Pasos 1–4 **PASS** (`GET /api/users` sin emails, rechazos 422, guardia `ready`, ingesta HTTP 202 y upsert). Paso 5 falló en aserción estática obsoleta (`mongo_writer_password` en `docker-compose.yml`, migrado a volúmenes de `secrets-init`).
+- **`smoke_interactions_flow.py`:** **PASS** (`[1/4]` a `[4/4]`: `GET /api/users` sin emails, rechazos 422, guardia `ready`, ingesta HTTP 202 y upsert).
 - **`smoke_data_layer_roundtrip.py`:** Requiere ejecutarse dentro de la red Docker (en host no existe `/run/secrets/catalog_token`).
 
 ### Corrida B — Arranque en frío con clave Gemini
@@ -46,8 +46,8 @@
     1. `review=6af3753e68313c9a2da09b57` -> rating `3`: *"Película regular o aceptable para pasar el rato, con ritmo irregular pero pasable."*
     2. `review=6af3753e68313c9a2da09b60` -> rating `3`: *"Critica tibia que destaca lo visual pero lamenta la falta de profundidad emocional."*
     3. `review=6af3753e68313c9a2da09b65` -> rating `4`: *"Muy buena dirección y estilo visual, generando una experiencia entretenida y sólida."*
-- **`test_chat_flow.py`:** **6/6 PASS** (estado, 422, anti-alucinación en 3 recomendaciones, fuera de dominio, multi-turno y aislamiento de credenciales).
-- **`test_translation_flow.py`:** **PASS** (traducción HTTP 200, rechazo 422, aislamiento de `LLM_API_KEY` y `llm_service_token`).
+- **`smoke_chat_flow.py`:** **6/6 PASS** (estado, 422, anti-alucinación en 3 recomendaciones, fuera de dominio, multi-turno y aislamiento de credenciales).
+- **`smoke_translation_flow.py`:** **PASS** (traducción HTTP 200, rechazo 422, aislamiento de `LLM_API_KEY` y `llm_service_token`).
 - **Bundle del frontend (`grep -r AIza /usr/share/nginx/html || true`):** Sin coincidencias.
 
 ### Corrida C — Segundo arranque (persistencia)
@@ -70,7 +70,7 @@
 
 ## 5. Corrida E — Higiene de Entrega
 
-- **`python -m ruff check .`:** Sin errores en `libs/` ni en ninguno de los 8 `services/`; 7 advertencias `E501` pendientes únicamente en `scripts/test_chat_flow.py` y `scripts/test_translation_flow.py`.
+- **`python -m ruff check .`:** **All checks passed!** (0 errores en `libs/`, `services/` y `scripts/`).
 - **`pytest` por componente:**
   - `libs/flix_common`: **106 passed**
   - `api-gateway`: **45 passed**
@@ -79,15 +79,15 @@
   - `data-reader`: **100% passed**
   - `data-writer`: **100% passed**
   - `llm-service`: **100% passed**
-  - `recommender-service`: **77 passed**
+  - `recommender-service`: **78 passed**
   - `user-service`: **41 passed**
 - **`docker compose config -q`:** Exit code `0` (`COMPOSE_CONFIG_OK`).
 - **Búsqueda de secretos (`git grep -n "AIza" -- .`):** Sin claves filtradas (solo patrones de verificación en documentación/tests).
 
 ---
 
-## 6. Hallazgos abiertos para corrección previa al congelamiento
+## 6. Resolución de hallazgos previos
 
-1. **Transición prematura a `ready` durante arranque en frío (Corrida A y D1):** En `smoke_status_flow.py --observe`, `/api/status` reportó `phase='ready'` ~10 s después de iniciar `indexing`, mientras `recommender-service` seguía construyendo sus índices (tardó ~19 s en total), provocando un `HTTP 503 RECOMMENDER_NOT_READY` inmediato en `GET /users/usr_0001/recommendations` hasta que el recomendador terminó segundos después.
-2. **Aserción estática desactualizada en `scripts/smoke_interactions_flow.py`:** La verificación final de arquitectura busca `mongo_writer_password` literal en `docker-compose.yml`, pero las credenciales ahora se montan mediante volúmenes de `secrets-init`.
-3. **Largo de línea `E501` en `scripts/test_chat_flow.py` y `scripts/test_translation_flow.py`:** 7 líneas superan 100 caracteres.
+1. **Transición prematura a `ready` (`fix/indexacion-unica`):** Corregido en `services/recommender-service/consumer.py` disparando `trigger_indexing` únicamente ante `lifecycle.data.ready` (una sola línea `building` en arranque en frío; `smoke_status_flow.py --observe` pasa sin violaciones y obtiene `HTTP 200` en el primer `ready`).
+2. **`scripts/smoke_interactions_flow.py`:** Eliminado el paso 5 obsoleto (`mongo_writer_password` literal), renumerado a `[1/4]`–`[4/4]`.
+3. **Ruff `E501` y nombres de scripts:** Líneas largas envueltas y scripts renombrados a `scripts/smoke_chat_flow.py` y `scripts/smoke_translation_flow.py`.
