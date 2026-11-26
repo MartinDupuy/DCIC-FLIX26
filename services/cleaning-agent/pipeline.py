@@ -509,9 +509,18 @@ class CleaningPipeline:
                         m_id = str(r.get("movie_id"))
                         r["movie_title"] = movie_titles_map.get(m_id, "")
 
-                    for i in range(0, len(remaining_imputation), self.llm_batch_size):
-                        chunk = remaining_imputation[i : i + self.llm_batch_size]
-                        imputation_results = await self.orchestrator.impute_batch(chunk)
+                    chunks = [
+                        remaining_imputation[i : i + self.llm_batch_size]
+                        for i in range(0, len(remaining_imputation), self.llm_batch_size)
+                    ]
+                    if hasattr(self.orchestrator, "impute_batches"):
+                        all_batch_results = await self.orchestrator.impute_batches(chunks)
+                    else:
+                        all_batch_results = [
+                            await self.orchestrator.impute_batch(chunk) for chunk in chunks
+                        ]
+
+                    for imputation_results in all_batch_results:
 
                         impute_audits: list[AuditEntry] = []
                         impute_items: list[BulkUpdateReviewItem] = []

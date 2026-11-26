@@ -420,3 +420,155 @@ def test_orchestrator_circuit_breaker_on_invalid_key_or_model_not_found(
     assert res[0][3] == "fallback"
     assert orch.circuit_open is True
     assert "MODEL_NOT_FOUND" in orch.circuit_open_reason
+
+
+class AsyncStreamQueue:
+    """Cola asíncrona falsa cuyo iterator() espera mensajes dinámicos hasta que se cancele."""
+
+    def __init__(self) -> None:
+        self._items: asyncio.Queue[FakeIncomingMessage] = asyncio.Queue()
+
+    async def put(self, msg: FakeIncomingMessage) -> None:
+        await self._items.put(msg)
+
+    def iterator(self) -> Any:
+        items = self._items
+
+        class _AsyncIterCtx:
+            async def __aenter__(self) -> Self:
+                return self
+
+            async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+                return None
+
+            def __aiter__(self) -> Self:
+                return self
+
+            async def __anext__(self) -> FakeIncomingMessage:
+                return await items.get()
+
+        return _AsyncIterCtx()
+
+
+def test_orchestrator_impute_batches_out_of_order_correlation(
+    fake_exchange: FakeExchange,
+) -> None:
+    """Verifica correlación exacta cuando las respuestas llegan desordenadas en paralelo."""
+    orch = LlmImputationOrchestrator(connection_url="amqp://test", max_concurrency=3)
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+    stream_queue = AsyncStreamQueue()
+    orch.response_queue = stream_queue  # type: ignore[assignment]
+
+    async def run_test() -> list[list[tuple[str, int | None, str, str]]]:
+        async def patch_publish(msg: aio_pika.Message, routing_key: str, **kwargs: Any) -> None:
+            fake_exchange.published.append((msg, routing_key))
+            body = json.loads(msg.body.decode("utf-8"))
+            batch_id = body["payload"]["batch_id"]
+            rev = body["payload"]["reviews"][0]
+            rid = rev["review_id"]
+            idx = int(rid.replace("r", ""))
+            rating = 5 - idx
+            delay = (3 - idx) * 0.02
+
+            async def delayed_reply() -> None:
+                await asyncio.sleep(delay)
+                resp_payload = LlmImputationResponsePayload(
+                    batch_id=batch_id,
+                    results=[ImputedRating(review_id=rid, rating=rating, justification=f"J-{rid}")],
+                    failed=[],
+                )
+                resp_msg = LlmImputationResponse(payload=resp_payload)
+                fake_msg = FakeIncomingMessage(
+                    body=resp_msg.model_dump_json().encode("utf-8"),
+                    correlation_id=msg.correlation_id,
+                )
+                await stream_queue.put(fake_msg)
+
+            asyncio.create_task(delayed_reply())
+
+        fake_exchange.publish = patch_publish  # type: ignore[assignment]
+        batches = [
+            [{"_id": "r0", "text": "Excelente"}],
+            [{"_id": "r1", "text": "Normal"}],
+            [{"_id": "r2", "text": "Mala"}],
+        ]
+        return await orch.impute_batches(batches, concurrency=3, timeout=2.0)
+
+    results = asyncio.run(run_test())
+    assert len(results) == 3
+    assert results[0] == [("r0", 5, "J-r0", "llm")]
+    assert results[1] == [("r1", 4, "J-r1", "llm")]
+    assert results[2] == [("r2", 3, "J-r2", "llm")]
+    assert orch.circuit_open is False
+
+
+def test_orchestrator_impute_batches_consecutive_timeouts_cut_and_cancel(
+    fake_exchange: FakeExchange,
+) -> None:
+    """Dos timeouts consecutivos en orden de envío abren el circuito y cancelan pendientes."""
+    orch = LlmImputationOrchestrator(connection_url="amqp://test", max_concurrency=3)
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+    orch.response_queue = AsyncStreamQueue()  # type: ignore[assignment]
+
+    batches = [
+        [{"_id": f"r{i}", "text": "Una película entretenida"}]
+        for i in range(5)
+    ]
+    results = asyncio.run(orch.impute_batches(batches, concurrency=3, timeout=0.06))
+
+    assert len(results) == 5
+    for idx, batch_res in enumerate(results):
+        assert batch_res[0][0] == f"r{idx}"
+        assert batch_res[0][3] == "fallback"
+    assert orch.circuit_open is True
+    assert orch.consecutive_failures == 2
+    # Con concurrencia=3 y timeout en los 2 primeros lotes, los lotes 3 y 4 no deben publicarse
+    assert len(fake_exchange.published) <= 3
+
+
+def test_orchestrator_impute_batches_fatal_error_opens_circuit_immediately(
+    fake_exchange: FakeExchange,
+) -> None:
+    """Un error fatal de API key abre el circuito y evita publicar los lotes restantes."""
+    orch = LlmImputationOrchestrator(connection_url="amqp://test", max_concurrency=2)
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+    stream_queue = AsyncStreamQueue()
+    orch.response_queue = stream_queue  # type: ignore[assignment]
+
+    async def run_test() -> list[list[tuple[str, int | None, str, str]]]:
+        async def patch_publish(msg: aio_pika.Message, routing_key: str, **kwargs: Any) -> None:
+            fake_exchange.published.append((msg, routing_key))
+            if len(fake_exchange.published) == 1:
+                body = json.loads(msg.body.decode("utf-8"))
+                batch_id = body["payload"]["batch_id"]
+                resp_payload = LlmImputationResponsePayload(
+                    batch_id=batch_id,
+                    results=[],
+                    failed=[
+                        ImputationFailure(
+                            review_id="r0",
+                            reason=ImputationFailureReason.PROVIDER_ERROR,
+                            detail="[INVALID_API_KEY] Clave inválida",
+                        )
+                    ],
+                )
+                resp_msg = LlmImputationResponse(payload=resp_payload)
+                fake_msg = FakeIncomingMessage(
+                    body=resp_msg.model_dump_json().encode("utf-8"),
+                    correlation_id=msg.correlation_id,
+                )
+                await stream_queue.put(fake_msg)
+
+        fake_exchange.publish = patch_publish  # type: ignore[assignment]
+        batches = [
+            [{"_id": f"r{i}", "text": "Buena película"}]
+            for i in range(4)
+        ]
+        return await orch.impute_batches(batches, concurrency=2, timeout=0.5)
+
+    results = asyncio.run(run_test())
+    assert len(results) == 4
+    assert all(batch_res[0][3] == "fallback" for batch_res in results)
+    assert orch.circuit_open is True
+    assert "INVALID_API_KEY" in orch.circuit_open_reason
+    assert len(fake_exchange.published) <= 2
