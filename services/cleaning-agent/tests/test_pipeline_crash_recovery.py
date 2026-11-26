@@ -167,11 +167,37 @@ def _run_crash_then_recover(
     return reader, writer
 
 
-@pytest.mark.xfail(strict=True, reason="FIX-A1: fase 1 escribe antes de auditar y pierde auditoria")
 def test_crash_recovery_phase1_normalization() -> None:
     expected = _audit_keys(_run_reference_pipeline())
-    _, writer = _run_crash_then_recover(("save_audit_batch", 1))
+    _, writer = _run_crash_then_recover(("bulk_update_movies", 1))
     assert _audit_keys(writer.saved_audits) == expected
+    assert writer.call_order.index("save_audit_batch") < writer.call_order.index(
+        "bulk_update_movies"
+    )
+
+
+def test_phase1_saves_audits_without_write_items(monkeypatch) -> None:
+    from flix_common.contracts.audit import AnomalyType, AuditEntry
+
+    movies = [{"_id": "m_only_audit", "title": "Clean", "year": 2020}]
+    reader = FakeDataReader(movies=movies, reviews=[])
+    writer = IdempotentFaultyWriter(reader)
+    orch = DeterministicFakeLlm()
+    pub = FakeEventPublisher()
+
+    audit_entry = AuditEntry(
+        anomaly_type=AnomalyType.INVALID_YEAR,
+        entity_type="movie",
+        entity_id="m_only_audit",
+        description="Observacion sin escritura",
+        before={"year": 2020},
+        after={"year": 2020},
+    )
+    monkeypatch.setattr("pipeline.clean_movie", lambda m: (None, None, [audit_entry]))
+
+    pipeline = CleaningPipeline(reader, writer, orch, pub)  # type: ignore[arg-type]
+    asyncio.run(pipeline.run())
+    assert any(a["entity_id"] == "m_only_audit" for a in writer.saved_audits)
 
 
 @pytest.mark.xfail(strict=True, reason="FIX-A1: fase 2 elimina antes de auditar y pierde auditoria")

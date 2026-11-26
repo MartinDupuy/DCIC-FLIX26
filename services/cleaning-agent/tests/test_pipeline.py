@@ -353,14 +353,14 @@ def test_pipeline_audit_is_persisted_after_mutations() -> None:
 
     asyncio.run(pipeline.run())
 
-    # En call_order, cada mutación masiva o eliminación debe preceder a save_audit_batch
+    # En call_order, save_audit_batch debe preceder a bulk_update_movies (FIX-A1)
     first_update_idx = fake_writer.call_order.index("bulk_update_movies")
     first_audit_idx = fake_writer.call_order.index("save_audit_batch")
-    assert first_update_idx < first_audit_idx
+    assert first_audit_idx < first_update_idx
 
 
-def test_pipeline_failed_mutation_skips_audit() -> None:
-    """Verifica que si la escritura en writer falla, la auditoría no se persiste (FIX-R6)."""
+def test_pipeline_failed_mutation_preserves_audit() -> None:
+    """Verifica que si la escritura en writer falla, la auditoría ya quedó persistida (FIX-A1)."""
     import pytest
 
     raw_movies = [{"_id": "m1", "title": "Alien", "year": "1979è"}]
@@ -384,7 +384,7 @@ def test_pipeline_failed_mutation_skips_audit() -> None:
     with pytest.raises(RuntimeError, match="Error de conexión"):
         asyncio.run(pipeline.run())
 
-    assert len(fake_writer.saved_audits) == 0
+    assert len(fake_writer.saved_audits) == 2
 
 
 def test_pipeline_total_anomalies_from_audit_log() -> None:

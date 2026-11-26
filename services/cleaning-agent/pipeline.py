@@ -198,6 +198,8 @@ class CleaningPipeline:
                         )
                     )
 
+            if movie_audits:
+                await self._save_audits_in_batches(movie_audits)
             if movie_items:
                 for i in range(0, len(movie_items), MAX_BATCH_SIZE):
                     chunk = movie_items[i : i + MAX_BATCH_SIZE]
@@ -205,7 +207,6 @@ class CleaningPipeline:
                         self.writer.bulk_update_movies,
                         BulkUpdateMoviesParams(items=chunk),
                     )
-                await self._save_audits_in_batches(movie_audits)
 
             raw_reviews = await self._fetch_all_reviews()
             review_items: list[BulkUpdateReviewItem] = []
@@ -224,6 +225,8 @@ class CleaningPipeline:
                         )
                     )
 
+            if review_audits:
+                await self._save_audits_in_batches(review_audits)
             if review_items:
                 for i in range(0, len(review_items), MAX_BATCH_SIZE):
                     chunk = review_items[i : i + MAX_BATCH_SIZE]
@@ -231,7 +234,6 @@ class CleaningPipeline:
                         self.writer.bulk_update_reviews,
                         BulkUpdateReviewsParams(items=chunk),
                     )
-                await self._save_audits_in_batches(review_audits)
 
             await asyncio.to_thread(
                 self.writer.update_curation_state,
