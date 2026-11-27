@@ -3,12 +3,14 @@
 import asyncio
 import json
 import os
+from collections.abc import Callable
 from typing import Any
 
 import aio_pika
 from flix_common.contracts.llm import (
     ImputationFailure,
     ImputationFailureReason,
+    LlmBatchError,
     LlmImputationRequest,
     LlmImputationResponse,
     LlmImputationResponsePayload,
@@ -34,10 +36,14 @@ class LlmConsumer:
         connection_url: str,
         provider: LlmProvider,
         prefetch_count: int = DEFAULT_LLM_CONCURRENCY,
+        ready_event: asyncio.Event | None = None,
+        readiness_error_getter: Callable[[], str | None] | None = None,
     ) -> None:
         self.connection_url = connection_url
         self.provider = provider
         self.prefetch_count = prefetch_count
+        self.ready_event = ready_event
+        self.readiness_error_getter = readiness_error_getter
         self.connection: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
         self.exchange: aio_pika.abc.AbstractExchange | None = None
@@ -105,11 +111,22 @@ class LlmConsumer:
         )
 
         try:
-            # 2. Invocación al proveedor LLM
-            payload, err = await self.provider.generate_ratings(
-                reviews=req.payload.reviews,
-                batch_id=batch_id,
+            # 2. Invocación al proveedor LLM (o error inmediato si falló la preparación del modelo)
+            readiness_err = (
+                self.readiness_error_getter() if self.readiness_error_getter is not None else None
             )
+            if readiness_err:
+                payload = None
+                err = LlmBatchError(
+                    code="MODEL_NOT_READY",
+                    detail=readiness_err,
+                    retryable=False,
+                )
+            else:
+                payload, err = await self.provider.generate_ratings(
+                    reviews=req.payload.reviews,
+                    batch_id=batch_id,
+                )
 
             # 3. Construcción del payload de respuesta
             if err is not None:
@@ -178,6 +195,22 @@ class LlmConsumer:
 
             assert self.queue is not None
             self.is_running = True
+
+            if self.ready_event is not None and not self.ready_event.is_set():
+                logger.info("Esperando readiness del modelo LLM antes de consumir mensajes...")
+                ready_wait = asyncio.create_task(self.ready_event.wait())
+                stop_wait = asyncio.create_task(self._stop_event.wait())
+                done, pending = await asyncio.wait(
+                    {ready_wait, stop_wait},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task_p in pending:
+                    task_p.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                if self._stop_event.is_set():
+                    return
+
             logger.info(f"Iniciando consumo en cola {QUEUE_LLM_REQUESTS}...")
 
             sem = asyncio.Semaphore(max(1, self.prefetch_count))

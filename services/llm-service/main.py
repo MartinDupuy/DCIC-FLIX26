@@ -30,6 +30,7 @@ from flix_common.contracts.translation import (
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
+from model_manager import ModelManager
 from provider import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, LlmProvider, build_provider
 from translator import TranslationServiceError, Translator
 
@@ -46,6 +47,8 @@ LLM_PROVIDER = (
 )
 LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
 LLM_API_KEY = os.getenv("LLM_API_KEY")
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://ollama:11434")
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30s")
 LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
@@ -66,13 +69,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     encoded_pass = urllib.parse.quote_plus(rabbit_pass)
     amqp_url = f"amqp://{RABBITMQ_USER}:{encoded_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
 
-    # 2. Inicializar LlmProvider, Translator, CatalogClient, ChatOrchestrator y LlmConsumer
+    # 2. Inicializar LlmProvider, ModelManager, Translator, ChatOrchestrator y LlmConsumer
     api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
     provider = build_provider(
         provider_name=LLM_PROVIDER,
         api_key=api_key_clean,
         model=LLM_MODEL,
         max_concurrency=LLM_CONCURRENCY,
+        base_url=LLM_BASE_URL,
+    )
+    model_manager = ModelManager(
+        provider_name=provider.provider_name,
+        model=provider.model,
+        base_url=LLM_BASE_URL,
+        keep_alive=OLLAMA_KEEP_ALIVE,
     )
     translator = Translator(provider=provider)
     catalog_client = CatalogClient()
@@ -84,16 +94,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         connection_url=amqp_url,
         provider=provider,
         prefetch_count=LLM_CONCURRENCY,
+        ready_event=model_manager.ready_event,
+        readiness_error_getter=lambda: model_manager.error,
     )
 
     app.state.consumer = consumer
     app.state.provider = provider
+    app.state.model_manager = model_manager
     app.state.translator = translator
     app.state.catalog_client = catalog_client
     app.state.chat_orchestrator = chat_orchestrator
 
-    # 3. Lanzar tarea asíncrona del consumidor en segundo plano
+    # 3. Lanzar preparación del modelo y consumidor asíncrono en segundo plano
+    model_task = asyncio.create_task(model_manager.ensure_ready())
     consumer_task = asyncio.create_task(consumer.run())
+    app.state.model_task = model_task
     app.state.consumer_task = consumer_task
     logger.info("Consumidor asíncrono lanzado exitosamente en lifespan.")
 
@@ -102,9 +117,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         logger.info("Deteniendo consumidor asíncrono...")
         consumer.stop()
-        if not consumer_task.done():
-            consumer_task.cancel()
-            await asyncio.gather(consumer_task, return_exceptions=True)
+        for bg_task in (consumer_task, model_task):
+            if not bg_task.done():
+                bg_task.cancel()
+        await asyncio.gather(consumer_task, model_task, return_exceptions=True)
         await consumer.close()
         logger.info(f"{SERVICE_NAME} apagado ordenadamente.")
 
@@ -151,6 +167,18 @@ def health(response: Response) -> HealthCheckResponse:
     if not is_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
+    model_manager: ModelManager | None = getattr(app.state, "model_manager", None)
+    model_details = (
+        model_manager.status_details()
+        if model_manager is not None
+        else {
+            "model_ready": True,
+            "model_stage": "ready",
+            "download_progress": 100.0,
+            "model_error": None,
+        }
+    )
+
     return create_health_response(
         service=SERVICE_NAME,
         status=current_status,
@@ -160,6 +188,7 @@ def health(response: Response) -> HealthCheckResponse:
             "api_key_configured": api_key_set,
             "provider": provider_name,
             "model": LLM_MODEL,
+            **model_details,
         },
     )
 
