@@ -17,6 +17,7 @@ from flix_common.contracts.llm import (
 from flix_common.logger import setup_logger
 from parser import parse_imputation_response
 from prompt import get_gemini_payload
+from provider_base import LlmProvider
 
 # Configuración de logging seguro (nunca registrar payloads con reseñas ni claves)
 logger = setup_logger("llm-provider")
@@ -24,12 +25,15 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_LLM_PROVIDER = "gemini"
 DEFAULT_LLM_MODEL = "gemini-2.5-flash"
 DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 class GeminiProvider:
     """Cliente asíncrono para la API de Google Gemini con control estricto de reintentos."""
+
+    provider_name = "gemini"
 
     def __init__(
         self,
@@ -452,3 +456,26 @@ class GeminiProvider:
         finally:
             if should_close_client:
                 await client.aclose()
+
+
+def build_provider(
+    provider_name: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    max_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+) -> LlmProvider:
+    """Construye el proveedor LLM activo según configuración (F1)."""
+    selected = (
+        provider_name.strip().lower()
+        if provider_name
+        else os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER).strip().lower()
+    ) or DEFAULT_LLM_PROVIDER
+
+    if selected == "gemini":
+        return GeminiProvider(
+            api_key=api_key,
+            model=model,
+            max_concurrency=max_concurrency,
+        )
+
+    raise ValueError(f"Proveedor LLM no soportado: {selected}")

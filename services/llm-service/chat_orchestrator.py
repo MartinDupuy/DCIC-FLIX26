@@ -28,7 +28,7 @@ from planner_prompt import (
     build_planner_prompt,
     parse_planner_response,
 )
-from provider import GeminiProvider
+from provider import LlmProvider
 
 logger = setup_logger("chat-orchestrator")
 
@@ -86,7 +86,7 @@ class ChatOrchestrator:
 
     def __init__(
         self,
-        provider: GeminiProvider,
+        provider: LlmProvider,
         catalog_client: CatalogClient,
         max_concurrency: int = DEFAULT_CHAT_CONCURRENCY,
         rate_limiter: ChatRateLimiter | None = None,

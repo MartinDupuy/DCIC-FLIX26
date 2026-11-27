@@ -19,7 +19,7 @@ from flix_common.messaging import (
     QUEUE_LLM_REQUESTS,
     QUEUE_LLM_RESPONSES,
 )
-from provider import GeminiProvider
+from provider import LlmProvider
 from pydantic import ValidationError
 
 logger = setup_logger("llm-consumer")
@@ -32,7 +32,7 @@ class LlmConsumer:
     def __init__(
         self,
         connection_url: str,
-        provider: GeminiProvider,
+        provider: LlmProvider,
         prefetch_count: int = DEFAULT_LLM_CONCURRENCY,
     ) -> None:
         self.connection_url = connection_url

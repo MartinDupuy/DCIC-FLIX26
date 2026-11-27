@@ -30,7 +30,7 @@ from flix_common.contracts.translation import (
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
-from provider import DEFAULT_LLM_MODEL, GeminiProvider
+from provider import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, LlmProvider, build_provider
 from translator import TranslationServiceError, Translator
 
 SERVICE_NAME = "llm-service"
@@ -41,6 +41,9 @@ logger = setup_logger(SERVICE_NAME)
 
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
+LLM_PROVIDER = (
+    os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER).strip().lower() or DEFAULT_LLM_PROVIDER
+)
 LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
@@ -49,7 +52,7 @@ LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Gestiona el ciclo de vida del microservicio y el consumidor en background."""
-    logger.info(f"Iniciando {SERVICE_NAME} con modelo: {LLM_MODEL}")
+    logger.info(f"Iniciando {SERVICE_NAME} con proveedor={LLM_PROVIDER}, modelo={LLM_MODEL}")
 
     # 1. Cargar contraseña de RabbitMQ y construir URL de conexión AMQP
     try:
@@ -63,9 +66,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     encoded_pass = urllib.parse.quote_plus(rabbit_pass)
     amqp_url = f"amqp://{RABBITMQ_USER}:{encoded_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
 
-    # 2. Inicializar GeminiProvider, Translator, CatalogClient, ChatOrchestrator y LlmConsumer
+    # 2. Inicializar LlmProvider, Translator, CatalogClient, ChatOrchestrator y LlmConsumer
     api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-    provider = GeminiProvider(
+    provider = build_provider(
+        provider_name=LLM_PROVIDER,
         api_key=api_key_clean,
         model=LLM_MODEL,
         max_concurrency=LLM_CONCURRENCY,
@@ -126,6 +130,8 @@ def check_egress() -> dict[str, Any]:
 def health(response: Response) -> HealthCheckResponse:
     consumer: LlmConsumer | None = getattr(app.state, "consumer", None)
     consumer_task: asyncio.Task[Any] | None = getattr(app.state, "consumer_task", None)
+    provider_obj: LlmProvider | None = getattr(app.state, "provider", None)
+    provider_name = provider_obj.provider_name if provider_obj else LLM_PROVIDER
 
     is_rabbit_connected = consumer is not None and consumer.is_connected
     is_task_running = consumer_task is not None and not consumer_task.done()
@@ -152,6 +158,7 @@ def health(response: Response) -> HealthCheckResponse:
             "rabbitmq": rabbit_details,
             "egress": egress_status,
             "api_key_configured": api_key_set,
+            "provider": provider_name,
             "model": LLM_MODEL,
         },
     )
@@ -195,10 +202,14 @@ async def translate(
 
     translator: Translator | None = getattr(app.state, "translator", None)
     if translator is None:
-        provider: GeminiProvider | None = getattr(app.state, "provider", None)
+        provider: LlmProvider | None = getattr(app.state, "provider", None)
         if provider is None:
             api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-            provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+            provider = build_provider(
+                provider_name=LLM_PROVIDER,
+                api_key=api_key_clean,
+                model=LLM_MODEL,
+            )
             app.state.provider = provider
         translator = Translator(provider=provider)
         app.state.translator = translator
@@ -249,10 +260,14 @@ async def chat(
 
     orchestrator: ChatOrchestrator | None = getattr(app.state, "chat_orchestrator", None)
     if orchestrator is None:
-        provider: GeminiProvider | None = getattr(app.state, "provider", None)
+        provider: LlmProvider | None = getattr(app.state, "provider", None)
         if provider is None:
             api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-            provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+            provider = build_provider(
+                provider_name=LLM_PROVIDER,
+                api_key=api_key_clean,
+                model=LLM_MODEL,
+            )
             app.state.provider = provider
         catalog_client: CatalogClient | None = getattr(app.state, "catalog_client", None)
         if catalog_client is None:
