@@ -84,12 +84,6 @@ def load_service_tokens(secrets_dir: str = "/run/secrets") -> dict[str, str]:
     return _cached_tokens
 
 
-def clear_tokens_cache() -> None:
-    """Helper para tests: resetea la caché de tokens."""
-    global _cached_tokens
-    _cached_tokens = {}
-
-
 def get_current_caller(
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> str:
