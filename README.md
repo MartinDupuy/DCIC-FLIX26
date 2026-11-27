@@ -7,7 +7,11 @@ Plataforma de streaming y recomendación de películas del DCIC. Esqueleto distr
 ## 📋 Requisitos previos
 
 - **Docker** 24.0+ y **Docker Compose** v2.20+
-- **Python** 3.10+ (opcional, para ejecutar la suite de verificación de redes en el host sin entrar a los contenedores)
+- **Recursos para el LLM local por defecto (`ollama/ollama:0.40.18` + `qwen2.5:1.5b`):**
+  - **RAM:** mínimo **4 GiB** libres para Docker Desktop/Engine (consumo medido de `flix-ollama`: **3.11 GiB**, liberado tras inactividad con `OLLAMA_KEEP_ALIVE=30s`).
+  - **Disco:** ~**2 GiB** libres para la imagen de Ollama y el volumen persistente `ollama_models` (`qwen2.5:1.5b` ocupa ~986 MB).
+  - **Red:** conexión a internet únicamente en el **primer arranque en frío** sin `.env` para descargar el modelo; los arranques posteriores reutilizan `ollama_models` sin descargar de nuevo (ejecutar `docker compose down -v` borra ese volumen).
+- **Python** 3.10+ (opcional, para ejecutar la suite de verificación de redes y smokes en el host)
 
 ---
 
@@ -39,28 +43,30 @@ El arranque inicial es 100% desatendido:
 
 ## 🤖 Configuración del Proveedor LLM y Degradación Elegante
 
-La plataforma integra **Google Gemini** para la imputación semántica de calificaciones faltantes en reseñas (§5.2):
+La plataforma soporta inferencia semántica (§5.2), traducción (E6a) y chat cinéfilo (E6b) mediante dos proveedores intercambiables bajo la misma interfaz (`LlmProvider`):
 
-1. **Evaluación con LLM real (§5.2):** La clave de API no se almacena en el repositorio ni en imágenes Docker (se entrega por separado). Para ejecutar la curación con inferencia semántica real de Gemini:
+1. **Modo por defecto sin `.env` ni `LLM_API_KEY` (Ollama local — §2 y §5.2):**
+   - Con `docker compose up --build -d` desde un clon limpio y sin archivo `.env`, `llm-service` selecciona automáticamente el servicio local **`ollama`** (`ollama/ollama:0.40.18`, modelo **`qwen2.5:1.5b`**), en la red `egress` sin puertos expuestos al host.
+   - En el primer arranque, `llm-service` descarga `qwen2.5:1.5b` en segundo plano al volumen `ollama_models` (el banner de la UI muestra *"Preparando modelo"* con el progreso) sin bloquear el catálogo, y comienza a consumir `llm.requests` apenas el modelo queda verificado (`model_ready: true`).
+   - En los arranques siguientes (`docker compose down && docker compose up -d`), el modelo ya está en `ollama_models` y no se vuelve a descargar. Nota: la calidad de traducción y chat con el SLM local de 1.5B es menor que con Gemini.
+2. **Cambio opcional a Google Gemini (con clave de API):**
    ```bash
    cp .env.example .env
    # Editar .env y definir LLM_API_KEY=<clave_entregada_por_separado>
-   docker compose down -v && docker compose up --build
+   docker compose down -v && docker compose up --build -d
    ```
-   - **Mensaje sugerido para entrega a la cátedra:** *"Para evaluar la integración real del LLM (§5.2), copiar `.env.example` a `.env`, asignar en `LLM_API_KEY=` la clave provista por separado y levantar con `docker compose up --build`. Sin clave el sistema arranca igual y degrada al clasificador léxico de contingencia."*
-2. **Degradación elegante y visibilidad en `/audit`:**
-   - **Con clave activa:** `llm-service` reporta `api_key_configured: true` (modelo `gemini-flash-lite-latest`), `cleaning-agent` imputa con `imputation_method: "llm"` y adjunta `llm_justification` en cada registro.
-   - **Sin clave o ante fallas del proveedor:** `llm-service` reporta `api_key_configured: false` y `cleaning-agent` activa su *circuit breaker* de inmediato, delegando al clasificador léxico local (`imputation_method: "fallback"`).
-   - **Tablero `/audit`:** Separa explícitamente las métricas en tres tarjetas independientes: **Imputadas por LLM**, **Clasificador léxico de contingencia** y **Sin resolver** (`unresolvable_rating`), evitando mezclar reseñas sin señal afectiva con imputaciones reales.
-3. **Evidencia de la corrida con LLM, concurrencia y tiempos esperados:**
-   - **Concurrencia (`LLM_CONCURRENCY`, default `4`):** `cleaning-agent` y `llm-service` procesan lotes de imputación en paralelo respetando el corte consistente del *circuit breaker* en orden de envío.
-   - **Tiempos esperados de arranque en frío hasta `ready`:**
-     - **Sin `LLM_API_KEY` (fallback léxico):** ~`14–57 s` en `--observe` (`13.72 s` con respuesta inmediata `MISSING_API_KEY`; `56.83 s` si `llm-service` está caído y dispara 2 timeouts consecutivos).
-     - **Con `LLM_API_KEY` activa (`LLM_CONCURRENCY=4`):** ~`3 min` (`178.82 s` en `--observe`; `184.05 s` de curación total en `cleaning-agent`, reduciendo los `811.53 s` secuenciales previos).
-     - **Segundo arranque (volúmenes preservados):** ~`29.5 s` totales (`0.00 s` en `--observe`, ya `ready`).
-   - **Procedimiento de observación recomendado:** Ejecutar `python scripts/smoke_status_flow.py --observe --timeout 300` (con clave activa) o `--timeout 120` (sin clave) para monitorear las transiciones `cleaning` -> `indexing` -> `ready` sin asumir falla prematura durante la fase 6.
-   - **Verificación reproducible:** Ejecutar `python scripts/smoke_cleaning_pipeline.py --require-llm` una vez finalizada la curación. El script exige `llm > 0` sobre `imputed_rating`, imprime los conteos por método y lista hasta 3 justificaciones de ejemplo en formato Markdown.
-   - **Última medición con clave activa (`LLM_CONCURRENCY=4`, `2026-11-26`):** modelo `gemini-flash-lite-latest`, conteos: `llm: 1320`, `fallback: 360` (lotes que excedieron reintentos ante *rate limit* 429), `unresolvable_rating: 450`. Sin clave activa, la degradación verificada registra `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`.
+   Si `LLM_API_KEY` está definida, `llm-service` cambia automáticamente a **`gemini`** (sin tocar el resto de los servicios). La clave ingresa únicamente a `llm-service` y nunca llega al navegador ni a otros contenedores.
+3. **Topes, degradación elegante y auditoría en `/audit`:**
+   - **Presupuesto y timeouts:** `cleaning-agent` acota la espera por lote (`LLM_BATCH_TIMEOUT=240s`, `LLM_BATCH_SIZE=10`) y el presupuesto global (`LLM_TOTAL_BUDGET_SEC=300s`). Si el presupuesto vence o si `ollama`/internet fallan en el primer arranque (`MODEL_NOT_READY`), activa el *circuit breaker* y delega las reseñas restantes al clasificador léxico de contingencia (`imputation_method: "fallback"`), garantizando que el sistema llegue siempre a `ready`.
+   - **Tablero `/audit`:** Separa explícitamente **Imputadas por LLM** (auditando `llm_provider`, `llm_model` y `llm_justification` por registro), **Clasificador léxico de contingencia** (`fallback`, nunca contado como LLM) y **Sin resolver** (`unresolvable_rating`).
+4. **Tiempos medidos y verificación reproducible:**
+   - **Arranque en frío sin `.env` (Ollama `qwen2.5:1.5b`):** **336.17 s** en `--observe` (**374.14 s** totales incluyendo descarga del modelo; `llm: 132` en presupuesto `300 s`, `fallback: 868`, `unresolvable_rating: 1130`).
+   - **Arranque en frío con `LLM_API_KEY` (Gemini, `LLM_CONCURRENCY=4`):** **178.82 s** en `--observe` (`184.05 s` de curación; `llm: 1320`, `fallback: 360` por *rate limit* 429, `unresolvable_rating: 450`).
+   - **Arranque en caliente (volúmenes preservados):** **33.74 s** totales (`0.00 s` ya `ready`).
+   - **Falla simulada (`ollama` detenido / sin internet en descarga):** `ready` en **14.36 s** vía fallback léxico (`llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`).
+   - **Comandos de observación y verificación:**
+     - `python scripts/smoke_status_flow.py --observe --timeout 600` (sin `.env` con Ollama) o `--timeout 300` (con `LLM_API_KEY`).
+     - `python scripts/smoke_cleaning_pipeline.py --require-llm` (valida `llm > 0` y lista 3 justificaciones de ejemplo).
 
 ---
 
@@ -123,9 +129,10 @@ Las corridas completas de arranque en frío (con y sin `LLM_API_KEY`), segundo a
 | Corrida | Escenario | Tiempo medido | Resultado |
 | :--- | :--- | :---: | :--- |
 | **A** | Arranque en frío sin `.env` (fallback, clon limpio `eb801d6`) | **49.41 s** (`up --build -d` + `--observe`; `ready` en `13.36 s`) | Aprobada (0 violaciones, `HTTP 200` al primer `ready`) |
+| **A-Local** | Arranque en frío sin `.env` con **Ollama local (`qwen2.5:1.5b`)** | **336.17 s** (`--observe`; **374.14 s** totales incl. descarga) | Aprobada (`llm: 132`, `83/83` red, `3.111 GiB` RAM) |
 | **B** | Arranque en frío con `LLM_API_KEY` (`LLM_CONCURRENCY=4`) | **178.82 s** (`--observe`; curación en **184.05 s**, vs. `811.53 s` secuenciales) | Aprobada (`1.320` LLM / `360` fallback / `450` sin resolver, `smoke_chat_flow` 6/6, `smoke_translation_flow` OK) |
-| **C** | Segundo arranque (volúmenes preservados, clon limpio `eb801d6`) | **34 s** totales | Aprobada (sin re-limpieza, `19.153` películas) |
-| **D** | Tolerancia a caídas (`llm-service`, `catalog-service`, `data-writer`) | Fallback en `56.83 s` / reconciliación `0.53 s` | Aprobada |
+| **C** | Segundo arranque (volúmenes preservados) | **33.74 s** totales (`0.00 s` ya `ready`) | Aprobada (sin re-descarga ni re-limpieza, `19.153` películas) |
+| **D** | Tolerancia a caídas (`ollama`, `llm-service`, `catalog-service`, `data-writer`) | Fallback `14.36–56.83 s` / reconciliación `0.53 s` | Aprobada |
 
 ---
 
