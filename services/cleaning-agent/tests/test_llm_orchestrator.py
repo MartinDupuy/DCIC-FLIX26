@@ -572,3 +572,47 @@ def test_orchestrator_impute_batches_fatal_error_opens_circuit_immediately(
     assert orch.circuit_open is True
     assert "INVALID_API_KEY" in orch.circuit_open_reason
     assert len(fake_exchange.published) <= 2
+
+
+def test_orchestrator_tracks_provider_model_and_enforces_budget(
+    fake_exchange: FakeExchange,
+) -> None:
+    """Captura provider/model de la respuesta y aplica fallback si vence el presupuesto."""
+    orch = LlmImputationOrchestrator(
+        connection_url="amqp://test",
+        max_concurrency=2,
+        total_budget_sec=0.0,
+    )
+    orch.exchange = fake_exchange  # type: ignore[assignment]
+    orch.response_queue = AsyncStreamQueue()  # type: ignore[assignment]
+
+    batches = [[{"_id": "r0", "text": "Buena peli"}], [{"_id": "r1", "text": "Mala peli"}]]
+    results = asyncio.run(orch.impute_batches(batches, concurrency=2, timeout=0.5))
+
+    assert len(results) == 2
+    assert all(b[0][3] == "fallback" for b in results)
+    assert orch.circuit_open is True
+    assert "presupuesto global" in orch.circuit_open_reason
+
+    # Verificar captura de provider/model en respuesta exitosa
+    orch2 = LlmImputationOrchestrator(connection_url="amqp://test")
+    orch2.exchange = fake_exchange  # type: ignore[assignment]
+    resp_payload = LlmImputationResponsePayload(
+        batch_id="batch_prov",
+        provider="ollama",
+        model="qwen2.5:1.5b",
+        results=[ImputedRating(review_id="r0", rating=4, justification="Buena")],
+        failed=[],
+    )
+    resp_msg = LlmImputationResponse(payload=resp_payload)
+    fake_msg = FakeIncomingMessage(body=resp_msg.model_dump_json().encode("utf-8"))
+
+    async def patch_pub(msg: aio_pika.Message, routing_key: str, **kwargs: Any) -> None:
+        fake_msg.correlation_id = msg.correlation_id
+
+    fake_exchange.publish = patch_pub  # type: ignore[assignment]
+    orch2.response_queue = FakeQueue([fake_msg])  # type: ignore[assignment]
+    res_ok = asyncio.run(orch2.impute_batch([{"_id": "r0", "text": "Buena peli"}], timeout=1.0))
+    assert res_ok[0][3] == "llm"
+    assert orch2.last_provider == "ollama"
+    assert orch2.last_model == "qwen2.5:1.5b"

@@ -146,12 +146,19 @@ class LlmConsumer:
                 ]
                 response_payload = LlmImputationResponsePayload(
                     batch_id=batch_id,
+                    provider=self.provider.provider_name,
+                    model=self.provider.model,
                     results=[],
                     failed=failed,
                 )
             else:
                 assert payload is not None
-                response_payload = payload
+                response_payload = payload.model_copy(
+                    update={
+                        "provider": payload.provider or self.provider.provider_name,
+                        "model": payload.model or self.provider.model,
+                    }
+                )
 
             response_msg = LlmImputationResponse(payload=response_payload)
             response_bytes = response_msg.model_dump_json().encode("utf-8")

@@ -23,6 +23,8 @@ export interface AuditRecordPublic {
   before: Record<string, unknown>;
   after: Record<string, unknown>;
   imputation_method?: string | null;
+  llm_provider?: string | null;
+  llm_model?: string | null;
   timestamp: string;
 }
 

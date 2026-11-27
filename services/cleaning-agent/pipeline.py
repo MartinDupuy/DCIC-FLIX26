@@ -545,6 +545,16 @@ class CleaningPipeline:
                                         after={"rating": rating},
                                         llm_justification=just,
                                         imputation_method=method,
+                                        llm_provider=(
+                                            getattr(self.orchestrator, "last_provider", None)
+                                            if method == "llm"
+                                            else None
+                                        ),
+                                        llm_model=(
+                                            getattr(self.orchestrator, "last_model", None)
+                                            if method == "llm"
+                                            else None
+                                        ),
                                     )
                                 )
                                 impute_items.append(

@@ -57,6 +57,14 @@ class AuditEntry(BaseModel):
         default=None,
         description=("Método de imputación de calificación ('llm' o 'fallback')"),
     )
+    llm_provider: str | None = Field(
+        default=None,
+        description="Proveedor LLM utilizado cuando imputation_method == 'llm'",
+    )
+    llm_model: str | None = Field(
+        default=None,
+        description="Modelo LLM utilizado cuando imputation_method == 'llm'",
+    )
     run_id: str | None = Field(
         default=None,
         description="Identificador informativo de corrida o reintento de curación",

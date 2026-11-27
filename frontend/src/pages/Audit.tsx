@@ -191,9 +191,16 @@ export default function Audit(): React.ReactElement {
                     </td>
                     <td className="px-4 py-3">
                       {reg.imputation_method ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-ok/10 text-ok border border-ok/20">
-                          {reg.imputation_method}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-ok/10 text-ok border border-ok/20">
+                            {reg.imputation_method}
+                          </span>
+                          {(reg.llm_provider || reg.llm_model) && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-surface text-fg-muted border border-line">
+                              {[reg.llm_provider, reg.llm_model].filter(Boolean).join('/')}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-fg-subtle text-[11px]">—</span>
                       )}
