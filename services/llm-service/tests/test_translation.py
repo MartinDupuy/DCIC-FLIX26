@@ -95,6 +95,7 @@ def test_auth_validation():
 
 
 def test_endpoint_missing_api_key(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.setattr(main, "LLM_API_KEY", "")
 

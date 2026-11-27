@@ -25,6 +25,7 @@ EXPECTED_NETWORKS = {
     "recommender-service": {"backend", "messaging"},
     "user-service": {"backend", "messaging"},
     "llm-service": {"backend", "messaging", "egress"},
+    "ollama": {"egress"},
     "cleaning-agent": {"messaging"},
     "data-reader": {"messaging", "data"},
     "data-writer": {"messaging", "data"},
@@ -481,6 +482,20 @@ def main() -> int:
         "Control negativo egress: Cleaning-Agent NO sale a internet",
         status_ca_inet,
     )
+
+    status_llm_ollama = probe_tcp("llm-service", "ollama", 11434, timeout=2.5)
+    suite.assert_true(
+        status_llm_ollama == "CONNECTED",
+        "Control positivo egress: LLM-Service conecta a ollama:11434",
+        status_llm_ollama,
+    )
+    for svc in ["catalog-service", "recommender-service", "user-service", "cleaning-agent"]:
+        dns_ol = probe_dns(svc, "ollama")
+        suite.assert_true(
+            dns_ol == "DNS_FAILED",
+            f"Control negativo: '{svc}' NO resuelve DNS 'ollama'",
+            dns_ol,
+        )
 
     # B. Aislamiento de Mongo hacia servicios de dominio
     print("  -> Verificando aislamiento de Mongo desde servicios de dominio:")

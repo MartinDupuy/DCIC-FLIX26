@@ -14,7 +14,7 @@ from flix_common.contracts.translation import (
     TranslationItemStatus,
 )
 from flix_common.logger import setup_logger
-from provider import GeminiProvider
+from provider import LlmProvider
 from translation_prompt import (
     PROMPT_VERSION,
     build_retry_prompt,
@@ -51,7 +51,7 @@ class Translator:
 
     def __init__(
         self,
-        provider: GeminiProvider,
+        provider: LlmProvider,
         cache: TranslationCache | None = None,
         max_concurrency: int = DEFAULT_TRANSLATION_CONCURRENCY,
     ):

@@ -30,7 +30,12 @@ from flix_common.contracts.translation import (
 from flix_common.health import HealthCheckResponse, HealthStatus, create_health_response
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
-from provider import DEFAULT_LLM_MODEL, GeminiProvider
+from model_manager import ModelManager
+from provider import (
+    LlmProvider,
+    build_provider,
+    resolve_provider_name,
+)
 from translator import TranslationServiceError, Translator
 
 SERVICE_NAME = "llm-service"
@@ -41,15 +46,23 @@ logger = setup_logger(SERVICE_NAME)
 
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
-LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or None
+LLM_MODEL = os.getenv("LLM_MODEL", "").strip() or None
 LLM_API_KEY = os.getenv("LLM_API_KEY")
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://ollama:11434")
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30s")
 LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Gestiona el ciclo de vida del microservicio y el consumidor en background."""
-    logger.info(f"Iniciando {SERVICE_NAME} con modelo: {LLM_MODEL}")
+    api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
+    resolved_provider = resolve_provider_name(provider_name=LLM_PROVIDER, api_key=api_key_clean)
+    logger.info(
+        f"Iniciando {SERVICE_NAME} con proveedor={resolved_provider}, "
+        f"modelo={LLM_MODEL or 'auto'}"
+    )
 
     # 1. Cargar contraseña de RabbitMQ y construir URL de conexión AMQP
     try:
@@ -63,12 +76,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     encoded_pass = urllib.parse.quote_plus(rabbit_pass)
     amqp_url = f"amqp://{RABBITMQ_USER}:{encoded_pass}@{RABBITMQ_HOST}:{RABBITMQ_PORT}/"
 
-    # 2. Inicializar GeminiProvider, Translator, CatalogClient, ChatOrchestrator y LlmConsumer
+    # 2. Inicializar LlmProvider, ModelManager, Translator, ChatOrchestrator y LlmConsumer
     api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-    provider = GeminiProvider(
+    provider = build_provider(
+        provider_name=LLM_PROVIDER,
         api_key=api_key_clean,
         model=LLM_MODEL,
         max_concurrency=LLM_CONCURRENCY,
+        base_url=LLM_BASE_URL,
+    )
+    model_manager = ModelManager(
+        provider_name=provider.provider_name,
+        model=provider.model,
+        base_url=LLM_BASE_URL,
+        keep_alive=OLLAMA_KEEP_ALIVE,
     )
     translator = Translator(provider=provider)
     catalog_client = CatalogClient()
@@ -76,20 +97,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         provider=provider,
         catalog_client=catalog_client,
     )
+    consumer_prefetch = 1 if provider.provider_name == "ollama" else LLM_CONCURRENCY
     consumer = LlmConsumer(
         connection_url=amqp_url,
         provider=provider,
-        prefetch_count=LLM_CONCURRENCY,
+        prefetch_count=consumer_prefetch,
+        ready_event=model_manager.ready_event,
+        readiness_error_getter=lambda: model_manager.error,
     )
 
     app.state.consumer = consumer
     app.state.provider = provider
+    app.state.model_manager = model_manager
     app.state.translator = translator
     app.state.catalog_client = catalog_client
     app.state.chat_orchestrator = chat_orchestrator
 
-    # 3. Lanzar tarea asíncrona del consumidor en segundo plano
+    # 3. Lanzar preparación del modelo y consumidor asíncrono en segundo plano
+    model_task = asyncio.create_task(model_manager.ensure_ready())
     consumer_task = asyncio.create_task(consumer.run())
+    app.state.model_task = model_task
     app.state.consumer_task = consumer_task
     logger.info("Consumidor asíncrono lanzado exitosamente en lifespan.")
 
@@ -98,9 +125,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         logger.info("Deteniendo consumidor asíncrono...")
         consumer.stop()
-        if not consumer_task.done():
-            consumer_task.cancel()
-            await asyncio.gather(consumer_task, return_exceptions=True)
+        for bg_task in (consumer_task, model_task):
+            if not bg_task.done():
+                bg_task.cancel()
+        await asyncio.gather(consumer_task, model_task, return_exceptions=True)
         await consumer.close()
         logger.info(f"{SERVICE_NAME} apagado ordenadamente.")
 
@@ -126,11 +154,18 @@ def check_egress() -> dict[str, Any]:
 def health(response: Response) -> HealthCheckResponse:
     consumer: LlmConsumer | None = getattr(app.state, "consumer", None)
     consumer_task: asyncio.Task[Any] | None = getattr(app.state, "consumer_task", None)
+    provider_obj: LlmProvider | None = getattr(app.state, "provider", None)
+    api_key_set = bool(LLM_API_KEY and LLM_API_KEY.strip())
+    provider_name = (
+        provider_obj.provider_name
+        if provider_obj
+        else resolve_provider_name(provider_name=LLM_PROVIDER, api_key=LLM_API_KEY)
+    )
+    model_name = provider_obj.model if provider_obj else (LLM_MODEL or "auto")
 
     is_rabbit_connected = consumer is not None and consumer.is_connected
     is_task_running = consumer_task is not None and not consumer_task.done()
     egress_status = check_egress()
-    api_key_set = bool(LLM_API_KEY and LLM_API_KEY.strip())
 
     rabbit_details = {
         "status": "connected" if is_rabbit_connected else "disconnected",
@@ -145,6 +180,18 @@ def health(response: Response) -> HealthCheckResponse:
     if not is_healthy:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
+    model_manager: ModelManager | None = getattr(app.state, "model_manager", None)
+    model_details = (
+        model_manager.status_details()
+        if model_manager is not None
+        else {
+            "model_ready": True,
+            "model_stage": "ready",
+            "download_progress": 100.0,
+            "model_error": None,
+        }
+    )
+
     return create_health_response(
         service=SERVICE_NAME,
         status=current_status,
@@ -152,7 +199,9 @@ def health(response: Response) -> HealthCheckResponse:
             "rabbitmq": rabbit_details,
             "egress": egress_status,
             "api_key_configured": api_key_set,
-            "model": LLM_MODEL,
+            "provider": provider_name,
+            "model": model_name,
+            **model_details,
         },
     )
 
@@ -181,7 +230,8 @@ async def translate(
     if current_key is None:
         current_key = LLM_API_KEY or ""
     api_key_set = bool(current_key and current_key.strip())
-    if not api_key_set:
+    active_provider_name = resolve_provider_name(provider_name=LLM_PROVIDER, api_key=current_key)
+    if active_provider_name == "gemini" and not api_key_set:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -195,10 +245,14 @@ async def translate(
 
     translator: Translator | None = getattr(app.state, "translator", None)
     if translator is None:
-        provider: GeminiProvider | None = getattr(app.state, "provider", None)
+        provider: LlmProvider | None = getattr(app.state, "provider", None)
         if provider is None:
             api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-            provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+            provider = build_provider(
+                provider_name=LLM_PROVIDER,
+                api_key=api_key_clean,
+                model=LLM_MODEL,
+            )
             app.state.provider = provider
         translator = Translator(provider=provider)
         app.state.translator = translator
@@ -235,7 +289,8 @@ async def chat(
     if current_key is None:
         current_key = LLM_API_KEY or ""
     api_key_set = bool(current_key and current_key.strip())
-    if not api_key_set:
+    active_provider_name = resolve_provider_name(provider_name=LLM_PROVIDER, api_key=current_key)
+    if active_provider_name == "gemini" and not api_key_set:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -249,10 +304,14 @@ async def chat(
 
     orchestrator: ChatOrchestrator | None = getattr(app.state, "chat_orchestrator", None)
     if orchestrator is None:
-        provider: GeminiProvider | None = getattr(app.state, "provider", None)
+        provider: LlmProvider | None = getattr(app.state, "provider", None)
         if provider is None:
             api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
-            provider = GeminiProvider(api_key=api_key_clean, model=LLM_MODEL)
+            provider = build_provider(
+                provider_name=LLM_PROVIDER,
+                api_key=api_key_clean,
+                model=LLM_MODEL,
+            )
             app.state.provider = provider
         catalog_client: CatalogClient | None = getattr(app.state, "catalog_client", None)
         if catalog_client is None:

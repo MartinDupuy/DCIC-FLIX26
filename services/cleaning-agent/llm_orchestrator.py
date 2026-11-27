@@ -24,7 +24,8 @@ from rules.lexical_fallback import classify_sentiment_lexical
 
 logger = setup_logger("cleaning-llm-orchestrator")
 
-DEFAULT_LLM_BATCH_TIMEOUT = float(os.getenv("LLM_BATCH_TIMEOUT", "45.0"))
+DEFAULT_LLM_BATCH_TIMEOUT = float(os.getenv("LLM_BATCH_TIMEOUT", "240.0"))
+DEFAULT_LLM_TOTAL_BUDGET_SEC = float(os.getenv("LLM_TOTAL_BUDGET_SEC", "300.0"))
 DEFAULT_LLM_MAX_FAILURES = int(os.getenv("LLM_MAX_FAILURES", "2"))
 DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
@@ -38,6 +39,7 @@ class LlmImputationOrchestrator:
         default_timeout: float | None = None,
         max_failures: int | None = None,
         max_concurrency: int | None = None,
+        total_budget_sec: float | None = None,
     ) -> None:
         self.connection_url = connection_url
         self.default_timeout = (
@@ -46,6 +48,9 @@ class LlmImputationOrchestrator:
         self.max_failures = max_failures if max_failures is not None else DEFAULT_LLM_MAX_FAILURES
         self.max_concurrency = (
             max(1, max_concurrency) if max_concurrency is not None else DEFAULT_LLM_CONCURRENCY
+        )
+        self.total_budget_sec = (
+            total_budget_sec if total_budget_sec is not None else DEFAULT_LLM_TOTAL_BUDGET_SEC
         )
         self.connection: aio_pika.abc.AbstractRobustConnection | None = None
         self.channel: aio_pika.abc.AbstractChannel | None = None
@@ -56,6 +61,8 @@ class LlmImputationOrchestrator:
         self.consecutive_failures: int = 0
         self.circuit_open: bool = False
         self.circuit_open_reason: str = ""
+        self.last_provider: str | None = None
+        self.last_model: str | None = None
         self._pending_futures: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._dispatcher_task: asyncio.Task[None] | None = None
 
@@ -285,6 +292,10 @@ class LlmImputationOrchestrator:
 
         # 4. Procesar respuesta recibida
         typed_resp = LlmImputationResponse.model_validate(resp_data)
+        if typed_resp.payload.provider:
+            self.last_provider = typed_resp.payload.provider
+        if typed_resp.payload.model:
+            self.last_model = typed_resp.payload.model
         logger.info(
             f"Respuesta recibida para {batch_id}: "
             f"{len(typed_resp.payload.results)} exitosos, "
@@ -296,6 +307,7 @@ class LlmImputationOrchestrator:
             "MISSING_API_KEY",
             "INVALID_API_KEY",
             "MODEL_NOT_FOUND",
+            "MODEL_NOT_READY",
             "CLIENT_ERROR",
         )
         fatal_failure = next(
@@ -471,6 +483,10 @@ class LlmImputationOrchestrator:
             )
 
         typed_resp = LlmImputationResponse.model_validate(resp_data)
+        if typed_resp.payload.provider:
+            self.last_provider = typed_resp.payload.provider
+        if typed_resp.payload.model:
+            self.last_model = typed_resp.payload.model
         logger.info(
             f"Respuesta recibida para {batch_id}: "
             f"{len(typed_resp.payload.results)} exitosos, "
@@ -481,6 +497,7 @@ class LlmImputationOrchestrator:
             "MISSING_API_KEY",
             "INVALID_API_KEY",
             "MODEL_NOT_FOUND",
+            "MODEL_NOT_READY",
             "CLIENT_ERROR",
         )
         fatal_failure = next(
@@ -532,6 +549,8 @@ class LlmImputationOrchestrator:
 
         max_conc = max(1, concurrency if concurrency is not None else self.max_concurrency)
         timeout_sec = timeout if timeout is not None else self.default_timeout
+        budget_sec = self.total_budget_sec
+        started_at = time.monotonic()
 
         if self.circuit_open:
             return [await self.impute_batch(b, timeout=timeout_sec) for b in batches]
@@ -570,6 +589,13 @@ class LlmImputationOrchestrator:
 
         try:
             while next_to_commit < len(batches):
+                if not self.circuit_open and (time.monotonic() - started_at) >= budget_sec:
+                    self.circuit_open = True
+                    self.circuit_open_reason = (
+                        f"presupuesto global de imputación agotado ({budget_sec:.0f}s)"
+                    )
+                    logger.warning(f"Circuit breaker por presupuesto: {self.circuit_open_reason}")
+
                 while (
                     not self.circuit_open
                     and next_to_launch < len(batches)

@@ -90,6 +90,8 @@ class LlmImputationResponsePayload(BaseModel):
     """Carga útil de la respuesta de imputación por lotes enviada por llm-service."""
 
     batch_id: str
+    provider: str | None = Field(default=None, description="Proveedor LLM que procesó el lote")
+    model: str | None = Field(default=None, description="Modelo LLM que procesó el lote")
     results: list[ImputedRating] = Field(default_factory=list)
     failed: list[ImputationFailure] = Field(default_factory=list)
 

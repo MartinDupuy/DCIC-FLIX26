@@ -46,7 +46,7 @@ class CleaningPipeline:
         data_writer: DataWriterClient,
         llm_orchestrator: LlmImputationOrchestrator,
         event_publisher: LifecycleEventPublisher,
-        llm_batch_size: int = 20,
+        llm_batch_size: int = 10,
     ) -> None:
         self.reader = data_reader
         self.writer = data_writer
@@ -545,6 +545,16 @@ class CleaningPipeline:
                                         after={"rating": rating},
                                         llm_justification=just,
                                         imputation_method=method,
+                                        llm_provider=(
+                                            getattr(self.orchestrator, "last_provider", None)
+                                            if method == "llm"
+                                            else None
+                                        ),
+                                        llm_model=(
+                                            getattr(self.orchestrator, "last_model", None)
+                                            if method == "llm"
+                                            else None
+                                        ),
                                     )
                                 )
                                 impute_items.append(

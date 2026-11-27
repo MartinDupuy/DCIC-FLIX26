@@ -8,8 +8,24 @@ export function BannerCuracion(): React.ReactElement | null {
   // El banner permanece visible solo durante las fases no preparadas
   const mostrar = Boolean(estado && estado.phase !== 'ready' && !isError);
 
+  const llmInfo = estado?.llm_details;
+  const preparandoModelo = Boolean(
+    estado &&
+      estado.phase === 'cleaning' &&
+      llmInfo &&
+      llmInfo.model_ready === false &&
+      llmInfo.model_stage !== 'failed'
+  );
+
   const descripcionFase = () => {
     if (!estado) return '';
+    if (preparandoModelo && llmInfo) {
+      const pct =
+        typeof llmInfo.download_progress === 'number'
+          ? ` (${Math.round(llmInfo.download_progress)}%)`
+          : '';
+      return `Preparando modelo local ${llmInfo.model || ''}${pct}...`;
+    }
     if (estado.phase === 'cleaning') {
       return estado.detail || 'Curando catálogo y saneando datos...';
     }
@@ -39,7 +55,11 @@ export function BannerCuracion(): React.ReactElement | null {
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-accent" />
               </span>
               <span className="font-semibold text-accent uppercase tracking-wider text-[10px]">
-                {estado.phase === 'cleaning' ? 'Curación en curso' : 'Indexación'}
+                {preparandoModelo
+                  ? 'Preparando modelo'
+                  : estado.phase === 'cleaning'
+                    ? 'Curación en curso'
+                    : 'Indexación'}
               </span>
               <span className="text-line">|</span>
               <span className="text-fg-muted truncate max-w-md">

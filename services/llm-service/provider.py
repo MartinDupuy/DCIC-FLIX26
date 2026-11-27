@@ -15,8 +15,10 @@ from flix_common.contracts.llm import (
     ReviewForImputation,
 )
 from flix_common.logger import setup_logger
+from ollama_provider import DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, OllamaProvider
 from parser import parse_imputation_response
 from prompt import get_gemini_payload
+from provider_base import LlmProvider
 
 # Configuración de logging seguro (nunca registrar payloads con reseñas ni claves)
 logger = setup_logger("llm-provider")
@@ -24,12 +26,15 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_LLM_PROVIDER = "ollama"
 DEFAULT_LLM_MODEL = "gemini-2.5-flash"
 DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
 class GeminiProvider:
     """Cliente asíncrono para la API de Google Gemini con control estricto de reintentos."""
+
+    provider_name = "gemini"
 
     def __init__(
         self,
@@ -452,3 +457,49 @@ class GeminiProvider:
         finally:
             if should_close_client:
                 await client.aclose()
+
+
+def resolve_provider_name(
+    provider_name: str | None = None,
+    api_key: str | None = None,
+) -> str:
+    """Resuelve el proveedor LLM: explícito por LLM_PROVIDER, o gemini si hay key, si no ollama."""
+    explicit = (
+        provider_name.strip().lower()
+        if provider_name
+        else os.getenv("LLM_PROVIDER", "").strip().lower()
+    )
+    if explicit:
+        return explicit
+    effective_key = api_key if api_key is not None else os.getenv("LLM_API_KEY")
+    if effective_key and effective_key.strip():
+        return "gemini"
+    return DEFAULT_LLM_PROVIDER
+
+
+def build_provider(
+    provider_name: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    max_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    base_url: str | None = None,
+) -> LlmProvider:
+    """Construye el proveedor LLM activo según configuración (F1/F2/F6)."""
+    selected = resolve_provider_name(provider_name=provider_name, api_key=api_key)
+    clean_model = model.strip() if model and model.strip() else None
+
+    if selected == "gemini":
+        return GeminiProvider(
+            api_key=api_key,
+            model=clean_model or DEFAULT_LLM_MODEL,
+            max_concurrency=max_concurrency,
+        )
+
+    if selected == "ollama":
+        return OllamaProvider(
+            base_url=base_url or DEFAULT_OLLAMA_BASE_URL,
+            model=clean_model or DEFAULT_OLLAMA_MODEL,
+            max_concurrency=max_concurrency,
+        )
+
+    raise ValueError(f"Proveedor LLM no soportado: {selected}")
