@@ -46,7 +46,7 @@ class CleaningPipeline:
         data_writer: DataWriterClient,
         llm_orchestrator: LlmImputationOrchestrator,
         event_publisher: LifecycleEventPublisher,
-        llm_batch_size: int = 20,
+        llm_batch_size: int = 10,
     ) -> None:
         self.reader = data_reader
         self.writer = data_writer

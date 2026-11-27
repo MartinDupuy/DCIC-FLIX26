@@ -24,8 +24,8 @@ from rules.lexical_fallback import classify_sentiment_lexical
 
 logger = setup_logger("cleaning-llm-orchestrator")
 
-DEFAULT_LLM_BATCH_TIMEOUT = float(os.getenv("LLM_BATCH_TIMEOUT", "120.0"))
-DEFAULT_LLM_TOTAL_BUDGET_SEC = float(os.getenv("LLM_TOTAL_BUDGET_SEC", "900.0"))
+DEFAULT_LLM_BATCH_TIMEOUT = float(os.getenv("LLM_BATCH_TIMEOUT", "240.0"))
+DEFAULT_LLM_TOTAL_BUDGET_SEC = float(os.getenv("LLM_TOTAL_BUDGET_SEC", "300.0"))
 DEFAULT_LLM_MAX_FAILURES = int(os.getenv("LLM_MAX_FAILURES", "2"))
 DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 

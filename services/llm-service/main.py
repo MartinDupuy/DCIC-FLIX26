@@ -97,10 +97,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         provider=provider,
         catalog_client=catalog_client,
     )
+    consumer_prefetch = 1 if provider.provider_name == "ollama" else LLM_CONCURRENCY
     consumer = LlmConsumer(
         connection_url=amqp_url,
         provider=provider,
-        prefetch_count=LLM_CONCURRENCY,
+        prefetch_count=consumer_prefetch,
         ready_event=model_manager.ready_event,
         readiness_error_getter=lambda: model_manager.error,
     )
