@@ -9,6 +9,7 @@ from flix_common.logger import setup_logger
 from flix_common.messaging import (
     QUEUE_LIFECYCLE_RECOMMENDER,
     RK_DATA_READY,
+    RK_REVIEW_PERSISTED,
 )
 from flix_common.secrets import load_secret_optional
 from state import RecommenderState
@@ -67,6 +68,15 @@ class RecommenderLifecycleConsumer:
             await self.state.trigger_indexing(
                 trigger_source=f"event:{event_type}",
                 data_version=data_version,
+            )
+        elif event_type == RK_REVIEW_PERSISTED:
+            payload = data.get("payload", {})
+            await self.state.apply_review_persisted(
+                event_id=data.get("event_id"),
+                user_id=payload.get("user_id"),
+                movie_id=payload.get("movie_id"),
+                rating=payload.get("rating"),
+                review_id=payload.get("review_id"),
             )
 
     async def run(self) -> None:

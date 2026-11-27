@@ -1,6 +1,7 @@
 import asyncio
 import os
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -73,6 +74,8 @@ class RecommenderState:
         self.last_trigger_source: str = "startup"
         self.last_requested_data_version: str | None = None
         self._stop_recovery: bool = False
+        self._seen_event_ids: deque[str] = deque(maxlen=10_000)
+        self._seen_event_id_set: set[str] = set()
         self._lock = asyncio.Lock()
 
     @property
@@ -313,3 +316,77 @@ class RecommenderState:
                 )
             else:
                 await asyncio.sleep(poll_interval_s)
+
+    async def apply_review_persisted(
+        self,
+        event_id: str | None,
+        user_id: str | None,
+        movie_id: str | None,
+        rating: int | None,
+        review_id: str | None = None,
+    ) -> bool:
+        """Actualiza incrementalmente el perfil de un usuario ante review.persisted (F4)."""
+        if not user_id or not movie_id or rating is None:
+            return False
+
+        async with self._lock:
+            if event_id:
+                if event_id in self._seen_event_id_set:
+                    logger.debug(f"Evento review.persisted duplicado ignorado: {event_id}")
+                    return False
+                if (
+                    self._seen_event_ids.maxlen is not None
+                    and len(self._seen_event_ids) == self._seen_event_ids.maxlen
+                ):
+                    evicted = self._seen_event_ids[0]
+                    self._seen_event_id_set.discard(evicted)
+                self._seen_event_ids.append(event_id)
+                self._seen_event_id_set.add(event_id)
+
+            if self.status != RecommenderStatus.READY or self.user_recommender_index is None:
+                return False
+
+            updated = await asyncio.to_thread(
+                self.user_recommender_index.update_user_incremental,
+                user_id,
+                movie_id,
+                int(rating),
+                review_id,
+            )
+            if not updated:
+                return False
+
+            self.reviews = self.user_recommender_index.reviews
+            self.reviews_count = len(self.reviews)
+            self.users_count = self.user_recommender_index.user_count
+
+            if (
+                self.w_svd == 0.0
+                and self.content_index is not None
+                and self.neighbors_index is not None
+                and self.popularity_index is not None
+                and self.content_index.matrix is not None
+            ):
+                fp = build_fingerprint(
+                    data_version=self.data_version,
+                    movies_count=self.movies_count,
+                    reviews_count=self.reviews_count,
+                    w_svd=self.w_svd,
+                )
+                try:
+                    await asyncio.to_thread(
+                        self.artifact_store.save,
+                        fp,
+                        self.content_index,
+                        self.neighbors_index,
+                        self.popularity_index,
+                        self.user_recommender_index,
+                    )
+                except Exception as save_err:
+                    logger.warning(f"No se pudo actualizar artefacto incremental: {save_err}")
+
+            logger.info(
+                f"Perfil incremental actualizado para usuario '{user_id}' "
+                f"(película={movie_id}, rating={rating})."
+            )
+            return True
