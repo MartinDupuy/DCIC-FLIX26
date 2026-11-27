@@ -213,6 +213,23 @@ services:
       data-reader:
         condition: service_healthy
 
+  ollama:
+    image: ollama/ollama:0.40.18
+    container_name: flix-ollama
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30s}
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - egress
+    healthcheck:
+      test: [ "CMD", "ollama", "list" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   llm-service:
     build:
       context: .
@@ -223,6 +240,8 @@ services:
     environment:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-flash-lite-latest}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30s}
       LLM_CONCURRENCY: ${LLM_CONCURRENCY:-4}
     volumes:
       - secrets_llm:/run/secrets:ro
@@ -371,3 +390,5 @@ volumes:
     name: flix_mongo_data
   rabbitmq_data:
     name: flix_rabbitmq_data
+  ollama_models:
+    name: flix_ollama_models
