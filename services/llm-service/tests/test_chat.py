@@ -224,6 +224,7 @@ def test_chat_endpoint_missing_token():
         req = ChatRequest(messages=[ChatMessage(role=ChatRole.USER, content="Hola")])
         # Con LLM_API_KEY vacía debe responder 503 llm_not_configured
         with pytest.MonkeyPatch.context() as mp:
+            mp.setenv("LLM_PROVIDER", "gemini")
             mp.setenv("LLM_API_KEY", "")
             with pytest.raises(HTTPException) as exc_info:
                 await chat(request=req, caller="gateway")

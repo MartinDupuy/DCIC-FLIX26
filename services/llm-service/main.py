@@ -31,7 +31,11 @@ from flix_common.health import HealthCheckResponse, HealthStatus, create_health_
 from flix_common.logger import setup_logger
 from flix_common.secrets import load_secret
 from model_manager import ModelManager
-from provider import DEFAULT_LLM_MODEL, DEFAULT_LLM_PROVIDER, LlmProvider, build_provider
+from provider import (
+    LlmProvider,
+    build_provider,
+    resolve_provider_name,
+)
 from translator import TranslationServiceError, Translator
 
 SERVICE_NAME = "llm-service"
@@ -42,10 +46,8 @@ logger = setup_logger(SERVICE_NAME)
 
 RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "rabbitmq")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", "5672"))
-LLM_PROVIDER = (
-    os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER).strip().lower() or DEFAULT_LLM_PROVIDER
-)
-LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or None
+LLM_MODEL = os.getenv("LLM_MODEL", "").strip() or None
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://ollama:11434")
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30s")
@@ -55,7 +57,12 @@ LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Gestiona el ciclo de vida del microservicio y el consumidor en background."""
-    logger.info(f"Iniciando {SERVICE_NAME} con proveedor={LLM_PROVIDER}, modelo={LLM_MODEL}")
+    api_key_clean = LLM_API_KEY.strip() if LLM_API_KEY else None
+    resolved_provider = resolve_provider_name(provider_name=LLM_PROVIDER, api_key=api_key_clean)
+    logger.info(
+        f"Iniciando {SERVICE_NAME} con proveedor={resolved_provider}, "
+        f"modelo={LLM_MODEL or 'auto'}"
+    )
 
     # 1. Cargar contraseña de RabbitMQ y construir URL de conexión AMQP
     try:
@@ -147,12 +154,17 @@ def health(response: Response) -> HealthCheckResponse:
     consumer: LlmConsumer | None = getattr(app.state, "consumer", None)
     consumer_task: asyncio.Task[Any] | None = getattr(app.state, "consumer_task", None)
     provider_obj: LlmProvider | None = getattr(app.state, "provider", None)
-    provider_name = provider_obj.provider_name if provider_obj else LLM_PROVIDER
+    api_key_set = bool(LLM_API_KEY and LLM_API_KEY.strip())
+    provider_name = (
+        provider_obj.provider_name
+        if provider_obj
+        else resolve_provider_name(provider_name=LLM_PROVIDER, api_key=LLM_API_KEY)
+    )
+    model_name = provider_obj.model if provider_obj else (LLM_MODEL or "auto")
 
     is_rabbit_connected = consumer is not None and consumer.is_connected
     is_task_running = consumer_task is not None and not consumer_task.done()
     egress_status = check_egress()
-    api_key_set = bool(LLM_API_KEY and LLM_API_KEY.strip())
 
     rabbit_details = {
         "status": "connected" if is_rabbit_connected else "disconnected",
@@ -187,7 +199,7 @@ def health(response: Response) -> HealthCheckResponse:
             "egress": egress_status,
             "api_key_configured": api_key_set,
             "provider": provider_name,
-            "model": LLM_MODEL,
+            "model": model_name,
             **model_details,
         },
     )
@@ -217,7 +229,8 @@ async def translate(
     if current_key is None:
         current_key = LLM_API_KEY or ""
     api_key_set = bool(current_key and current_key.strip())
-    if not api_key_set:
+    active_provider_name = resolve_provider_name(provider_name=LLM_PROVIDER, api_key=current_key)
+    if active_provider_name == "gemini" and not api_key_set:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -275,7 +288,8 @@ async def chat(
     if current_key is None:
         current_key = LLM_API_KEY or ""
     api_key_set = bool(current_key and current_key.strip())
-    if not api_key_set:
+    active_provider_name = resolve_provider_name(provider_name=LLM_PROVIDER, api_key=current_key)
+    if active_provider_name == "gemini" and not api_key_set:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={

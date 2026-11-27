@@ -14,6 +14,7 @@ from flix_common.contracts.llm import (
     ReviewForImputation,
 )
 from flix_common.contracts.translation import SupportedLanguage, TranslateItem, TranslateRequest
+from ollama_provider import OllamaProvider
 from provider import GeminiProvider, LlmProvider, build_provider
 from translator import Translator
 
@@ -96,3 +97,21 @@ def test_chat_orchestrator_works_with_fake_provider() -> None:
     resp = asyncio.run(orchestrator.handle_chat(req))
     assert resp.picks == []
     assert "complete" in fake.calls
+
+
+def test_auto_provider_selection_without_and_with_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+
+    default_prov = build_provider()
+    assert isinstance(default_prov, OllamaProvider)
+    assert default_prov.provider_name == "ollama"
+    assert default_prov.model == "qwen2.5:1.5b"
+
+    gemini_prov = build_provider(api_key="test-key")
+    assert isinstance(gemini_prov, GeminiProvider)
+    assert gemini_prov.provider_name == "gemini"
+    assert gemini_prov.model == "gemini-2.5-flash"
