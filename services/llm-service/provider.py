@@ -15,6 +15,7 @@ from flix_common.contracts.llm import (
     ReviewForImputation,
 )
 from flix_common.logger import setup_logger
+from ollama_provider import DEFAULT_OLLAMA_BASE_URL, OllamaProvider
 from parser import parse_imputation_response
 from prompt import get_gemini_payload
 from provider_base import LlmProvider
@@ -463,8 +464,9 @@ def build_provider(
     api_key: str | None = None,
     model: str | None = None,
     max_concurrency: int = DEFAULT_LLM_CONCURRENCY,
+    base_url: str | None = None,
 ) -> LlmProvider:
-    """Construye el proveedor LLM activo según configuración (F1)."""
+    """Construye el proveedor LLM activo según configuración (F1/F2)."""
     selected = (
         provider_name.strip().lower()
         if provider_name
@@ -474,6 +476,13 @@ def build_provider(
     if selected == "gemini":
         return GeminiProvider(
             api_key=api_key,
+            model=model,
+            max_concurrency=max_concurrency,
+        )
+
+    if selected == "ollama":
+        return OllamaProvider(
+            base_url=base_url or DEFAULT_OLLAMA_BASE_URL,
             model=model,
             max_concurrency=max_concurrency,
         )

@@ -82,3 +82,41 @@ def get_gemini_payload(reviews: list[ReviewForImputation], max_output_tokens: in
             },
         },
     }
+
+
+IMPUTATION_JSON_SCHEMA: dict = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "review_id": {"type": "string"},
+            "rating": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+            "justification": {"type": "string"},
+        },
+        "required": ["review_id", "rating", "justification"],
+        "additionalProperties": False,
+    },
+}
+
+
+def get_ollama_chat_payload(
+    reviews: list[ReviewForImputation],
+    model: str,
+    max_output_tokens: int = 4096,
+    keep_alive: str = "30s",
+) -> dict:
+    """Genera el payload para Ollama /api/chat usando el mismo prompt y esquema JSON."""
+    return {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_INSTRUCTION},
+            {"role": "user", "content": build_batch_prompt(reviews)},
+        ],
+        "stream": False,
+        "format": IMPUTATION_JSON_SCHEMA,
+        "options": {
+            "temperature": 0.0,
+            "num_predict": max_output_tokens,
+        },
+        "keep_alive": keep_alive,
+    }
