@@ -148,9 +148,7 @@ class UserRecommenderIndex:
             return
 
         movie_id_to_idx = self.content_index.movie_id_to_idx
-        idx_to_movie_id = self.content_index.idx_to_movie_id
         matrix_t = matrix.T.tocsc()
-        n_movies = matrix.shape[0]
 
         # 1. Agrupar reseñas por usuario (separando matriz de vistas totales)
         user_review_history: dict[str, list[Review]] = {}
@@ -196,166 +194,245 @@ class UserRecommenderIndex:
             batch_sim = batch_matrix.dot(matrix_t).toarray()
 
             for i, uid in enumerate(active_uids):
-                sim_row = batch_sim[i]
-                seen_ids = all_user_seen.get(uid, set())
-
-                has_svd = (
-                    self.w_svd > 0.0
-                    and self.svd_model is not None
-                    and self.svd_model.is_fitted
+                self.user_recommendations[uid] = self._build_single_user_recs(
+                    sim_row=batch_sim[i],
+                    seen_ids=all_user_seen.get(uid, set()),
+                    user_weighted=user_weighted_movies[uid],
+                    user_reviews=user_full_reviews.get(uid, []),
                 )
 
-                if self.w_popularity > 0.0 or has_svd:
-                    # Fusión RRF sobre todo el catálogo no visto (Decisiones N6 / N7)
-                    unseen_indices = [
-                        idx for idx in range(n_movies)
-                        if idx_to_movie_id[idx] not in seen_ids
-                    ]
-                    unseen_ids = [idx_to_movie_id[idx] for idx in unseen_indices]
-                    c_scores = sim_row[unseen_indices]
-                    p_scores = np.array(
-                        [self.popularity_index.scores.get(mid, 0.0) for mid in unseen_ids],
-                        dtype=np.float32,
-                    )
-                    scores_by_source = {"content": c_scores, "popularity": p_scores}
-                    weights_by_source = {
-                        "content": self.w_content,
-                        "popularity": self.w_popularity,
-                    }
-
-                    if has_svd and self.svd_model is not None:
-                        u_revs = user_full_reviews.get(uid, [])
-                        scores_by_source["svd"] = self.svd_model.score_single_user(
-                            u_revs, unseen_ids
-                        )
-                        weights_by_source["svd"] = self.w_svd
-
-                    fused_ranked = compute_rrf_single_user(
-                        unseen_movie_ids=unseen_ids,
-                        scores_by_source=scores_by_source,
-                        weights=weights_by_source,
-                        k=self.rrf_k,
-                        return_dominant_source=True,
-                    )
-                    top_fused = fused_ranked[: self.top_n]
-                    sorted_indices = np.array(
-                        [movie_id_to_idx[mid] for mid, _, _ in top_fused], dtype=np.int32
-                    )
-                    sorted_scores = np.array(
-                        [score for _, score, _ in top_fused], dtype=np.float32
-                    )
-                    sorted_sources = [dom_src for _, _, dom_src in top_fused]
-                else:
-                    content_pairs, _ = rank_content_with_popularity_fallback(
-                        sim_row=sim_row,
-                        seen_ids=seen_ids,
-                        movie_id_to_idx=movie_id_to_idx,
-                        idx_to_movie_id=idx_to_movie_id,
-                        popularity_index=None,
-                        top_n=self.top_n,
-                    )
-                    sorted_indices = np.array(
-                        [c_idx for c_idx, _ in content_pairs], dtype=np.int32
-                    )
-                    sorted_scores = np.array(
-                        [c_score for _, c_score in content_pairs], dtype=np.float32
-                    )
-                    sorted_sources = ["content"] * len(sorted_indices)
-
-                recs: list[UserRecommendationItem] = []
-                user_weighted = user_weighted_movies[uid]
-
-                # Vectorización del cálculo de la mejor película de origen por usuario
-                best_source_ids: list[str | None] = []
-                if len(sorted_indices) > 0 and user_weighted:
-                    src_indices = [movie_id_to_idx[mid] for mid, _ in user_weighted]
-                    src_weights = np.array([w for _, w in user_weighted], dtype=np.float32)
-
-                    rec_matrix_block = matrix[sorted_indices]
-                    src_matrix_block = matrix[src_indices]
-
-                    # (K_recs x H_history) dot product
-                    contrib_matrix = rec_matrix_block.dot(src_matrix_block.T).toarray()
-                    contrib_matrix = contrib_matrix * src_weights
-
-                    best_src_idx_in_user = np.argmax(contrib_matrix, axis=1)
-                    best_source_ids = [user_weighted[idx][0] for idx in best_src_idx_in_user]
-                else:
-                    best_source_ids = [None] * len(sorted_indices)
-
-                for j in range(len(sorted_indices)):
-                    rec_idx = int(sorted_indices[j])
-                    rec_id = idx_to_movie_id[rec_idx]
-                    rec_score = float(sorted_scores[j])
-                    rec_movie = self.content_index.get_movie(rec_id)
-                    if rec_movie is None:
-                        continue
-
-                    raw_src = sorted_sources[j] if j < len(sorted_sources) else "content"
-                    if raw_src == "svd":
-                        item_strategy = "collaborative"
-                    elif raw_src in ("popularity", "popular"):
-                        item_strategy = "popular"
-                    else:
-                        item_strategy = "content"
-
-                    best_source_id = None
-                    source_title = None
-                    sh_genres: list[str] = []
-                    sh_directors: list[str] = []
-                    sh_cast: list[str] = []
-
-                    if item_strategy == "content":
-                        best_source_id = best_source_ids[j] if j < len(best_source_ids) else None
-                        source_movie = (
-                            self.content_index.get_movie(best_source_id)
-                            if best_source_id
-                            else None
-                        )
-                        source_title = source_movie.title if source_movie else None
-                        if source_movie:
-                            sh_genres, sh_directors, sh_cast = _compute_shared_attributes(
-                                source_movie, rec_movie
-                            )
-
-                    recs.append(
-                        UserRecommendationItem(
-                            movie_id=rec_id,
-                            score=rec_score,
-                            strategy=item_strategy,
-                            source_movie_id=best_source_id,
-                            source_movie_title=source_title,
-                            shared_genres=sh_genres,
-                            shared_directors=sh_directors,
-                            shared_cast=sh_cast,
-                        )
-                    )
-
-                # Si no se llega al top-N, completar con películas populares no vistas
-                if len(recs) < self.top_n:
-                    needed = self.top_n - len(recs)
-                    already_included = seen_ids.union(set(item.movie_id for item in recs))
-                    pop_fill = self.popularity_index.get_top_popular(
-                        limit=needed,
-                        exclude_ids=already_included,
-                    )
-                    for p_id, p_score in pop_fill:
-                        recs.append(
-                            UserRecommendationItem(
-                                movie_id=p_id,
-                                score=p_score,
-                                strategy="popular",
-                            )
-                        )
-
-                self.user_recommendations[uid] = recs
-
+        self.user_count = max(self.user_count, len(self.user_recommendations))
         self.build_duration_s = time.perf_counter() - start_t
         logger.info(
             f"Recomendaciones personalizadas construidas en {self.build_duration_s:.3f}s "
             f"para {len(self.user_recommendations)} usuarios "
             f"(top-{self.top_n} por usuario con explicaciones)."
         )
+
+    def _build_single_user_recs(
+        self,
+        sim_row: np.ndarray,
+        seen_ids: set[str],
+        user_weighted: list[tuple[str, float]],
+        user_reviews: list[Review],
+    ) -> list[UserRecommendationItem]:
+        """Calcula el top-N de recomendaciones con explicaciones para un único usuario."""
+        matrix = self.content_index.matrix
+        assert matrix is not None
+        movie_id_to_idx = self.content_index.movie_id_to_idx
+        idx_to_movie_id = self.content_index.idx_to_movie_id
+        n_movies = matrix.shape[0]
+
+        has_svd = (
+            self.w_svd > 0.0
+            and self.svd_model is not None
+            and self.svd_model.is_fitted
+        )
+
+        if self.w_popularity > 0.0 or has_svd:
+            unseen_indices = [
+                idx for idx in range(n_movies)
+                if idx_to_movie_id[idx] not in seen_ids
+            ]
+            unseen_ids = [idx_to_movie_id[idx] for idx in unseen_indices]
+            c_scores = sim_row[unseen_indices]
+            p_scores = np.array(
+                [self.popularity_index.scores.get(mid, 0.0) for mid in unseen_ids],
+                dtype=np.float32,
+            )
+            scores_by_source = {"content": c_scores, "popularity": p_scores}
+            weights_by_source = {
+                "content": self.w_content,
+                "popularity": self.w_popularity,
+            }
+
+            if has_svd and self.svd_model is not None:
+                scores_by_source["svd"] = self.svd_model.score_single_user(
+                    user_reviews, unseen_ids
+                )
+                weights_by_source["svd"] = self.w_svd
+
+            fused_ranked = compute_rrf_single_user(
+                unseen_movie_ids=unseen_ids,
+                scores_by_source=scores_by_source,
+                weights=weights_by_source,
+                k=self.rrf_k,
+                return_dominant_source=True,
+            )
+            top_fused = fused_ranked[: self.top_n]
+            sorted_indices = np.array(
+                [movie_id_to_idx[mid] for mid, _, _ in top_fused], dtype=np.int32
+            )
+            sorted_scores = np.array(
+                [score for _, score, _ in top_fused], dtype=np.float32
+            )
+            sorted_sources = [dom_src for _, _, dom_src in top_fused]
+        else:
+            content_pairs, _ = rank_content_with_popularity_fallback(
+                sim_row=sim_row,
+                seen_ids=seen_ids,
+                movie_id_to_idx=movie_id_to_idx,
+                idx_to_movie_id=idx_to_movie_id,
+                popularity_index=None,
+                top_n=self.top_n,
+            )
+            sorted_indices = np.array(
+                [c_idx for c_idx, _ in content_pairs], dtype=np.int32
+            )
+            sorted_scores = np.array(
+                [c_score for _, c_score in content_pairs], dtype=np.float32
+            )
+            sorted_sources = ["content"] * len(sorted_indices)
+
+        recs: list[UserRecommendationItem] = []
+        best_source_ids: list[str | None] = []
+        if len(sorted_indices) > 0 and user_weighted:
+            src_indices = [movie_id_to_idx[mid] for mid, _ in user_weighted]
+            src_weights = np.array([w for _, w in user_weighted], dtype=np.float32)
+
+            rec_matrix_block = matrix[sorted_indices]
+            src_matrix_block = matrix[src_indices]
+
+            contrib_matrix = rec_matrix_block.dot(src_matrix_block.T).toarray()
+            contrib_matrix = contrib_matrix * src_weights
+
+            best_src_idx_in_user = np.argmax(contrib_matrix, axis=1)
+            best_source_ids = [user_weighted[idx][0] for idx in best_src_idx_in_user]
+        else:
+            best_source_ids = [None] * len(sorted_indices)
+
+        for j in range(len(sorted_indices)):
+            rec_idx = int(sorted_indices[j])
+            rec_id = idx_to_movie_id[rec_idx]
+            rec_score = float(sorted_scores[j])
+            rec_movie = self.content_index.get_movie(rec_id)
+            if rec_movie is None:
+                continue
+
+            raw_src = sorted_sources[j] if j < len(sorted_sources) else "content"
+            if raw_src == "svd":
+                item_strategy = "collaborative"
+            elif raw_src in ("popularity", "popular"):
+                item_strategy = "popular"
+            else:
+                item_strategy = "content"
+
+            best_source_id = None
+            source_title = None
+            sh_genres: list[str] = []
+            sh_directors: list[str] = []
+            sh_cast: list[str] = []
+
+            if item_strategy == "content":
+                best_source_id = best_source_ids[j] if j < len(best_source_ids) else None
+                source_movie = (
+                    self.content_index.get_movie(best_source_id)
+                    if best_source_id
+                    else None
+                )
+                source_title = source_movie.title if source_movie else None
+                if source_movie:
+                    sh_genres, sh_directors, sh_cast = _compute_shared_attributes(
+                        source_movie, rec_movie
+                    )
+
+            recs.append(
+                UserRecommendationItem(
+                    movie_id=rec_id,
+                    score=rec_score,
+                    strategy=item_strategy,
+                    source_movie_id=best_source_id,
+                    source_movie_title=source_title,
+                    shared_genres=sh_genres,
+                    shared_directors=sh_directors,
+                    shared_cast=sh_cast,
+                )
+            )
+
+        if len(recs) < self.top_n:
+            needed = self.top_n - len(recs)
+            already_included = seen_ids.union({item.movie_id for item in recs})
+            pop_fill = self.popularity_index.get_top_popular(
+                limit=needed,
+                exclude_ids=already_included,
+            )
+            for p_id, p_score in pop_fill:
+                recs.append(
+                    UserRecommendationItem(
+                        movie_id=p_id,
+                        score=p_score,
+                        strategy="popular",
+                    )
+                )
+
+        return recs
+
+    def update_user_incremental(
+        self,
+        user_id: str,
+        movie_id: str,
+        rating: int,
+        review_id: str | None = None,
+    ) -> bool:
+        """Actualiza el perfil y las recomendaciones de un único usuario sin reentrenar (F4)."""
+        matrix = self.content_index.matrix
+        if matrix is None:
+            return False
+
+        self.known_user_ids.add(user_id)
+        updated_rev = Review(
+            id=review_id or f"inc_{user_id}_{movie_id}",
+            user_id=user_id,
+            movie_id=movie_id,
+            rating=rating,
+        )
+
+        # Upsert por (user_id, movie_id) respetando 'el último voto gana'
+        new_reviews: list[Review] = []
+        replaced = False
+        for rev in self.reviews:
+            if rev.user_id == user_id and rev.movie_id == movie_id:
+                if not replaced:
+                    new_reviews.append(updated_rev)
+                    replaced = True
+            else:
+                new_reviews.append(rev)
+        if not replaced:
+            new_reviews.append(updated_rev)
+        self.reviews = new_reviews
+
+        user_reviews = [r for r in self.reviews if r.user_id == user_id]
+        seen_ids = {r.movie_id for r in user_reviews}
+        movie_id_to_idx = self.content_index.movie_id_to_idx
+        rated_reviews = [
+            r for r in user_reviews if r.rating is not None and r.movie_id in movie_id_to_idx
+        ]
+
+        weighted, profile_vec = build_user_profile_from_reviews(
+            rated_reviews,
+            matrix,
+            movie_id_to_idx,
+        )
+        if not weighted or profile_vec is None:
+            pop_fill = self.popularity_index.get_top_popular(
+                limit=self.top_n,
+                exclude_ids=seen_ids,
+            )
+            self.user_recommendations[user_id] = [
+                UserRecommendationItem(movie_id=p_id, score=p_score, strategy="popular")
+                for p_id, p_score in pop_fill
+            ]
+        else:
+            sim_row = profile_vec.dot(matrix.T.tocsc()).toarray()[0]
+            self.user_recommendations[user_id] = self._build_single_user_recs(
+                sim_row=sim_row,
+                seen_ids=seen_ids,
+                user_weighted=weighted,
+                user_reviews=user_reviews,
+            )
+
+        self.user_count = max(self.user_count, len(self.user_recommendations))
+        return True
 
     def get_recommendations(
         self,
