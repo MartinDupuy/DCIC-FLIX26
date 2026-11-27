@@ -39,11 +39,21 @@ export interface PaginaOffset<T> {
   total_pages: number;
 }
 
+export interface LlmModelDetails {
+  provider?: string;
+  model?: string;
+  model_ready?: boolean;
+  model_stage?: string;
+  download_progress?: number | null;
+  model_error?: string | null;
+}
+
 export interface EstadoSistema {
   phase: "cleaning" | "indexing" | "ready";
   progress: number;
   recommender_ready: boolean;
   detail?: string | null;
+  llm_details?: LlmModelDetails | null;
   services: Record<string, "healthy" | "unhealthy" | "unreachable">;
   gateway: string;
   timestamp: string;

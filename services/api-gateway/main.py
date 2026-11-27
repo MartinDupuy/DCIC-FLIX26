@@ -84,28 +84,49 @@ class ServiceHealthEnum(str, Enum):
     UNREACHABLE = "unreachable"
 
 
+_cached_llm_details: dict[str, Any] | None = None
+
+
 class SystemStatusResponse(BaseModel):
     phase: SystemPhase = Field(description="Fase del sistema según arranque en frío")
     progress: int = Field(ge=0, le=100, description="Progreso porcentual (0-100)")
     recommender_ready: bool
     detail: str | None = None
+    llm_details: dict[str, Any] | None = None
     services: dict[str, ServiceHealthEnum]
     gateway: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 async def check_domain_services(client: httpx.AsyncClient) -> dict[str, ServiceHealthEnum]:
-    global _cache_timestamp, _cached_services
+    global _cache_timestamp, _cached_services, _cached_llm_details
     now = time.time()
     if now - _cache_timestamp < CACHE_TTL_SECONDS and _cached_services:
         return _cached_services
 
     results: dict[str, ServiceHealthEnum] = {}
+    llm_details: dict[str, Any] | None = None
     for name, url in DOMAIN_SERVICES.items():
         try:
             resp = await client.get(f"{url}/health", timeout=2.0)
             if resp.status_code == 200:
                 results[name] = ServiceHealthEnum.HEALTHY
+                if name == "llm":
+                    body = resp.json()
+                    raw_details = body.get("details") if isinstance(body, dict) else None
+                    if isinstance(raw_details, dict):
+                        llm_details = {
+                            k: raw_details[k]
+                            for k in (
+                                "provider",
+                                "model",
+                                "model_ready",
+                                "model_stage",
+                                "download_progress",
+                                "model_error",
+                            )
+                            if k in raw_details
+                        }
             else:
                 results[name] = ServiceHealthEnum.UNHEALTHY
         except (httpx.TimeoutException, httpx.RequestError, OSError) as e:
@@ -113,6 +134,7 @@ async def check_domain_services(client: httpx.AsyncClient) -> dict[str, ServiceH
             results[name] = ServiceHealthEnum.UNREACHABLE
 
     _cached_services = results
+    _cached_llm_details = llm_details
     _cache_timestamp = now
     return results
 
@@ -194,6 +216,7 @@ async def get_system_status(client: HttpClientDep) -> SystemStatusResponse:
         progress=progress,
         recommender_ready=recommender_ready,
         detail=detail,
+        llm_details=_cached_llm_details,
         services=services_status,
         gateway="healthy" if all_healthy else "degraded",
         timestamp=datetime.now(UTC),
