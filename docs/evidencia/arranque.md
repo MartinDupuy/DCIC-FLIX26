@@ -23,8 +23,9 @@
 | Corrida | Escenario | Tiempo total hasta `ready` | Estado de servicios | Resultado |
 | :--- | :--- | :---: | :--- | :--- |
 | **A** | Arranque en frío sin `.env` (fallback, clon limpio `eb801d6`) | **49.41 s** (`up --build -d` + `--observe`; `cleaning` -> `indexing`: `3.74 s`, `indexing` -> `ready`: `13.36 s`) | 11/11 `healthy` / `exited (0)` | **Aprobada** (`HTTP 200` al primer `ready`) |
+| **A-Local** | Arranque en frío sin `.env` con **Ollama local (`qwen2.5:1.5b`)** | **336.17 s** (`--observe`; **374.14 s** totales incl. descarga de `qwen2.5:1.5b` y presupuesto `300 s`) | 12/12 `healthy` / `exited (0)` | **Aprobada** (`llm: 132`, `83/83` red, `OLLAMA_MEM=3.111 GiB`) |
 | **B** | Arranque en frío con `.env` (`LLM_API_KEY` activa, `LLM_CONCURRENCY=4`) | **178.82 s** (`--observe`; curación en `cleaning-agent`: **184.05 s**, ~`3 min`, frente a `811.53 s` secuenciales previos) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
-| **C** | Segundo arranque (`down` + `up -d` sin `-v`, clon limpio `eb801d6`) | **34 s** (`up -d` + `--observe`, `0.00 s` ya `ready`) | 11/11 `healthy` / `exited (0)` | **Aprobada** |
+| **C** | Segundo arranque (`down` + `up -d` sin `-v`, clon limpio `eb801d6`) | **33.74 s** (`up -d` + `--observe`, `0.00 s` ya `ready`) | 12/12 `healthy` / `exited (0)` | **Aprobada** |
 
 > **Observación recomendada:** Para acompañar un arranque en frío sin falsos positivos de timeout durante la fase 6, usar `python scripts/smoke_status_flow.py --observe --timeout 300` cuando hay `LLM_API_KEY` activa (o `--timeout 120` sin clave).
 
@@ -65,6 +66,7 @@
 | Escenario | Acción | Resultado observado |
 | :--- | :--- | :--- |
 | **D1. Caída de `llm-service` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop llm-service` | **PASS:** tras 2 timeouts consecutivos en orden de envío (`LLM_CONCURRENCY=4`), `cleaning-agent` abrió el circuito, canceló lotes pendientes, activó fallback léxico y completó hasta `ready` en **56.83 s** (`--observe`, `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`, `HTTP 200` al primer `ready`). |
+| **D1-Ollama. Caída de `ollama` antes de curar** | `docker compose down -v`, `up -d` y `docker compose stop ollama` | **PASS:** `llm-service` detectó `ollama` inalcanzable al preparar el modelo, emitió `MODEL_NOT_READY` inmediato y `cleaning-agent` completó hasta `ready` en **14.36 s** (`--observe`, `llm: 0`, `fallback: 930`, `unresolvable_rating: 1200`). |
 | **D2. Caída de `cleaning-agent` por fase** | Validado en la suite automatizada de Plan 2 (`fix/auditoria-previa`) | **PASS:** reanudación por checkpoint sin duplicar auditoría. |
 | **D3. Reinicio de `catalog-service` en `ready`** | `docker compose restart catalog-service` | **PASS:** reconcilió `phase='ready'` en **0.52 s** (`--observe`) y `GET /api/users/usr_0001/recommendations` devolvió `HTTP 200` (`10` ítems) sin intervención. |
 | **D4. Caída de `data-writer` durante votación** | `docker compose stop data-writer`, `POST /api/interactions`, `start data-writer` | **PASS:** `POST` aceptado con `HTTP 202`; consulta `?interaction_id=<uuid>` devolvió `total=0` con `data-writer` detenido y `total=1` tras iniciarlo, confirmando la reconciliación por `interaction_id`. |
