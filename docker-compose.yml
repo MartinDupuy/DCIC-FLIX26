@@ -170,8 +170,11 @@ services:
     image: dcic-flix26/recommender-service:latest
     container_name: flix-recommender-service
     restart: unless-stopped
+    environment:
+      RECOMMENDER_ARTIFACTS_DIR: /var/lib/recommender/artifacts
     volumes:
       - secrets_recommender:/run/secrets:ro
+      - recommender_artifacts:/var/lib/recommender/artifacts
     networks:
       - backend
       - messaging
@@ -393,3 +396,5 @@ volumes:
     name: flix_rabbitmq_data
   ollama_models:
     name: flix_ollama_models
+  recommender_artifacts:
+    name: flix_recommender_artifacts
