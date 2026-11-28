@@ -113,13 +113,13 @@ flowchart TD
 ## 🔍 Verificación y Evidencia
 
 ```bash
-python scripts/verify_network.py                  # Aislamiento de redes y secretos (83/83)
+python scripts/verify_network.py                              # Aislamiento de redes y secretos (83/83)
 python scripts/smoke_status_flow.py --observe --timeout 600   # Ciclo de vida hasta ready
 python scripts/smoke_cleaning_pipeline.py --require-llm       # Imputaciones LLM en /audit
-python scripts/smoke_recommender_warm_start.py    # Carga de artefactos en warm start
-python scripts/smoke_incremental_profile.py       # Reflejo incremental tras POST /api/interactions
-python scripts/smoke_chat_flow.py                 # Chat cinéfilo (6/6)
-python scripts/smoke_translation_flow.py          # Traducción y aislamiento de claves
+python scripts/smoke_recommender_warm_start.py                # Carga de artefactos en warm start
+python scripts/smoke_incremental_profile.py                   # Reflejo incremental tras POST /api/interactions
+python scripts/smoke_chat_flow.py                             # Chat cinéfilo (6/6)
+python scripts/smoke_translation_flow.py                      # Traducción y aislamiento de claves
 ```
 
 | Corrida | Escenario | Tiempo medido | Resultado |
