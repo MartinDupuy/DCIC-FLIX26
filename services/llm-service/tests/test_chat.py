@@ -232,3 +232,48 @@ def test_chat_endpoint_missing_token():
             assert exc_info.value.detail["error"] == "llm_not_configured"
 
     asyncio.run(_run())
+
+
+def test_parse_generator_response_never_leaks_truncated_json():
+    raw_truncated = (
+        '{"reply": "¡Hola! Aquí tienes un resumen breve.", '
+        '"picks": [{"movie_id": "m1", "title": "Matrix", "justification": "Se cortó'
+    )
+    resp = parse_generator_response(raw_truncated, [])
+    assert resp.reply == "¡Hola! Aquí tienes un resumen breve."
+    assert not resp.reply.lstrip().startswith("{")
+    assert resp.picks == []
+
+
+def test_compare_intent_with_titles_skips_broad_genre_fallback():
+    async def _run():
+        mock_provider = AsyncMock(spec=GeminiProvider)
+        mock_provider.complete.side_effect = [
+            (
+                '{"intent": "compare", "titles": ["Inception", "Interstellar"], '
+                '"genres": [], "keywords": []}',
+                None,
+            ),
+            (
+                '{"reply": "Ninguna de las dos figura en el catálogo.", "picks": []}',
+                None,
+            ),
+        ]
+        mock_catalog = AsyncMock(spec=CatalogClient)
+        mock_catalog.get_candidates.return_value = []
+
+        orch = ChatOrchestrator(provider=mock_provider, catalog_client=mock_catalog)
+        req = ChatRequest(
+            messages=[
+                ChatMessage(
+                    role=ChatRole.USER,
+                    content="¿Qué tienen en común Inception e Interstellar?",
+                )
+            ]
+        )
+        resp = await orch.handle_chat(req)
+        assert resp.picks == []
+        # Solo buscó los 2 títulos específicos, sin fallback amplio sin género
+        assert mock_catalog.get_candidates.await_count == 2
+
+    asyncio.run(_run())

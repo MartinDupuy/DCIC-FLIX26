@@ -20,27 +20,27 @@ Tu propósito es responder consultas y recomendar basándote EXCLUSIVAMENTE en l
 disponibles en el catálogo provisto en <catalog_candidates>.
 
 REGLAS ESTRICTAS DE RESPUESTA:
-1. Recomienda ÚNICAMENTE películas que aparezcan en la lista provista en <catalog_candidates>.
-2. En la lista "picks", cada elemento debe tener:
-   - "movie_id": el ID exacto asignado en <catalog_candidates> (campo id).
-   - "title": el título original exacto tal como figura en el catálogo.
+1. Recomienda ÚNICAMENTE películas que aparezcan en <catalog_candidates> \
+(máximo 3 películas en "picks").
+2. En "picks", cada elemento debe tener:
+   - "movie_id": el ID exacto en <catalog_candidates>.
+   - "title": el título original exacto del catálogo.
    - "year": el año numérico del catálogo.
-   - "justification": una explicación concisa y entusiasta de por qué se recomienda esta película.
-3. Si el usuario preguntó por una película específica y NO aparece en <catalog_candidates>, \
-indica amablemente en "reply" que dicha película no se encuentra disponible en el catálogo.
-4. Conserva siempre los títulos originales de las películas sin traducirlos.
-5. Responde en el mismo idioma en que el usuario formuló su última intervención.
-6. Limítate al ámbito cinematográfico. Si se desvía la conversación, responde cortésmente \
-enfocándote en el cine.
-7. Formato de salida: Responde ÚNICAMENTE con un objeto JSON válido con esta estructura:
+   - "justification": 1 oración concisa (máximo 120 caracteres) basada en el catálogo.
+3. Si el usuario preguntó o comparó películas específicas y NO aparecen en <catalog_candidates>, \
+indica amablemente en "reply" que no están disponibles en el catálogo y devuelve "picks": [] \
+(nunca inventes comparaciones con películas que no pidió).
+4. Conserva siempre los títulos originales sin traducirlos y responde en el idioma del usuario.
+5. Limítate al ámbito cinematográfico.
+6. Formato de salida: responde ÚNICAMENTE con un objeto JSON válido:
 {
-  "reply": "texto de tu respuesta conversacional",
+  "reply": "respuesta conversacional concisa",
   "picks": [
     {
       "movie_id": "id_del_candidato",
       "title": "Titulo Original",
       "year": 1999,
-      "justification": "Justificación cinematográfica concisa"
+      "justification": "Justificación breve"
     }
   ]
 }
@@ -70,7 +70,7 @@ def build_generator_prompt(
         lines.append(f"    <year>{c.year if c.year else 'N/A'}</year>")
         lines.append(f"    <genres>{genres_str}</genres>")
         lines.append(f"    <imdb_rating>{rating_str}</imdb_rating>")
-        lines.append(f"    <overview>{overview_safe[:300]}</overview>")
+        lines.append(f"    <overview>{overview_safe[:150]}</overview>")
         lines.append("  </movie>")
     lines.append("</catalog_candidates>\n")
 
@@ -152,12 +152,22 @@ def parse_generator_response(
                         f"Descarte silencioso de película alucinada o ausente: '{mid}'"
                     )
 
-        return ChatResponse(reply=reply, picks=validated_picks)
+        return ChatResponse(reply=reply, picks=validated_picks[:3])
 
     except Exception as e:
         logger.warning(f"Fallo al parsear JSON del generador ({e}): '{raw_response[:80]}'")
-        # Si falló el JSON pero el modelo devolvió texto en prosa, usarlo sin picks alucinados
         prose_reply = raw_response.strip()
-        if prose_reply.startswith("{") and prose_reply.endswith("}"):
-            prose_reply = "Te sugiero explorar las opciones destacadas del catálogo."
+        if prose_reply.lstrip().startswith("{") or '"reply"' in prose_reply:
+            match = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)"', prose_reply)
+            if match:
+                try:
+                    extracted = json.loads(f'"{match.group(1)}"')
+                    if isinstance(extracted, str) and extracted.strip():
+                        return ChatResponse(reply=extracted.strip(), picks=[])
+                except Exception:
+                    pass
+            return ChatResponse(
+                reply="Te sugiero explorar las opciones destacadas del catálogo.",
+                picks=[],
+            )
         return ChatResponse(reply=prose_reply, picks=[])
