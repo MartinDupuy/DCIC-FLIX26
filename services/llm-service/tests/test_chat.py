@@ -232,3 +232,99 @@ def test_chat_endpoint_missing_token():
             assert exc_info.value.detail["error"] == "llm_not_configured"
 
     asyncio.run(_run())
+
+
+def test_parse_generator_response_never_leaks_truncated_json():
+    raw_truncated = (
+        '{"reply": "¡Hola! Aquí tienes un resumen breve.", '
+        '"picks": [{"movie_id": "m1", "title": "Matrix", "justification": "Se cortó'
+    )
+    resp = parse_generator_response(raw_truncated, [])
+    assert resp.reply == "¡Hola! Aquí tienes un resumen breve."
+    assert not resp.reply.lstrip().startswith("{")
+    assert resp.picks == []
+
+
+def test_compare_intent_with_titles_skips_broad_genre_fallback():
+    async def _run():
+        mock_provider = AsyncMock(spec=GeminiProvider)
+        mock_provider.complete.side_effect = [
+            (
+                '{"intent": "compare", "titles": ["Inception", "Interstellar"], '
+                '"genres": [], "keywords": []}',
+                None,
+            ),
+            (
+                '{"reply": "Ninguna de las dos figura en el catálogo.", "picks": []}',
+                None,
+            ),
+        ]
+        mock_catalog = AsyncMock(spec=CatalogClient)
+        mock_catalog.get_candidates.return_value = []
+
+        orch = ChatOrchestrator(provider=mock_provider, catalog_client=mock_catalog)
+        req = ChatRequest(
+            messages=[
+                ChatMessage(
+                    role=ChatRole.USER,
+                    content="¿Qué tienen en común Inception e Interstellar?",
+                )
+            ]
+        )
+        resp = await orch.handle_chat(req)
+        assert resp.picks == []
+        # Solo buscó los 2 títulos específicos, sin fallback amplio sin género
+        assert mock_catalog.get_candidates.await_count == 2
+
+    asyncio.run(_run())
+
+
+def test_parse_generator_response_matches_valid_candidate_by_title_when_id_garbled():
+    c1 = CatalogCandidate(
+        id="573a139bf29313caabcf3d23",
+        title="The Matrix",
+        year=1999,
+        genres=["Sci-Fi", "Action"],
+        imdb_rating=8.7,
+        overview="A hacker discovers simulated reality.",
+    )
+    raw_gen = (
+        '{"reply": "Te recomiendo este clásico.", '
+        '"picks": [{"movie_id": "id_cortado", "title": "The Matrix", "year": 1999, '
+        '"justification": "Obra clave de ciencia ficción."}]}'
+    )
+    resp = parse_generator_response(raw_gen, [c1])
+    assert len(resp.picks) == 1
+    assert resp.picks[0].movie_id == "573a139bf29313caabcf3d23"
+    assert resp.picks[0].title == "The Matrix"
+
+
+def test_recommend_attaches_top_candidates_when_model_omits_picks():
+    async def _run():
+        mock_provider = AsyncMock(spec=GeminiProvider)
+        mock_provider.complete.side_effect = [
+            ('{"intent": "recommend", "genres": ["Sci-Fi"], "titles": []}', None),
+            ('{"reply": "Aquí tienes buenas opciones de ciencia ficción.", "picks": []}', None),
+        ]
+        cand = CatalogCandidate(
+            id="m_sci_1",
+            title="Blade Runner",
+            year=1982,
+            genres=["Sci-Fi"],
+            imdb_rating=8.1,
+            overview="A blade runner hunts replicants.",
+        )
+        mock_catalog = AsyncMock(spec=CatalogClient)
+        mock_catalog.get_candidates.return_value = [cand]
+
+        orch = ChatOrchestrator(provider=mock_provider, catalog_client=mock_catalog)
+        req = ChatRequest(
+            messages=[
+                ChatMessage(role=ChatRole.USER, content="Recomendame algo de ciencia ficción")
+            ]
+        )
+        resp = await orch.handle_chat(req)
+        assert len(resp.picks) == 1
+        assert resp.picks[0].movie_id == "m_sci_1"
+
+    asyncio.run(_run())

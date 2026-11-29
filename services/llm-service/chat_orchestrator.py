@@ -17,6 +17,7 @@ from flix_common.contracts.chat import (
     ChatErrorCode,
     ChatIntent,
     ChatMessage,
+    ChatPick,
     ChatRequest,
     ChatResponse,
     ChatRole,
@@ -138,12 +139,13 @@ class ChatOrchestrator:
             # -------------------------------------------------------------
             # PASO 1: Planificación (E6b-P1)
             # -------------------------------------------------------------
-            planner_prompt = build_planner_prompt(request.messages, request.user_name)
+            recent_messages = request.messages[-4:]
+            planner_prompt = build_planner_prompt(recent_messages, request.user_name)
             raw_plan_text, err_plan = await self.provider.complete(
                 user_prompt=planner_prompt,
                 system_instruction=SYSTEM_PLANNER_INSTRUCTION,
                 temperature=0.1,
-                max_output_tokens=300,
+                max_output_tokens=180,
                 response_mime_type="application/json",
             )
 
@@ -167,6 +169,29 @@ class ChatOrchestrator:
                 )
 
             plan = parse_planner_response(raw_plan_text, last_user_text)
+
+            movie_cues = (
+                "pelicul",
+                "películ",
+                "peli",
+                "recomend",
+                "cine",
+                "film",
+                "movie",
+                "comedia",
+                "terror",
+                "drama",
+                "acción",
+                "accion",
+                "ciencia ficc",
+                "suspenso",
+                "thriller",
+                "animaci",
+            )
+            if plan.intent == ChatIntent.OTHER and any(
+                cue in last_user_text.lower() for cue in movie_cues
+            ):
+                plan.intent = ChatIntent.RECOMMEND
 
             # Ajuste E6b-P1: si intent == other, responder directamente sin consultar catálogo
             if plan.intent == ChatIntent.OTHER:
@@ -195,42 +220,49 @@ class ChatOrchestrator:
                 except CatalogClientError as cce:
                     logger.warning(f"Error recuperando candidatos para título '{title}': {cce}")
 
-            # B. Búsqueda por género, años y calificación
+            # B. Búsqueda por género, años y calificación (omitir si compare busca títulos exactos)
             primary_genre = plan.genres[0] if plan.genres else None
-            try:
-                cat_results = await self.catalog_client.get_candidates(
-                    genre=primary_genre,
-                    year_from=plan.year_from,
-                    year_to=plan.year_to,
-                    min_rating=plan.min_rating,
-                    sort_by=(
-                        plan.sort_by
-                        if plan.sort_by in ("imdb_rating", "popularity")
-                        else "imdb_rating"
-                    ),
-                    limit=30,
-                )
-                for c in cat_results:
-                    if c.id not in seen_ids:
-                        seen_ids.add(c.id)
-                        retrieved_candidates.append(c)
-            except CatalogClientError as cce:
-                logger.error(f"Fallo consultando catalog-service en paso 2: {cce}")
-                raise ChatServiceError(
-                    code=ChatErrorCode.PROVIDER_UNAVAILABLE,
-                    detail="No se pudo consultar el catálogo de películas en este momento.",
-                    status_code=cce.status_code,
-                ) from cce
+            skip_broad_search = (
+                plan.intent == ChatIntent.COMPARE
+                and bool(plan.titles)
+                and primary_genre is None
+            )
+            if not skip_broad_search:
+                try:
+                    cat_results = await self.catalog_client.get_candidates(
+                        genre=primary_genre,
+                        year_from=plan.year_from,
+                        year_to=plan.year_to,
+                        min_rating=plan.min_rating,
+                        sort_by=(
+                            plan.sort_by
+                            if plan.sort_by in ("imdb_rating", "popularity")
+                            else "imdb_rating"
+                        ),
+                        limit=12,
+                    )
+                    for c in cat_results:
+                        if c.id not in seen_ids:
+                            seen_ids.add(c.id)
+                            retrieved_candidates.append(c)
+                except CatalogClientError as cce:
+                    logger.error(f"Fallo consultando catalog-service en paso 2: {cce}")
+                    raise ChatServiceError(
+                        code=ChatErrorCode.PROVIDER_UNAVAILABLE,
+                        detail="No se pudo consultar el catálogo de películas en este momento.",
+                        status_code=cce.status_code,
+                    ) from cce
 
-            # Acotar contexto a máx. 15 candidatos priorizados (E6b-P1, E6b-P5)
-            prioritized_candidates = retrieved_candidates[:MAX_CANDIDATES_CONTEXT]
+            # Acotar contexto a máx. 6 candidatos para mantener latencia baja y evitar truncado
+            context_limit = min(6, MAX_CANDIDATES_CONTEXT)
+            prioritized_candidates = retrieved_candidates[:context_limit]
 
             # -------------------------------------------------------------
             # PASO 3: Generación conversacional y validación anti-alucinaciones (E6b-P2, P5)
             # -------------------------------------------------------------
             pref_lang = request.preferred_language or "es"
             generator_prompt = build_generator_prompt(
-                messages=request.messages,
+                messages=recent_messages,
                 candidates=prioritized_candidates,
                 user_name=request.user_name,
                 preferred_language=pref_lang,
@@ -258,4 +290,26 @@ class ChatOrchestrator:
                 )
 
             # Validación determinística estricta de picks (E6b-P5)
-            return parse_generator_response(raw_gen_text, prioritized_candidates)
+            response = parse_generator_response(raw_gen_text, prioritized_candidates)
+            if (
+                not response.picks
+                and plan.intent == ChatIntent.RECOMMEND
+                and prioritized_candidates
+            ):
+                fallback_picks: list[ChatPick] = []
+                for cand in prioritized_candidates[:3]:
+                    genres_txt = ", ".join(cand.genres[:3]) if cand.genres else "el catálogo"
+                    rating_txt = (
+                        f" (IMDb {cand.imdb_rating:.1f})" if cand.imdb_rating is not None else ""
+                    )
+                    fallback_picks.append(
+                        ChatPick(
+                            movie_id=cand.id,
+                            title=cand.title,
+                            year=cand.year,
+                            justification=f"Destacada de {genres_txt}{rating_txt}.",
+                            poster=cand.poster,
+                        )
+                    )
+                response = ChatResponse(reply=response.reply, picks=fallback_picks)
+            return response

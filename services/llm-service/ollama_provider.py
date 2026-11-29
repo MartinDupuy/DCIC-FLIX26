@@ -25,6 +25,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 DEFAULT_OLLAMA_BASE_URL = "http://ollama:11434"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:1.5b"
 DEFAULT_OLLAMA_KEEP_ALIVE = "30s"
+DEFAULT_OLLAMA_CHAT_KEEP_ALIVE = os.getenv("OLLAMA_CHAT_KEEP_ALIVE", "5m")
 DEFAULT_LLM_CONCURRENCY = max(1, int(os.getenv("LLM_CONCURRENCY", "4")))
 
 
@@ -206,7 +207,7 @@ class OllamaProvider:
                 "temperature": temperature,
                 "num_predict": max_output_tokens,
             },
-            "keep_alive": self.keep_alive,
+            "keep_alive": DEFAULT_OLLAMA_CHAT_KEEP_ALIVE,
         }
         if response_mime_type == "application/json":
             payload["format"] = "json"
