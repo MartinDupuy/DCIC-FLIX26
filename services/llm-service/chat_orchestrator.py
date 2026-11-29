@@ -17,6 +17,7 @@ from flix_common.contracts.chat import (
     ChatErrorCode,
     ChatIntent,
     ChatMessage,
+    ChatPick,
     ChatRequest,
     ChatResponse,
     ChatRole,
@@ -169,6 +170,29 @@ class ChatOrchestrator:
 
             plan = parse_planner_response(raw_plan_text, last_user_text)
 
+            movie_cues = (
+                "pelicul",
+                "películ",
+                "peli",
+                "recomend",
+                "cine",
+                "film",
+                "movie",
+                "comedia",
+                "terror",
+                "drama",
+                "acción",
+                "accion",
+                "ciencia ficc",
+                "suspenso",
+                "thriller",
+                "animaci",
+            )
+            if plan.intent == ChatIntent.OTHER and any(
+                cue in last_user_text.lower() for cue in movie_cues
+            ):
+                plan.intent = ChatIntent.RECOMMEND
+
             # Ajuste E6b-P1: si intent == other, responder directamente sin consultar catálogo
             if plan.intent == ChatIntent.OTHER:
                 direct_text = plan.direct_reply or (
@@ -266,4 +290,26 @@ class ChatOrchestrator:
                 )
 
             # Validación determinística estricta de picks (E6b-P5)
-            return parse_generator_response(raw_gen_text, prioritized_candidates)
+            response = parse_generator_response(raw_gen_text, prioritized_candidates)
+            if (
+                not response.picks
+                and plan.intent == ChatIntent.RECOMMEND
+                and prioritized_candidates
+            ):
+                fallback_picks: list[ChatPick] = []
+                for cand in prioritized_candidates[:3]:
+                    genres_txt = ", ".join(cand.genres[:3]) if cand.genres else "el catálogo"
+                    rating_txt = (
+                        f" (IMDb {cand.imdb_rating:.1f})" if cand.imdb_rating is not None else ""
+                    )
+                    fallback_picks.append(
+                        ChatPick(
+                            movie_id=cand.id,
+                            title=cand.title,
+                            year=cand.year,
+                            justification=f"Destacada de {genres_txt}{rating_txt}.",
+                            poster=cand.poster,
+                        )
+                    )
+                response = ChatResponse(reply=response.reply, picks=fallback_picks)
+            return response

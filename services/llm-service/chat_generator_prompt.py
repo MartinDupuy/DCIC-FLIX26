@@ -106,6 +106,9 @@ def parse_generator_response(
 ) -> ChatResponse:
     """Parsea la respuesta del modelo y valida determinísticamente los picks (E6b-P5)."""
     valid_map = {c.id: c for c in valid_candidates}
+    valid_by_title = {
+        c.title.strip().lower(): c for c in valid_candidates if c.title and c.title.strip()
+    }
 
     if not raw_response or not raw_response.strip():
         logger.warning("Respuesta vacía del generador LLM.")
@@ -129,11 +132,12 @@ def parse_generator_response(
                 if not isinstance(p, dict):
                     continue
                 mid = str(p.get("movie_id", "")).strip()
+                raw_title = str(p.get("title", "")).strip().lower()
 
                 # Control estricto anti-alucinaciones (E6b-P5):
-                # El movie_id DEBE pertenecer a los candidatos recuperados en el paso 2
-                if mid in valid_map:
-                    candidate = valid_map[mid]
+                # Aceptar por movie_id exacto o título exacto dentro de valid_candidates
+                candidate = valid_map.get(mid) or valid_by_title.get(raw_title)
+                if candidate is not None:
                     justification = str(p.get("justification", "")).strip()
                     if not justification:
                         justification = f"Excelente recomendación de {candidate.title}."
