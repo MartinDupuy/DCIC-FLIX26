@@ -96,17 +96,36 @@ flowchart TD
 | `mongo` | `data` | `mongo_data`, `secrets_mongo` (ro) | Interno `27017` |
 | `secrets-init` / `broker-init` | `none` / `messaging` | `secrets_*` | — |
 
+### Justificación de las redes
+
+- **`edge` (`flix_edge`):** Única red puente con exposición al host (`8080:80` en `frontend`). Aísla la superficie HTTP pública para que ningún microservicio ni base de datos sea alcanzable directamente desde fuera de Docker.
+- **`backend` (`flix_backend`, `internal: true`):** Red interna sin salida a internet para tráfico HTTP síncrono entre `api-gateway` y los servicios de negocio (`catalog-service`, `recommender-service`, `user-service`, `llm-service`).
+- **`messaging` (`flix_messaging`, `internal: true`):** Bus de eventos asíncronos sobre RabbitMQ que desacopla `cleaning-agent` y los productores/consumidores de ciclo de vida (`catalog`, `recommender`, `user`, `llm`, `data-reader`, `data-writer`) sin exponer el broker al exterior.
+- **`data` (`flix_data`, `internal: true`):** Segmento aislado que restringe el acceso a MongoDB (`mongo`) exclusivamente a `data-reader` (solo lectura) y `data-writer` (lectura/escritura), aplicando mínimo privilegio y separando la capa de persistencia del resto del backend.
+- **`egress` (`flix_egress`):** Única red con salida externa, conectada únicamente a `llm-service` y `ollama` para permitir la descarga de modelos locales (`11434`) y las llamadas HTTPS hacia la API de Gemini sin otorgar acceso a internet a MongoDB, RabbitMQ ni a los servicios internos.
+
 ---
 
 ## 🧠 Curación, Recomendaciones y Ciclo de Vida
 
 - **Curación idempotente (`cleaning-agent`):** Pipeline de 6 fases (*auditar antes de escribir*, checkpoints en `curation_state`, `$setOnInsert` en `audit_log`). Deduplica por `(título normalizado, año)` y sinopsis (si falta sinopsis, exige coincidencia de `imdb.id` o `directors`). Purga placeholders sintéticos del dataset histórico (`1.491` reseñas); en vivo, `user-service` y el frontend validan longitud (`10–1000`), solo símbolos y frases vacías.
+- **Ruta oculta de auditoría (`/audit`):** Ruta no enlazada en la barra de navegación principal (`RielNavegacion` en `frontend/src/App.tsx`), accesible directamente por URL en `http://localhost:8080/audit`. Expone **métricas macro** consolidadas (`TableroAuditoria` sobre `/api/audit/summary`) y una **tabla de detalle paginada y filtrable** por tipo de anomalía y entidad (`ComparativaAntesDespues` sobre `/api/audit/details`), permitiendo inspeccionar cada registro saneado (incluidas imputaciones LLM, fallback léxico y casos sin resolver).
 - **Motor de recomendaciones (`recommender-service`):**
-  - Estrategia **A+ Contenido Puro** ($w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$) con atenuación $0.5$ para reseñas imputadas y popularidad bayesiana para *cold start*. Latencia medida en gateway: $p99 = 8.80\text{ ms}$.
+  - **Representación y perfilado (Estrategia A+ Contenido Puro):** Indexa el catálogo con `TfidfVectorizer` por bloques ponderados (`genres: 2.5`, `directors: 1.5`, `cast: 1.0`, `plot: 1.0`, `w_meta=1.0`, `w_reviews=0.0`). Para cada usuario construye un vector de perfil normalizado L2 ponderando cada película vista por su desvío positivo respecto a la media personal (`rating - mean_rating`) y aplicando atenuación `0.5` a reseñas imputadas; ordena ítems no vistos por similitud coseno y completa con popularidad bayesiana en *cold start*. Cada recomendación incluye atributos de explicabilidad (`source_movie_title`, `shared_genres`, `shared_directors`, `shared_cast`). Latencia medida en gateway: $p99 = 8.80\text{ ms}$.
+  - **Protocolo de evaluación offline (`evaluate.py`) y justificación del modelo:** Se evalúa sin fuga de datos reteniendo la última reseña positiva original (`rating >= 4.0`, no imputada) de usuarios con al menos 5 reseñas de entrenamiento, divididos determinísticamente en mitades `tune` (par) y `report` (impar) según `HitRate@10`, `NDCG@10` y `Coverage@10` (con límite de caída relativa del `-20%`). Con base en esa evidencia se adoptó **Contenido Puro** ($w_{\text{content}}=1.0, w_{\text{pop}}=0.0, w_{\text{svd}}=0.0$) y se descartaron/deshabilitaron en producción: (1) fusión RRF con popularidad (colapsaba `Coverage@10` hacia ítems populares); (2) *review soup* (`w_reviews=0.0`, introducía ruido textual); y (3) `PureSVD` (`w_svd=0.0`), luego de que `diagnostics.py --offline --signal` confirmara ausencia de señal colaborativa en el dataset provisto ($p = 0.7612$, $r = 0.0034$). `PureSVD` sigue reproducible offline vía `evaluate.py --offline --svd-grid` / `--report`.
   - **Warm start con artefactos persistidos:** `ArtifactStore` guarda matrices `npz` y manifiesto SHA-256 en `recommender_artifacts` (carga en **3.771 s** sin recalcular TF-IDF/vecinos, con reconstrucción automática ante cambio de versión o corrupción).
   - **Perfil incremental en línea:** Consume `lifecycle.review.persisted` (deduplicando por `event_id`) y actualiza el perfil y top-N del usuario afectado sin reentrenamiento global.
-  - **Diagnóstico y experimento offline:** `diagnostics.py --offline --signal` confirma ausencia de señal de preferencias en el dataset provisto ($p = 0.7612$, $r = 0.0034$). `PureSVD` se conserva desactivado en producción (`w_svd=0.0`) y reproducible offline vía `evaluate.py --offline --svd-grid` / `--report`.
 - **Ciclo de vida:** `cleaning` $\rightarrow$ `indexing` $\rightarrow$ `ready` (`CatalogStateMachine` exige `recommender_ready=True`, conciliado vía `lifecycle.recommender.ready` y `recommender_probe.py`).
+
+---
+
+## 💬 Integraciones con LLM en la Interfaz
+
+- **Asistente conversacional cinéfilo (`ChatCinefilo` $\rightarrow$ `/api/chat` $\rightarrow$ `ChatOrchestrator`):** Widget flotante no-modal presente en toda la SPA que mantiene contexto conversacional multi-turno y ejecuta un pipeline lineal de 3 pasos:
+  1. *Planificador (`planner_prompt`):* Clasifica la intención (`recommend`, `compare`, `other`) y extrae títulos, géneros, rango de años y rating mínimo; si es charla general (`other`), responde directo sin consultar catálogo.
+  2. *Recuperación (`CatalogClient`):* Consulta `catalog-service` por títulos y filtros estructurados, acotando hasta 6 candidatos reales en contexto.
+  3. *Generador y anti-alucinaciones (`chat_generator_prompt`):* Redacta la respuesta en el idioma activo y `parse_generator_response` valida determinísticamente que todo `movie_id` devuelto pertenezca al catálogo recuperado (con fallback automático a los candidatos reales si una recomendación queda sin `picks`), protegido además por rate limiting local (`ChatRateLimiter`).
+- **Traducción multilingüe (`SelectorIdioma` / `DetallePelicula` $\rightarrow$ `/api/translate` $\rightarrow$ `Translator`):** Permite cambiar el idioma de la interfaz y traducir bajo demanda sinopsis y reseñas mediante `/api/translate`. Agrupa textos en lotes (`_create_batches`), reutiliza traducciones en caché LRU en memoria (`TranslationCache`), verifica preservación de términos protegidos (`check_protected_terms` con reintento unitario ante omisión), ofrece botón por bloque para alternar entre texto original y traducido, y degrada al texto original sin bloquear la UI si el proveedor LLM no está disponible.
 
 ---
 
