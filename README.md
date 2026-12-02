@@ -19,7 +19,7 @@ Plataforma distribuida de catálogo, streaming y recomendación de películas ba
 
 ```bash
 # Arranque completo desde cero (sin necesidad de .env)
-docker compose up --build -d
+docker compose up --build
 ```
 
 - **Frontend (SPA React + Nginx):** [http://localhost:8080](http://localhost:8080) *(único puerto expuesto al host)*
